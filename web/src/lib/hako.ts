@@ -95,7 +95,7 @@ export async function control(action: 'start' | 'stop' | 'restart' | 'reload' | 
   if (!result.result) throw new Error(result.error ?? '操作失败，请查看日志')
 }
 
-// the latest release of sing-box on GitHub for this router
+// the sing-box release tested with Hako for this router
 export type CoreLatest = { version?: string; arch?: string; size?: number; free_space?: number; error?: string }
 
 export function coreLatest() {

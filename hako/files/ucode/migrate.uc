@@ -242,6 +242,12 @@ function shown_route_rules(uci) {
   }
 }
 
+// 6: persist DNS by default, keeping an explicit opt-out and the cache path.
+function store_dns_by_default(uci) {
+  if (uci.get(CONFIG, 'cache_file') == 'experimental' && uci.get(CONFIG, 'cache_file', 'store_dns') == null)
+    uci.set(CONFIG, 'cache_file', 'store_dns', '1');
+}
+
 // MIGRATIONS[i] moves version i + 1 to i + 2. Version 1 is the baseline:
 // the device settings in hako and each profile in a package of its own;
 // configs from before it are not migrated
@@ -249,7 +255,8 @@ const MIGRATIONS = [
   subscription_sections,
   named_sections,
   geoip_rule_set,
-  shown_route_rules
+  shown_route_rules,
+  store_dns_by_default
 ];
 
 const latest = length(MIGRATIONS) + 1;

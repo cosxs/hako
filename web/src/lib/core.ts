@@ -280,7 +280,7 @@ export function dnsServerUsers(profile: Profile, server: UciSection) {
 // download with; the dial fields, TLS fields and the tuning of HTTP2 and QUIC
 // are kept as they are
 
-export type HttpClientValues = { tag: string; version: string; noFallback: boolean; headers: string; detour: string }
+export type HttpClientValues = { tag: string; version: string; noFallback: boolean; headers: string[]; detour: string }
 
 function dialFields(section: UciSection | null): Record<string, unknown> {
   try {
@@ -299,7 +299,7 @@ export function httpClientValues(profile: Profile, section: UciSection | null): 
     tag: text(section?.tag),
     version: text(section?.version) || '2',
     noFallback: section?.disable_version_fallback === '1',
-    headers: list(section?.headers).join('\n'),
+    headers: list(section?.headers),
     detour: outbound ? outbound['.name'] : typeof detour === 'string' ? detour : '',
   }
 }
@@ -318,10 +318,7 @@ export async function saveHttpClient(profile: Profile, section: UciSection | nul
         tag: values.tag.trim(),
         version: values.version,
         disable_version_fallback: values.noFallback ? '1' : '',
-        headers: values.headers
-          .split('\n')
-          .map((line) => line.trim())
-          .filter(Boolean),
+        headers: values.headers.map((line) => line.trim()).filter(Boolean),
         dial_fields: Object.keys(fields).length ? JSON.stringify(fields, null, 2) : '',
       },
       `http_client_${Date.now()}`,
@@ -350,7 +347,7 @@ export type ServiceValues = {
   listen: string
   port: string
   secret: string
-  origins: string
+  origins: string[]
   privateNetwork: boolean
   dashboard: boolean
   dashboardPath: string
@@ -374,7 +371,7 @@ export function serviceValues(section: UciSection | null): ServiceValues {
       listen: '',
       port: '',
       secret: '',
-      origins: '',
+      origins: [],
       privateNetwork: false,
       dashboard: false,
       dashboardPath: DASHBOARD_PATH,
@@ -388,7 +385,7 @@ export function serviceValues(section: UciSection | null): ServiceValues {
     listen: text(section?.listen),
     port: text(section?.listen_port),
     secret: text(section?.secret),
-    origins: list(section?.access_control_allow_origin).join(' '),
+    origins: list(section?.access_control_allow_origin),
     privateNetwork: section?.access_control_allow_private_network === '1',
     dashboard: section?.dashboard === '1',
     dashboardPath: text(section?.dashboard_path),
@@ -410,7 +407,7 @@ export async function saveService(profile: Profile, section: UciSection | null, 
         listen: values.listen.trim(),
         listen_port: values.port.trim(),
         secret: values.secret,
-        access_control_allow_origin: values.origins.split(/[\s,]+/).filter(Boolean),
+        access_control_allow_origin: values.origins.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
         access_control_allow_private_network: values.privateNetwork ? '1' : '',
         dashboard: values.dashboard ? '1' : '',
         // kept while the dashboard is off
@@ -476,12 +473,20 @@ export type ExperimentalValues = {
   uiPath: string
   uiUrl: string
   uiDetour: string
+  origins: string[]
   privateNetwork: boolean
   cache: boolean
   cachePath: string
   cacheId: string
   storeFakeip: boolean
   storeDns: boolean
+  bufferSize: string
+  flushInterval: string
+}
+
+// Accept the same UCI flags as generate.uc, including an absent flag (off).
+function flag(value: string | string[] | undefined) {
+  return ['1', 'true', 'yes', 'on'].includes(text(value))
 }
 
 export const experimentalQuery = queryOptions({
@@ -495,12 +500,15 @@ export const experimentalQuery = queryOptions({
       uiPath: text(clash?.external_ui),
       uiUrl: text(clash?.external_ui_download_url),
       uiDetour: text(clash?.external_ui_download_detour),
-      privateNetwork: clash?.access_control_allow_private_network === '1',
-      cache: cache?.enabled !== '0',
+      origins: list(clash?.access_control_allow_origin),
+      privateNetwork: flag(clash?.access_control_allow_private_network),
+      cache: flag(cache?.enabled),
       cachePath: text(cache?.path),
       cacheId: text(cache?.cache_id),
-      storeFakeip: cache?.store_fakeip === '1',
-      storeDns: cache?.store_dns === '1',
+      storeFakeip: flag(cache?.store_fakeip),
+      storeDns: flag(cache?.store_dns),
+      bufferSize: text(cache?.buffer_size),
+      flushInterval: text(cache?.flush_interval),
     }
   },
 })
@@ -519,6 +527,7 @@ export async function saveExperimental(values: ExperimentalValues) {
         external_ui: values.uiPath.trim(),
         external_ui_download_url: values.uiUrl.trim(),
         external_ui_download_detour: values.uiDetour,
+        access_control_allow_origin: values.origins.map((origin) => origin.trim()).filter(Boolean),
         access_control_allow_private_network: values.privateNetwork ? '1' : '',
       },
       'clash_api',
@@ -533,7 +542,9 @@ export async function saveExperimental(values: ExperimentalValues) {
         path: values.cachePath.trim(),
         cache_id: values.cacheId.trim(),
         store_fakeip: values.storeFakeip ? '1' : '',
-        store_dns: values.storeDns ? '1' : '',
+        store_dns: values.storeDns ? '1' : '0',
+        buffer_size: values.bufferSize.trim(),
+        flush_interval: values.flushInterval.trim(),
       },
       'cache_file',
     )

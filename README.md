@@ -7,7 +7,7 @@
 ## 环境要求
 
 - OpenWrt 25.12
-- sing-box ≥ 1.14：安装后在 LuCI 的 Hako 页面中安装，可从 GitHub 安装最新版，或上传官方发布页的 apk
+- sing-box ≥ 1.15.0-beta.3。进入 LuCI「服务 → Hako」后，在「设置」中安装 GitHub 推荐版本，或上传官方 OpenWrt APK。推荐版本和 CI 使用 [common.sh](hako/files/common.sh) 中的 `CORE_MIN_VERSION`，当前为 1.15.0-beta.3。
 
 ## 安装
 
@@ -35,7 +35,7 @@ echo "src-git hako https://github.com/cosxs/hako.git;main" >> feeds.conf.default
 make package/luci-app-hako/compile
 ```
 
-用本地的仓库时，feed 写成 `src-link hako /path/to/hako`，在该仓库的 `web/` 里构建即可。`node_modules` 构建完就删掉，免得 feed 扫描时遍历它。没有构建就打包，luci-app-hako 里只有 LuCI 页面，没有 `/www/hako/`。CI 会先构建前端再打包。
+用本地的仓库时，feed 写成 `src-link hako /path/to/hako`，在该仓库的 `web/` 里构建即可。`node_modules` 构建完就删掉，免得 feed 扫描时遍历它。React 是唯一的业务界面，LuCI 提供菜单入口和登录会话。缺少前端产物时打包会失败。CI 会先构建前端再打包。
 
 ## 测试
 

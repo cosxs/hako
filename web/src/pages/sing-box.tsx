@@ -65,7 +65,7 @@ export function SingBoxSection() {
   )
 }
 
-// installing sing-box: the latest release from GitHub, or a package
+// installing sing-box: the recommended release from GitHub, or a package
 // uploaded, then the output of the installation until it ends
 function CoreInstallDialog({ minVersion, onOpenChange }: { minVersion: string; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
@@ -122,7 +122,7 @@ function CoreInstallDialog({ minVersion, onOpenChange }: { minVersion: string; o
           <div className="flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3 rounded-lg bg-muted px-3.5 py-3 text-sm">
               <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="font-medium">GitHub 最新版本</span>
+                <span className="font-medium">GitHub 推荐版本</span>
                 <span className="text-muted-foreground">
                   {latest.isPending
                     ? '正在查询…'

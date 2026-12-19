@@ -1,7 +1,7 @@
 #!/bin/sh
-# Install the sing-box core from the latest GitHub release or from an uploaded apk.
-#   core-install.sh latest          print the latest release for this device as JSON
-#   core-install.sh github          download and install the latest release
+# Install the sing-box core from the release tested with Hako or an uploaded apk.
+#   core-install.sh latest          print the recommended release for this device as JSON
+#   core-install.sh github          download and install the recommended release
 #   core-install.sh upload <file>   install an uploaded apk
 
 . /usr/share/hako/common.sh
@@ -15,20 +15,22 @@ fail() {
   exit 1
 }
 
-# sets VERSION, URL and SIZE for this device's package in the latest release
-resolve_latest() {
-  local release name
+# GitHub's /latest excludes prereleases. Always resolve the exact tested tag.
+resolve_release() {
+  local release name asset
 
-  release=$(uclient-fetch -q -O - "https://api.github.com/repos/$REPO/releases/latest") ||
-    fail "unable to query the latest release from GitHub"
+  release=$(uclient-fetch -q -O - "https://api.github.com/repos/$REPO/releases/tags/v$CORE_MIN_VERSION") ||
+    fail "unable to query sing-box $CORE_MIN_VERSION on GitHub"
 
-  VERSION=$(printf "%s" "$release" | jsonfilter -e '@.tag_name')
-  VERSION=${VERSION#v}
-  name="sing-box_${VERSION}_openwrt_${DISTRIB_ARCH}.apk"
-  URL=$(printf "%s" "$release" | jsonfilter -e "@.assets[@.name='$name'].browser_download_url")
-  SIZE=$(printf "%s" "$release" | jsonfilter -e "@.assets[@.name='$name'].size")
+  name="sing-box_${CORE_MIN_VERSION}_openwrt_${DISTRIB_ARCH}.apk"
+  asset=$(printf "%s" "$release" | jsonfilter -e "@.assets[@.name='$name']")
+  [ -n "$asset" ] || fail "no package for $DISTRIB_ARCH in sing-box $CORE_MIN_VERSION"
+  URL=$(printf "%s" "$asset" | jsonfilter -e '@.browser_download_url')
+  SIZE=$(printf "%s" "$asset" | jsonfilter -e '@.size')
+  DIGEST=$(printf "%s" "$asset" | jsonfilter -e '@.digest')
 
-  [ -n "$URL" ] || fail "no package for $DISTRIB_ARCH in sing-box $VERSION"
+  [ -n "$URL" ] && [ -n "$SIZE" ] && [ "${DIGEST#sha256:}" != "$DIGEST" ] ||
+    fail "incomplete release metadata for $name"
 }
 
 free_space() {
@@ -70,15 +72,16 @@ install_apk() {
 
 case "$1" in
 latest)
-  resolve_latest
+  resolve_release
   printf '{"version":"%s","arch":"%s","size":%s,"free_space":%s}\n' \
-    "$VERSION" "$DISTRIB_ARCH" "${SIZE:-0}" "$(free_space)"
+    "$CORE_MIN_VERSION" "$DISTRIB_ARCH" "$SIZE" "$(free_space)"
   ;;
 github)
-  resolve_latest
-  echo "Downloading sing-box $VERSION for $DISTRIB_ARCH"
+  resolve_release
+  echo "Downloading sing-box $CORE_MIN_VERSION for $DISTRIB_ARCH"
   trap 'rm -f "$DOWNLOAD"' EXIT
   uclient-fetch -q -O "$DOWNLOAD" "$URL" || fail "download failed"
+  printf '%s  %s\n' "${DIGEST#sha256:}" "$DOWNLOAD" | sha256sum -c -s - || fail "SHA256 verification failed"
   install_apk "$DOWNLOAD"
   ;;
 upload)

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://sing-box.sagernet.org/schema.json",
+  "dns": {
+    "servers": [
+    ],
+    "rules": [
+    ]
+  },
+  "inbounds": [
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "Direct"
+    }
+  ],
+  "http_clients": [
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "rules": [
+    ],
+    "rule_set": [
+    ]
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "cache.db",
+      "cache_id": "test",
+      "store_fakeip": true,
+      "store_dns": true,
+      "buffer_size": "2MB",
+      "flush_interval": "5m"
+    }
+  }
+}

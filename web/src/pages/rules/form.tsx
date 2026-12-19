@@ -10,10 +10,13 @@ import { cn } from '@/lib/utils'
 // sections of rows on a muted card, each row its label and then its control;
 // the small dialogs put the label above the field, as the subscription one
 
-export function FieldSection({ title, children }: { title: string; children: ReactNode }) {
+export function FieldSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-2">
-      <h3 className="px-0.5 text-[13px] font-semibold">{title}</h3>
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <h3 className="text-[13px] font-semibold">{title}</h3>
+        {action}
+      </div>
       <div className="divide-y rounded-lg bg-muted px-3.5">{children}</div>
     </section>
   )

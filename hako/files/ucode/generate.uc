@@ -100,7 +100,8 @@ const CLASH_API_FIELDS = {
 };
 
 const CACHE_FILE_FIELDS = {
-  enabled: 'bool', path: 'string', cache_id: 'string', store_fakeip: 'bool', store_dns: 'bool'
+  enabled: 'bool', path: 'string', cache_id: 'string', store_fakeip: 'bool', store_dns: 'bool',
+  buffer_size: 'size', flush_interval: 'string'
 };
 
 // "outbound" and "dns_server" fields refer to another section by name or tag
@@ -200,9 +201,14 @@ function headers(section, option) {
   return result;
 }
 
+// a size such as 6MB or 64 MB, or a number of bytes
+function size(value) {
+  return match(value ?? '', /^[0-9]+$/) ? int(value) : value;
+}
+
 // convert the options of a section by a field table; "enabled" is the UCI
 // switch of array elements unless the object has a field of that name, and
-// "hidden" is not a field: it hides a section in LuCI, and makes a group take
+// "hidden" is not a field: it hides a section in Hako, and makes a group take
 // all the others
 function convert(section, fields, where, refs) {
   const result = {};
@@ -217,6 +223,10 @@ function convert(section, fields, where, refs) {
 
     case 'number':
       result[key] = number(value);
+      break;
+
+    case 'size':
+      result[key] = size(value);
       break;
 
     case 'numbers':
@@ -405,11 +415,6 @@ function hopping(section) {
     hop_interval: section.hop_interval,
     hop_interval_max: section.hop_interval_max
   };
-}
-
-// a size such as 6MB or 64 MB, or a number of bytes
-function size(value) {
-  return match(value ?? '', /^[0-9]+$/) ? int(value) : value;
 }
 
 // the QUIC fields of hysteria2 and tuic
@@ -874,7 +879,7 @@ function included_nodes(group, where) {
   return result;
 }
 
-// the members in the order of outbounds, as listed in LuCI; a subscription
+// the members in the order of outbounds, as listed in Hako; a subscription
 // listed is its group. Then the nodes of the subscriptions it includes. A
 // hidden group, as the one of the global mode, then takes the nodes of the
 // profile, then Direct, a hidden node, then every group not hidden, then the

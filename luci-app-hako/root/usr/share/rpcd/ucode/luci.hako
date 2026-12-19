@@ -61,19 +61,6 @@ function core_min_version() {
   return match(readfile(COMMON) ?? '', /\nCORE_MIN_VERSION="([^"]+)"/)?.[1];
 }
 
-// whether version A >= B, comparing the numeric x.y.z parts as common.sh does
-function version_ge(a, b) {
-  const x = split(a, '.'), y = split(b, '.');
-
-  for (let i = 0; i < 3; i++) {
-    const m = int(x[i] ?? 0) || 0, n = int(y[i] ?? 0) || 0;
-    if (m != n)
-      return m > n;
-  }
-
-  return true;
-}
-
 function core_info() {
   const min_version = core_min_version();
 
@@ -88,7 +75,8 @@ function core_info() {
     installed: true,
     version: version,
     min_version: min_version,
-    supported: version ? version_ge(version, min_version) : false,
+    supported: !!match(version ?? '', /^[0-9][0-9A-Za-z._+-]*$/) &&
+      system(`. ${COMMON}; version_ge '${version}' "$CORE_MIN_VERSION"`) == 0,
     tags: tags ? split(tags, ',') : [],
     // the service of the sing-box package runs or starts at boot
     service_active: system('. /usr/share/hako/common.sh; core_service_active') == 0
@@ -878,7 +866,7 @@ const methods = {
     }
   },
 
-  // the latest GitHub release for this device
+  // the GitHub release tested with this version of Hako
   core_latest: {
     call: function() {
       const out = trim(command_output(`${CORE_INSTALL} latest 2>&1`) ?? '');
@@ -892,7 +880,7 @@ const methods = {
     }
   },
 
-  // installs the core from the latest GitHub release or the uploaded apk in the
+  // installs the core from the recommended GitHub release or an uploaded apk in the
   // background; progress is read with core_install_status
   core_install: {
     args: { source: 'source' },

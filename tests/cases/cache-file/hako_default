@@ -1,0 +1,3 @@
+config outbound 'direct'
+  option type 'direct'
+  option tag 'Direct'

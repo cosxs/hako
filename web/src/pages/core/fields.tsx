@@ -31,6 +31,8 @@ export function TextInput({
   invalid,
   mono,
   type,
+  placeholder,
+  describedBy,
   onChange,
 }: {
   id: string
@@ -38,12 +40,16 @@ export function TextInput({
   invalid?: boolean
   mono?: boolean
   type?: string
+  placeholder?: string
+  describedBy?: string
   onChange: (value: string) => void
 }) {
   return (
     <Input
       id={id}
       type={type}
+      placeholder={placeholder}
+      aria-describedby={describedBy}
       value={value}
       aria-invalid={invalid}
       className={cn('bg-background', mono && 'font-mono text-[13px]')}

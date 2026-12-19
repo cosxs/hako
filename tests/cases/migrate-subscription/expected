@@ -1,6 +1,6 @@
 
 config hako 'main'
-	option config_version '5'
+	option config_version '6'
 	option enabled '0'
 	option profile 'sub'
 
@@ -16,6 +16,7 @@ config experimental 'cache_file'
 	option enabled '1'
 	option path '/etc/hako/cache.db'
 	option store_fakeip '1'
+	option store_dns '1'
 
 config inbound 'tun'
 	option enabled '1'

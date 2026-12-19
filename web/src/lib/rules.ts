@@ -92,11 +92,12 @@ const MATCH_KEYS = [...Object.keys(CONDITIONS), 'clash_mode']
 // source address, not the destination
 export const MATCH_SOURCE = 'rule_set_ip_cidr_match_source'
 
-// the values of a condition as a field takes them: a comma and spaces between
-// them, a regex only at a comma and a space, as it may have commas itself
-export function splitValues(key: string, text: string) {
-  return text
-    .split(key === 'domain_regex' ? /,\s+/ : /[\s,]+/)
+// Keep accepting multiple values pasted on a single line. A regex can
+// contain literal commas, so only split it at a comma followed by spaces.
+export function conditionValues(key: string, rows: string[]) {
+  if (CONDITIONS[key]?.kind !== 'list') return rows
+  return rows
+    .flatMap((row) => row.split(key === 'domain_regex' ? /,\s+/ : /[\s,]+/))
     .map((value) => value.trim())
     .filter(Boolean)
 }
@@ -111,29 +112,24 @@ export function conditionKeys(section: Record<string, unknown>) {
   return MATCH_KEYS.filter((key) => list(section[key] as string | string[] | undefined).some((value) => value !== ''))
 }
 
-// a condition as a dialog edits it: its values as text, a comma between
-// them; a choice is one of its values, a flag has none
-export function conditionValue(profile: Profile, key: string, options: Record<string, unknown>) {
+// Keep the individual values intact while editing, including empty rows.
+export function conditionRows(profile: Profile, key: string, options: Record<string, unknown>) {
   const values = list(options[key] as string | string[] | undefined)
-  if (key === 'rule_set') return values.map((ref) => findRuleSet(profile, ref)?.['.name'] ?? ref).join(', ')
-  if (CONDITIONS[key]?.kind === 'flag') return ''
-  if (CONDITIONS[key]?.kind === 'choice') return values[0] ?? ''
-  return values.join(', ')
+  if (key === 'rule_set') return values.map((ref) => findRuleSet(profile, ref)?.['.name'] ?? ref)
+  if (CONDITIONS[key]?.kind === 'flag') return []
+  if (CONDITIONS[key]?.kind === 'choice') return values.slice(0, 1)
+  return values
 }
 
-export function conditionValues(key: string, text: string) {
-  return CONDITIONS[key]?.kind === 'choice' ? (text ? [text] : []) : splitValues(key, text)
-}
-
-export function validCondition(profile: Profile, key: string, text: string) {
-  const values = conditionValues(key, text)
+export function validCondition(profile: Profile, key: string, rows: string[]) {
+  const values = conditionValues(key, rows)
   if (key === 'rule_set') return values.length > 0 && values.every((ref) => findRuleSet(profile, ref))
   return validValues(key, values)
 }
 
 // the value a type starts with when chosen
-export function initialValue(key: string) {
-  return CONDITIONS[key]?.kind === 'choice' ? CONDITIONS[key].choices![0] : ''
+export function initialValue(key: string): string[] {
+  return CONDITIONS[key]?.kind === 'choice' ? [CONDITIONS[key].choices![0]] : []
 }
 
 export type RuleKind = 'standard' | 'logical'
@@ -525,8 +521,7 @@ export type RouteValues = {
   final: string
   // the MAC address and host name of LAN devices, in the log
   findNeighbor: boolean
-  // a space between them
-  leaseFiles: string
+  leaseFiles: string[]
   // empty for the first http client
   httpClient: string
   domainResolver: string
@@ -538,7 +533,7 @@ export function routeValues(profile: Profile, subscriptions: Subscription[]): Ro
     final: finalChoice(profile, subscriptions),
     // on unless switched off, as the template has it
     findNeighbor: route?.find_neighbor !== '0',
-    leaseFiles: list(route?.dhcp_lease_files).join(' '),
+    leaseFiles: list(route?.dhcp_lease_files),
     httpClient: typeof route?.default_http_client === 'string' ? route.default_http_client : '',
     domainResolver: typeof route?.default_domain_resolver === 'string' ? route.default_domain_resolver : '',
   }
@@ -554,7 +549,7 @@ export async function saveRoute(profile: Profile, values: RouteValues) {
       {
         final: values.final,
         find_neighbor: values.findNeighbor ? '1' : '0',
-        dhcp_lease_files: values.leaseFiles.split(/[\s,]+/).filter(Boolean),
+        dhcp_lease_files: values.leaseFiles.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
         default_http_client: values.httpClient,
         default_domain_resolver: values.domainResolver,
       },

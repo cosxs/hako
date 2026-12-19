@@ -1,11 +1,15 @@
 import { revalidateLogic, useForm } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ExternalLinkIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { ListInput } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
 import {
   experimentalQuery,
   LOG_LEVELS,
@@ -22,6 +26,7 @@ import {
 } from '@/lib/core'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
+import { cn } from '@/lib/utils'
 import { ChoiceSelect, JsonFieldsDialog, SaveButton, TextInput, UnitInput } from '@/pages/core/fields'
 import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 
@@ -172,6 +177,19 @@ function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
   )
 }
 
+function ExperimentalDocs({ page }: { page: 'clash-api' | 'cache-file' }) {
+  return (
+    <a
+      href={`https://sing-box.sagernet.org/zh-Hans/docs/configuration/experimental/${page}/`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary hover:underline"
+    >
+      官方文档 <ExternalLinkIcon className="size-3" aria-hidden="true" />
+    </a>
+  )
+}
+
 export function ExperimentalTab({ profile }: { profile: Profile | undefined }) {
   const result = useQuery(experimentalQuery)
   if (!result.data || !profile)
@@ -201,44 +219,73 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
           uiPath: z.string(),
           uiUrl: z.string(),
           uiDetour: z.string(),
+          origins: z.array(z.string()),
           privateNetwork: z.boolean(),
           cache: z.boolean(),
           cachePath: z.string(),
           cacheId: z.string(),
           storeFakeip: z.boolean(),
           storeDns: z.boolean(),
+          bufferSize: z.string().trim().regex(/^(?:\d+(?: *[kmgtpe]b?| *b)?)?$/i, '请填写字节数或带单位的大小，如 1MB'),
+          flushInterval: z.string().trim().regex(/^(?:0|(?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|s|m|h|d))*)$/, '请填写带单位的时间，如 30s 或 5m'),
         })
         .superRefine((value, context) => {
           const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
           if (value.controller.trim() && !/^(\[[0-9a-fA-F:.]+\]|[0-9.]+|[\w.-]+):\d{1,5}$/.test(value.controller.trim())) fail('controller')
           if (value.uiUrl.trim() && !URL_PATTERN.test(value.uiUrl.trim())) fail('uiUrl')
-          if (value.cachePath.trim() && !value.cachePath.trim().startsWith('/')) fail('cachePath')
         }),
     },
     onSubmit: ({ value }) => save.mutate(value),
   })
 
-  const text = (name: 'controller' | 'secret' | 'uiPath' | 'uiUrl' | 'cachePath' | 'cacheId', title: string, mono = true, type?: string) => (
+  const option = (name: keyof ExperimentalValues, key: string, width: string, placeholder?: string) => (
     <form.Field name={name}>
-      {(field) => (
-        <FieldRow label={title} htmlFor={`experimental-${name}`} wide>
-          <TextInput
-            id={`experimental-${name}`}
-            type={type}
-            mono={mono}
-            value={field.state.value}
-            invalid={invalid(field.state.meta)}
-            onChange={field.handleChange}
-          />
-        </FieldRow>
-      )}
+      {(field) => {
+        const id = `experimental-${name}`
+        const { value, meta } = field.state
+        const error = invalid(meta) && meta.errors[0]?.message
+        return (
+          <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
+            <FieldLabel
+              htmlFor={id}
+              className={cn('min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]', name === 'origins' && '@sm:h-9 @sm:self-start')}
+            >
+              {key}
+            </FieldLabel>
+            {typeof value === 'boolean' ? (
+              <Switch id={id} checked={value} onCheckedChange={field.handleChange} />
+            ) : (
+              <div className={width}>
+                {Array.isArray(value) ? (
+                  <ListInput id={id} itemLabel="来源" value={value} onChange={field.handleChange} />
+                ) : name === 'uiDetour' ? (
+                  <ChoiceSelect id={id} items={outbounds} value={value} onChange={field.handleChange} />
+                ) : (
+                  <TextInput
+                    id={id}
+                    type={name === 'secret' ? 'password' : 'text'}
+                    mono={name !== 'secret'}
+                    describedBy={error ? `${id}-error` : undefined}
+                    placeholder={placeholder}
+                    value={value}
+                    invalid={invalid(meta)}
+                    onChange={field.handleChange}
+                  />
+                )}
+                {error && <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
+              </div>
+            )}
+          </Field>
+        )
+      }}
     </form.Field>
   )
-  const toggle = (name: 'privateNetwork' | 'cache' | 'storeFakeip' | 'storeDns', title: string) => (
-    <form.Field name={name}>
-      {(field) => <SwitchRow id={`experimental-${name}`} label={title} checked={field.state.value} onCheckedChange={field.handleChange} />}
-    </form.Field>
-  )
+
+  // Reserve space for long Clash API labels. Stack both groups on narrow screens.
+  const clashField = (name: keyof ExperimentalValues, key: string) =>
+    option(name, key, 'w-full @sm:w-2/3 @sm:max-w-[calc(100%-14.5rem)]')
+  const cacheField = (name: keyof ExperimentalValues, key: string, placeholder?: string) =>
+    option(name, key, 'w-full @sm:w-2/3', placeholder)
 
   return (
     <form
@@ -251,26 +298,23 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
     >
       {/* cards side by side, one alone takes half the width */}
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <FieldSection title="Clash API">
-          {text('controller', '监听地址')}
-          {text('secret', '密钥', false, 'password')}
-          {text('uiPath', '面板目录')}
-          {text('uiUrl', '面板下载地址')}
-          <form.Field name="uiDetour">
-            {(field) => (
-              <FieldRow label="面板下载出站" htmlFor="experimental-uiDetour" wide>
-                <ChoiceSelect id="experimental-uiDetour" items={outbounds} value={field.state.value} onChange={field.handleChange} />
-              </FieldRow>
-            )}
-          </form.Field>
-          {toggle('privateNetwork', '允许私有网络')}
+        <FieldSection title="Clash API" action={<ExperimentalDocs page="clash-api" />}>
+          {clashField('controller', 'external_controller')}
+          {clashField('uiPath', 'external_ui')}
+          {clashField('uiUrl', 'external_ui_download_url')}
+          {clashField('uiDetour', 'external_ui_download_detour')}
+          {clashField('secret', 'secret')}
+          {clashField('origins', 'access_control_allow_origin')}
+          {clashField('privateNetwork', 'access_control_allow_private_network')}
         </FieldSection>
-        <FieldSection title="缓存文件">
-          {toggle('cache', '启用')}
-          {text('cachePath', '路径')}
-          {text('cacheId', '缓存 ID')}
-          {toggle('storeFakeip', '保存 FakeIP')}
-          {toggle('storeDns', '保存 DNS 缓存')}
+        <FieldSection title="缓存文件" action={<ExperimentalDocs page="cache-file" />}>
+          {cacheField('cache', 'enabled')}
+          {cacheField('cachePath', 'path', 'cache.db')}
+          {cacheField('cacheId', 'cache_id')}
+          {cacheField('storeFakeip', 'store_fakeip')}
+          {cacheField('storeDns', 'store_dns')}
+          {cacheField('bufferSize', 'buffer_size')}
+          {cacheField('flushInterval', 'flush_interval')}
         </FieldSection>
       </div>
       <SaveButton pending={save.isPending} />

@@ -11,8 +11,8 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile, Subscription } from '@/lib/policy'
 import {
   conditionKeys,
+  conditionRows,
   conditionText,
-  conditionValue,
   conditionValues,
   initialValue,
   MATCH_SOURCE,
@@ -57,7 +57,7 @@ export function RuleDialog({
   const schema = z
     .object({
       key: z.string(),
-      value: z.string(),
+      value: z.array(z.string()),
       matchSource: z.boolean(),
       invert: z.boolean(),
       outbound: z.string().min(1),
@@ -71,7 +71,7 @@ export function RuleDialog({
   const form = useForm({
     defaultValues: {
       key: startKey,
-      value: startKey === 'multiple' ? conditionText(profile, { ...section, invert: '' }).value : section ? conditionValue(profile, startKey, section) : '',
+      value: startKey === 'multiple' ? [conditionText(profile, { ...section, invert: '' }).value] : section ? conditionRows(profile, startKey, section) : [],
       matchSource: section?.[MATCH_SOURCE] === '1',
       invert: section?.invert === '1',
       outbound: section ? outboundChoice(profile, subscriptions, section) : (choices[0]?.items[0]?.[0] ?? ''),

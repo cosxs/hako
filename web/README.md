@@ -31,4 +31,4 @@ pnpm build
 - `src/lib/hako.ts`：luci.hako 的接口
 - `src/router.tsx`：路由，未登录跳到登录页
 - `src/components/app-shell.tsx`：侧边栏和页面框架
-- `src/pages/`：各页面；还没迁移的页面链接到 LuCI 的对应页
+- `src/pages/`：全部业务页面，按路由懒加载

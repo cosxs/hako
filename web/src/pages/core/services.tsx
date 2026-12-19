@@ -4,11 +4,10 @@ import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { ListField } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldLabel } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
-import { Textarea } from '@/components/ui/textarea'
 import {
   deleteProfileSection,
   detourChoices,
@@ -39,6 +38,10 @@ function invalid(meta: { isTouched: boolean; isValid: boolean }) {
 
 function validPort(port: string) {
   return /^\d+$/.test(port.trim()) && Number(port) > 0 && Number(port) < 65536
+}
+
+function validHeader(line: string) {
+  return !line.trim() || /^[^:\s][^:]*:.*$/.test(line.trim())
 }
 
 // sections of a type listed in a table, each changed by its own dialog and
@@ -209,11 +212,11 @@ function HttpClientDialog({ profile, section, onOpenChange }: { profile: Profile
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z
-        .object({ tag: z.string(), version: z.string(), noFallback: z.boolean(), headers: z.string(), detour: z.string() })
+        .object({ tag: z.string(), version: z.string(), noFallback: z.boolean(), headers: z.array(z.string()), detour: z.string() })
         .superRefine((value, context) => {
           const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
           if (!value.tag.trim() || others.includes(value.tag.trim())) fail('tag')
-          if (value.headers.split('\n').some((line) => line.trim() && !/^[^:\s][^:]*:.*$/.test(line.trim()))) fail('headers')
+          if (!value.headers.every(validHeader)) fail('headers')
         }),
     },
     onSubmit: ({ value }) => save.mutate(value),
@@ -248,20 +251,15 @@ function HttpClientDialog({ profile, section, onOpenChange }: { profile: Profile
         </form.Field>
         <form.Field name="headers">
           {(field) => (
-            <Field className="gap-2 py-2.5">
-              <FieldLabel htmlFor="http-client-headers" className="font-normal">
-                请求头
-              </FieldLabel>
-              <Textarea
-                id="http-client-headers"
-                rows={3}
-                spellCheck={false}
-                value={field.state.value}
-                aria-invalid={invalid(field.state.meta)}
-                className="bg-background font-mono text-[13px]"
-                onChange={(event) => field.handleChange(event.target.value)}
-              />
-            </Field>
+            <ListField
+              id="http-client-headers"
+              label="请求头"
+              itemLabel="请求头"
+              value={field.state.value}
+              invalid={(line) => invalid(field.state.meta) && !validHeader(line)}
+              onChange={field.handleChange}
+              onBlur={field.handleBlur}
+            />
           )}
         </form.Field>
       </FieldSection>
@@ -309,7 +307,7 @@ function ServiceDialog({ profile, section, onOpenChange }: { profile: Profile; s
           listen: z.string(),
           port: z.string(),
           secret: z.string(),
-          origins: z.string(),
+          origins: z.array(z.string()),
           privateNetwork: z.boolean(),
           dashboard: z.boolean(),
           dashboardPath: z.string(),
@@ -331,7 +329,7 @@ function ServiceDialog({ profile, section, onOpenChange }: { profile: Profile; s
   })
 
   const dashboard = useStore(form.store, (state) => state.values.dashboard)
-  const text = (name: 'tag' | 'listen' | 'port' | 'secret' | 'origins' | 'dashboardPath' | 'dashboardUrl', title: string, mono = true, type?: string) => (
+  const text = (name: 'tag' | 'listen' | 'port' | 'secret' | 'dashboardPath' | 'dashboardUrl', title: string, mono = true, type?: string) => (
     <form.Field name={name}>
       {(field) => (
         <FieldRow label={title} htmlFor={`service-${name}`} wide>
@@ -366,7 +364,11 @@ function ServiceDialog({ profile, section, onOpenChange }: { profile: Profile; s
           {text('listen', '监听地址')}
           {text('port', '端口', false)}
           {text('secret', '密钥', false, 'password')}
-          {text('origins', '允许的来源')}
+          <form.Field name="origins">
+            {(field) => (
+              <ListField id="service-origins" label="允许的来源" itemLabel="来源" value={field.state.value} onChange={field.handleChange} />
+            )}
+          </form.Field>
           {toggle('privateNetwork', '允许私有网络')}
         </FieldSection>,
         <FieldSection key="dashboard" title="面板">

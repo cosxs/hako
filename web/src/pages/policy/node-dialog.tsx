@@ -1,9 +1,10 @@
 import { revalidateLogic, useForm, useStore, type AnyFieldApi } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { EyeIcon, EyeOffIcon, PlusIcon, XIcon } from 'lucide-react'
+import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
+import { ListField } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldContent, FieldLabel } from '@/components/ui/field'
@@ -61,12 +62,9 @@ const devicesQuery = {
 
 // a row of a section: the label, with what it means under it, and the
 // control on the right; an error shows as such, without a message
-function Row({ id, def, children, align = 'center' }: { id?: string; def: NodeField; children: ReactNode; align?: 'center' | 'start' }) {
+function Row({ id, def, children }: { id?: string; def: NodeField; children: ReactNode }) {
   return (
-    <Field
-      orientation="horizontal"
-      className={cn('gap-4 py-2.5', align === 'center' ? 'items-center has-[>[data-slot=field-content]]:items-center' : 'items-start')}
-    >
+    <Field orientation="horizontal" className="items-center gap-4 py-2.5 has-[>[data-slot=field-content]]:items-center">
       <FieldContent className="min-w-0 gap-0.5">
         <FieldLabel htmlFor={id} className="font-normal">
           {def.label}
@@ -124,37 +122,20 @@ function NodeInput({ field, def, invalid, choices }: { field: AnyFieldApi; def: 
       </Field>
     )
 
-  if (def.kind === 'list') {
-    // one empty item to start with
-    const items = Array.isArray(value) && value.length ? value : ['']
+  if (def.kind === 'list')
     return (
-      <Row def={def} align="start">
-        <div className="flex w-[56%] shrink-0 flex-col gap-1.5">
-          {items.map((item, index) => (
-            <div key={index} className="flex gap-1.5">
-              <Input
-                aria-label={def.label}
-                className={cn('bg-background', def.mono && 'font-mono')}
-                value={item}
-                aria-invalid={invalid}
-                onBlur={field.handleBlur}
-                onChange={(event) => field.handleChange(items.map((other, i) => (i === index ? event.target.value : other)))}
-              />
-              <Button type="button" variant="ghost" size="icon" aria-label="移除" onClick={() => field.handleChange(items.filter((_, i) => i !== index))}>
-                <XIcon />
-              </Button>
-            </div>
-          ))}
-          <Button type="button" variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => field.handleChange([...items, ''])}>
-            <PlusIcon />
-            添加
-          </Button>
-        </div>
-      </Row>
+      <ListField
+        id={id}
+        label={def.label}
+        itemLabel={def.label}
+        value={Array.isArray(value) ? value : []}
+        invalid={invalid}
+        onBlur={field.handleBlur}
+        onChange={field.handleChange}
+      />
     )
-  }
 
-  let control
+  let control: ReactNode
   if (def.kind === 'select') {
     const items = Object.fromEntries(choices ?? def.choices ?? [])
     // a value saved that is no choice is kept and shown as it is

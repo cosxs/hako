@@ -4,7 +4,7 @@ import { DURATION, durationField, list } from '@/lib/outbounds'
 import { NODE_PROTOCOLS } from '@/lib/policy'
 import type { UciSection } from '@/lib/uci'
 
-// the fields of the dialog of a node, as the LuCI one has them, in the order
+// the fields of the node dialog, in the order
 // of the sing-box docs: each by its UCI option, the section it is in, and
 // when it shows. Sections sit on tabs, in a left or a right column. A switch
 // is '1' or '', a list an array, the rest strings

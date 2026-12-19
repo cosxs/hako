@@ -14,7 +14,6 @@ import { useEffect } from 'react'
 import { AppShell } from '@/components/app-shell'
 import { PAGES, type PagePath } from '@/lib/nav'
 import { hasSession, onSessionExpired, returnPath, toLuci } from '@/lib/ubus'
-import { PendingPage } from '@/pages/pending'
 
 // a session that is no longer accepted sends the app to LuCI to log in,
 // back to the page it was on after
@@ -49,15 +48,8 @@ const indexRoute = createRoute({
   },
 })
 
-// a page of the sidebar, by its path, loaded when first shown; those not
-// moved yet link to LuCI
-function pageRoute<P extends PagePath>(path: P, component?: RouteComponent) {
-  const page = PAGES.find((item) => item.path === path)!
-  return createRoute({
-    getParentRoute: () => appRoute,
-    path,
-    component: component ?? (() => <PendingPage page={page} />),
-  })
+function pageRoute<P extends PagePath>(path: P, component: RouteComponent) {
+  return createRoute({ getParentRoute: () => appRoute, path, component })
 }
 
 const pageRoutes = [

@@ -2,7 +2,8 @@
 # shellcheck disable=SC2034
 
 CORE="/usr/bin/sing-box"
-CORE_MIN_VERSION="1.14.0"
+# The GitHub installer and CI use the same release as the runtime minimum.
+CORE_MIN_VERSION="1.15.0-beta.3"
 GENERATOR="/usr/share/hako/ucode/generate.uc"
 FIREWALL="/usr/share/hako/ucode/firewall.uc"
 MODE_SCRIPT="/usr/share/hako/ucode/mode.uc"
@@ -30,16 +31,17 @@ core_version() {
   "$CORE" version 2> /dev/null | sed -n 's/^sing-box version //p'
 }
 
-# version_ge A B: whether version A >= B, comparing the numeric x.y.z parts
+# Normalize upstream prerelease tags to APK notation (1.15.0-beta.3 → 1.15.0_beta3).
+apk_version() {
+  printf '%s\n' "$1" | sed -E 's/-(alpha|beta|rc)\.([0-9]+)$/_\1\2/'
+}
+
 version_ge() {
-  awk -v a="$1" -v b="$2" 'BEGIN {
-    split(a, x, "."); split(b, y, ".")
-    for (i = 1; i <= 3; i++) {
-      if (x[i] + 0 > y[i] + 0) exit 0
-      if (x[i] + 0 < y[i] + 0) exit 1
-    }
-    exit 0
-  }'
+  [ -n "$1" ] && [ -n "$2" ] || return 1
+  case "$(apk version -t "$(apk_version "$1")" "$(apk_version "$2")")" in
+    '>'|'=') return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # rotate_logs: append each log last written before today to its dated file

@@ -3,14 +3,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { ListField } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile, type Subscription } from '@/lib/policy'
 import { domainResolvers, httpClients, outboundChoices, routeValues, saveRoute, type RouteValues } from '@/lib/rules'
 import { FieldRow, FieldSection, OutboundSelect, SwitchRow } from '@/pages/rules/form'
+
+const validLeaseRow = (row: string) => row.split(/[\s,]+/).every((file) => !file || file.startsWith('/'))
 
 // the route of the profile besides its rules and rule sets, as sing-box has
 // it: where what matches no rule goes, and what the router needs to route.
@@ -49,7 +51,7 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
       onDynamic: z.object({
         final: z.string().min(1),
         findNeighbor: z.boolean(),
-        leaseFiles: z.string().refine((text) => text.split(/[\s,]+/).every((file) => !file || file.startsWith('/'))),
+        leaseFiles: z.array(z.string()).refine((rows) => rows.every(validLeaseRow)),
         httpClient: z.string(),
         domainResolver: z.string(),
       }),
@@ -87,15 +89,15 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
         </form.Field>
         <form.Field name="leaseFiles">
           {(field) => (
-            <FieldRow label="DHCP 租约文件" htmlFor="route-lease-files" wide>
-              <Input
-                id="route-lease-files"
-                value={field.state.value}
-                aria-invalid={invalid(field.state.meta)}
-                className="bg-background font-mono text-[13px]"
-                onChange={(event) => field.handleChange(event.target.value)}
-              />
-            </FieldRow>
+            <ListField
+              id="route-lease-files"
+              label="DHCP 租约文件"
+              itemLabel="文件"
+              value={field.state.value}
+              invalid={(row) => invalid(field.state.meta) && !validLeaseRow(row)}
+              onChange={field.handleChange}
+              onBlur={field.handleBlur}
+            />
           )}
         </form.Field>
         <form.Field name="httpClient">

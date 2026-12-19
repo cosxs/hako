@@ -6,7 +6,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Switch } from '@/components/ui/switch'
 import type { Profile } from '@/lib/policy'
-import { conditionKeys, conditionOptions, conditionValue, conditionValues, initialValue, MATCH_SOURCE, validCondition } from '@/lib/rules'
+import { conditionKeys, conditionOptions, conditionRows, conditionValues, initialValue, MATCH_SOURCE, validCondition } from '@/lib/rules'
 import { ConditionFields } from '@/pages/rules/condition-fields'
 
 // a condition of a logical rule, added or changed; nothing is saved until the
@@ -25,11 +25,11 @@ export function ConditionDialog({
   const startKey = options ? conditionKeys(options)[0] : 'domain_suffix'
 
   const form = useForm({
-    defaultValues: { key: startKey, value: options ? conditionValue(profile, startKey, options) : '', matchSource: options?.[MATCH_SOURCE] === '1' },
+    defaultValues: { key: startKey, value: options ? conditionRows(profile, startKey, options) : [], matchSource: options?.[MATCH_SOURCE] === '1' },
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z
-        .object({ key: z.string(), value: z.string(), matchSource: z.boolean() })
+        .object({ key: z.string(), value: z.array(z.string()), matchSource: z.boolean() })
         .refine((value) => validCondition(profile, value.key, value.value), { path: ['value'] }),
     },
     onSubmit: ({ value }) => {
@@ -44,7 +44,7 @@ export function ConditionDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <form
           noValidate
           className="flex flex-col gap-4"

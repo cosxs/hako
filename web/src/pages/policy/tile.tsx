@@ -53,7 +53,7 @@ export function Tile({ caption, name, foot, children }: { caption: ReactNode; na
   )
 }
 
-// the tile that adds one; without onClick adding is not in the app yet
+// Adding is disabled until the profile is available.
 export function AddTile({ label, onClick }: { label: string; onClick?: () => void }) {
   return (
     <button
@@ -61,7 +61,7 @@ export function AddTile({ label, onClick }: { label: string; onClick?: () => voi
       disabled={!onClick}
       onClick={onClick}
       aria-label={label}
-      title={onClick ? label : `${label}：暂时请在 LuCI 中操作`}
+      title={label}
       className="flex min-h-26 items-center justify-center rounded-xl border border-dashed text-muted-foreground transition-colors outline-none hover:border-ring hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-60"
     >
       <PlusIcon className="size-5" />

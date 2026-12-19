@@ -95,7 +95,6 @@ jobs:
       LIBUBOX_REF: 7dd127841e82eb1cfb61185da37dde7b9bd9ba6d
       UCI_REF: 66127cd76c5d0bd46d5a90302cc6110f53a4e2f8
       UCODE_REF: 85922056ef7abeace3cca3ab28bc1ac2d88e31b1
-      SING_BOX_VERSION: 1.14.3
 
     steps:
       - uses: actions/checkout@v6
@@ -133,9 +132,12 @@ jobs:
 
       - name: install sing-box
         run: |
+          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' hako/files/common.sh)
+          test -n "$SING_BOX_VERSION"
           mkdir -p "$RUNNER_TEMP/sing-box"
           curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box-$SING_BOX_VERSION-linux-amd64.tar.gz" |
             tar -xzf - -C "$RUNNER_TEMP/sing-box" --strip-components=1
+          "$RUNNER_TEMP/sing-box/sing-box" version | grep -Fx "sing-box version $SING_BOX_VERSION"
           echo "$RUNNER_TEMP/sing-box" >> "$GITHUB_PATH"
 
       - name: run tests

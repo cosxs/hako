@@ -1,13 +1,11 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { PlusIcon, XIcon } from 'lucide-react'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { Button } from '@/components/ui/button'
+import { ListField } from '@/components/list-input'
 import { Field, FieldContent, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -100,57 +98,6 @@ export function TakeoverPage() {
   return <TakeoverForm key={JSON.stringify(values)} profile={profile} device={device} values={values} />
 }
 
-// a list edited an item a row, each removed on its own; an item of the wrong
-// form shows as such
-function ListRow({
-  id,
-  label,
-  value,
-  touched,
-  check,
-  onChange,
-}: {
-  id: string
-  label: string
-  value: string[]
-  touched: boolean
-  check: (item: string) => boolean
-  onChange: (value: string[]) => void
-}) {
-  // one empty item to start with
-  const list = value.length ? value : ['']
-  return (
-    <Field orientation="horizontal" className="items-start gap-4 py-2.5">
-      <FieldContent className="min-w-0 gap-0.5 pt-2">
-        <FieldLabel htmlFor={`${id}-0`} className="font-normal">
-          {label}
-        </FieldLabel>
-      </FieldContent>
-      <div className="flex w-2/3 shrink-0 flex-col gap-1.5">
-        {list.map((item, index) => (
-          <div key={index} className="flex gap-1.5">
-            <Input
-              id={`${id}-${index}`}
-              aria-label={label}
-              className="bg-background font-mono text-[13px]"
-              value={item}
-              aria-invalid={touched && !check(item)}
-              onChange={(event) => onChange(list.map((other, i) => (i === index ? event.target.value : other)))}
-            />
-            <Button type="button" variant="ghost" size="icon" aria-label="移除" onClick={() => onChange(list.filter((_, i) => i !== index))}>
-              <XIcon />
-            </Button>
-          </div>
-        ))}
-        <Button type="button" variant="ghost" size="sm" className="self-start text-muted-foreground" onClick={() => onChange([...list, ''])}>
-          <PlusIcon />
-          添加
-        </Button>
-      </div>
-    </Field>
-  )
-}
-
 // several of the items chosen; none chosen shows as such
 function MultiSelect({
   id,
@@ -229,12 +176,12 @@ function TakeoverForm({ profile, device, values }: { profile: Profile; device: D
   const list = (name: ListName, title: string, check: (item: string) => boolean) => (
     <form.Field name={name}>
       {(field) => (
-        <ListRow
+        <ListField
           id={`takeover-${name}`}
           label={title}
           value={field.state.value}
-          touched={submitted || field.state.meta.isTouched}
-          check={check}
+          itemLabel="地址"
+          invalid={(item) => (submitted || field.state.meta.isTouched) && !check(item)}
           onChange={field.handleChange}
         />
       )}

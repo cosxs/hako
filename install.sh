@@ -41,4 +41,4 @@ apk update
 # shellcheck disable=SC2046,SC2086
 apk add --allow-untrusted $(ls $pkgs 2> /dev/null)
 
-echo "Hako installed. Install the sing-box core from the Hako page in LuCI."
+echo "Hako installed. Open Services > Hako in LuCI and install sing-box under Settings."
