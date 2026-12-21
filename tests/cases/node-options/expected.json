@@ -11,12 +11,63 @@
     "servers": [
       {
         "type": "local",
-        "tag": "local"
+        "tag": "local",
+        "prefer_go": true,
+        "neighbor_domain": [
+          ".",
+          ".lan"
+        ],
+        "connect_timeout": "3s",
+        "tcp_fast_open": true
       },
       {
         "type": "udp",
         "tag": "alidns",
-        "server": "223.5.5.5"
+        "server": "223.5.5.5",
+        "server_port": 53,
+        "connect_timeout": "3s",
+        "udp_fragment": true
+      },
+      {
+        "type": "tcp",
+        "tag": "TCP DNS",
+        "server": "dns.example.org",
+        "server_port": 5353,
+        "domain_resolver": {
+          "server": "local",
+          "strategy": "ipv4_only"
+        },
+        "tcp_fast_open": true
+      },
+      {
+        "type": "tls",
+        "tag": "DoT",
+        "server": "192.0.2.1",
+        "server_port": 853,
+        "tls": {
+          "server_name": "dns.example.org",
+          "insecure": false,
+          "min_version": "1.2",
+          "ech": {
+            "enabled": false
+          }
+        },
+        "connect_timeout": "4s",
+        "tcp_fast_open": true
+      },
+      {
+        "type": "quic",
+        "tag": "DoQ",
+        "server": "dns.example.org",
+        "server_port": 8853,
+        "tls": {
+          "server_name": "dns.example.org",
+          "alpn": [
+            "doq"
+          ]
+        },
+        "domain_resolver": "local",
+        "connect_timeout": "5s"
       },
       {
         "type": "fakeip",
@@ -28,7 +79,36 @@
         "type": "https",
         "tag": "remote",
         "detour": "Proxy",
-        "server": "1.1.1.1"
+        "server": "1.1.1.1",
+        "server_port": 443,
+        "path": "/dns-query",
+        "headers": {
+          "X-Test": [
+            "first",
+            "second"
+          ]
+        },
+        "tls": {
+          "server_name": "dns.example.org",
+          "min_version": "1.2"
+        },
+        "connect_timeout": "6s"
+      },
+      {
+        "type": "h3",
+        "tag": "DoH3",
+        "server": "dns.example.org",
+        "server_port": 8443,
+        "path": "/custom/dns-query",
+        "headers": {
+          "X-Trace": "one:two"
+        },
+        "tls": {
+          "server_name": "dns.example.org",
+          "min_version": "1.3"
+        },
+        "domain_resolver": "local",
+        "connect_timeout": "3s"
       }
     ],
     "rules": [
@@ -456,6 +536,7 @@
       "initial_packet_size": 1252,
       "disable_path_mtu_discovery": true,
       "idle_timeout": "30s",
+      "stream_receive_window": 6291456,
       "max_concurrent_streams": 100,
       "tls": {
         "server_name": "realm.example.com",

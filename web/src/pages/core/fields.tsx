@@ -1,6 +1,8 @@
-import { MinusIcon, PlusIcon } from 'lucide-react'
+import { ExternalLinkIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 
+import { ChoiceSelect } from '@/components/choice-select'
+import { ListInput } from '@/components/list-input'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,18 +14,31 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
-import { joined, validJsonObject } from '@/lib/core'
+import { joined } from '@/lib/core'
 import type { UciSection } from '@/lib/uci'
 import { cn } from '@/lib/utils'
 
 // the controls of the core settings, on the muted cards of their rows
+
+export function SingBoxDocs({ page }: { page: string }) {
+  return (
+    <a
+      href={`https://sing-box.sagernet.org/zh-Hans/docs/configuration/${page}/`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary hover:underline"
+    >
+      官方文档 <ExternalLinkIcon className="size-3" aria-hidden="true" />
+    </a>
+  )
+}
 
 export function TextInput({
   id,
@@ -62,18 +77,22 @@ export function UnitInput({
   id,
   value,
   unit,
+  numeric,
   invalid,
   onChange,
 }: {
   id: string
   value: string
   unit: string
+  numeric?: boolean
   invalid?: boolean
   onChange: (value: string) => void
 }) {
   return (
     <InputGroup className="bg-background">
-      <InputGroupInput id={id} value={value} aria-invalid={invalid} onChange={(event) => onChange(event.target.value)} />
+      <InputGroupInput id={id} type={numeric ? 'number' : 'text'} value={value} aria-invalid={invalid}
+        inputMode={numeric ? 'decimal' : undefined} step={numeric ? 'any' : undefined}
+        onChange={(event) => onChange(event.target.value)} />
       <InputGroupAddon align="inline-end">
         <InputGroupText>{unit}</InputGroupText>
       </InputGroupAddon>
@@ -81,36 +100,64 @@ export function UnitInput({
   )
 }
 
-// a choice of items, value to text; one set that is none of them stays a choice
-export function ChoiceSelect({
-  id,
-  items,
-  value,
-  invalid,
-  mono,
-  onChange,
+export function OptionField({
+  id, label, value, onChange, invalid, error, choices, clearLabel, unit, placeholder, width, itemLabel = '来源', multiline = false, inputType,
 }: {
   id: string
-  items: Record<string, string>
-  value: string
-  invalid?: boolean
-  mono?: boolean
-  onChange: (value: string) => void
+  label: string
+  value: string | boolean | string[]
+  onChange: (value: string | boolean | string[]) => void
+  invalid: boolean
+  error?: string
+  choices?: Record<string, string>
+  clearLabel?: string
+  unit?: string
+  placeholder?: string
+  width: string
+  itemLabel?: string
+  multiline?: boolean
+  inputType?: 'number' | 'text' | 'password'
 }) {
-  const all = value && !(value in items) ? { ...items, [value]: value } : items
   return (
-    <Select items={all} value={value in all ? value : null} onValueChange={(next) => onChange(String(next ?? ''))}>
-      <SelectTrigger id={id} aria-invalid={invalid} className={cn('w-full bg-background data-placeholder:text-foreground', mono && 'font-mono text-[13px]')}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent className="max-h-80">
-        {Object.entries(all).map(([item, text]) => (
-          <SelectItem key={item} value={item} className={cn(mono && 'font-mono text-[13px]')}>
-            {text}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
+      <FieldLabel htmlFor={id} className={cn('min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]', (Array.isArray(value) || multiline) && '@sm:h-9 @sm:self-start')}>
+        {label}
+      </FieldLabel>
+      {typeof value === 'boolean' ? (
+        <Switch id={id} checked={value} onCheckedChange={onChange} />
+      ) : (
+        <div className={width}>
+          {Array.isArray(value) ? (
+            <ListInput id={id} itemLabel={itemLabel} value={value} invalid={invalid} onChange={onChange} />
+          ) : multiline ? (
+            <Textarea
+              id={id}
+              value={value}
+              aria-invalid={invalid}
+              spellCheck={false}
+              className="max-h-48 bg-background font-mono text-[13px]"
+              onChange={(event) => onChange(event.target.value)}
+            />
+          ) : choices ? (
+            <ChoiceSelect id={id} items={choices} value={value} invalid={invalid} clearLabel={clearLabel} onChange={onChange} />
+          ) : unit ? (
+            <UnitInput id={id} unit={unit} numeric={inputType === 'number'} value={value} invalid={invalid} onChange={onChange} />
+          ) : (
+            <TextInput
+              id={id}
+              type={inputType ?? (label === 'secret' ? 'password' : 'text')}
+              mono={label !== 'secret'}
+              describedBy={invalid && error ? `${id}-error` : undefined}
+              placeholder={placeholder}
+              value={value}
+              invalid={invalid}
+              onChange={onChange}
+            />
+          )}
+          {invalid && error && <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
+        </div>
+      )}
+    </Field>
   )
 }
 
@@ -143,7 +190,7 @@ export function SectionTable({
   cells: (section: UciSection) => ReactNode[]
   busy?: boolean
   onOpen: (section: UciSection | null) => void
-  onDelete: (section: UciSection) => void
+  onDelete?: (section: UciSection) => void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const selectedSection = sections.find((section) => section['.name'] === selected) ?? null
@@ -154,7 +201,7 @@ export function SectionTable({
       onOpen(section)
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault()
-      onDelete(section)
+      if (!busy) onDelete?.(section)
     }
   }
 
@@ -209,8 +256,8 @@ export function SectionTable({
           variant="outline"
           size="icon-sm"
           aria-label={joined('删除选中的', label)}
-          disabled={busy || !selectedSection}
-          onClick={() => selectedSection && onDelete(selectedSection)}
+          disabled={busy || !selectedSection || !onDelete}
+          onClick={() => selectedSection && onDelete?.(selectedSection)}
         >
           <MinusIcon />
         </Button>
@@ -265,61 +312,5 @@ export function DeleteSectionDialog({
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  )
-}
-
-// sing-box fields written as a JSON object, in a dialog of their own; done
-// gives them back to the form, which saves them
-export function JsonFieldsDialog({
-  title,
-  value,
-  onDone,
-  onOpenChange,
-}: {
-  title: string
-  value: string
-  onDone: (value: string) => void
-  onOpenChange: (open: boolean) => void
-}) {
-  const [text, setText] = useState(value)
-  const [tried, setTried] = useState(false)
-  const valid = validJsonObject(text)
-
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
-        <form
-          noValidate
-          className="flex flex-col gap-4"
-          onSubmit={(event) => {
-            event.preventDefault()
-            // the form of the page is not submitted with it
-            event.stopPropagation()
-            setTried(true)
-            if (!valid) return
-            onDone(text)
-            onOpenChange(false)
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            <DialogDescription className="sr-only">sing-box 字段的 JSON 对象，保存页面时一并保存。</DialogDescription>
-          </DialogHeader>
-          <Textarea
-            aria-label={title}
-            rows={10}
-            spellCheck={false}
-            value={text}
-            aria-invalid={tried && !valid}
-            className="max-h-96 min-h-48 font-mono text-[13px]"
-            onChange={(event) => setText(event.target.value)}
-          />
-          <DialogFooter>
-            <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
-            <Button type="submit">完成</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }

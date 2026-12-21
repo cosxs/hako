@@ -6,10 +6,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { profileQuery } from '@/lib/policy'
 import { DnsTab } from '@/pages/core/dns'
-import { ExperimentalTab, LogTab, NtpTab } from '@/pages/core/forms'
-import { HttpClientsTab, ServicesTab } from '@/pages/core/services'
+import { ApiTab, ExperimentalTab, LogTab, NtpTab } from '@/pages/core/forms'
+import { HttpClientsTab } from '@/pages/core/services'
 
-const TABS = { log: '日志', dns: 'DNS', ntp: 'NTP', http: 'HTTP 客户端', api: 'API', experimental: '实验性' }
+const TABS = { log: '日志', dns: 'DNS', ntp: 'NTP', http: 'HTTP 客户端', api: 'sing-box API', experimental: '实验性' }
 type Tab = keyof typeof TABS
 
 // the core settings of the profile in use, a tab for each object of the
@@ -52,7 +52,7 @@ export function CorePage() {
       ) : tab === 'http' ? (
         <HttpClientsTab profile={profile} />
       ) : (
-        <ServicesTab profile={profile} />
+        <ApiTab profile={profile} />
       )}
     </div>
   )

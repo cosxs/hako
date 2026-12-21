@@ -128,14 +128,11 @@
     }
   ],
   "http_clients": [
-    {
-      "tag": "Default",
-      "detour": "Proxy"
-    }
   ],
   "route": {
     "final": "Proxy",
     "default_domain_resolver": "alidns",
+    "find_process": true,
     "find_neighbor": true,
     "auto_detect_interface": true,
     "default_mark": 28515,

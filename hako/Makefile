@@ -14,7 +14,7 @@ define Package/hako
   CATEGORY:=Network
   TITLE:=A minimal sing-box client for OpenWrt
   URL:=https://github.com/cosxs/hako
-  DEPENDS:=firewall4 +ip-full +kmod-tun +kmod-nft-tproxy +kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-socket +ucode-mod-ubus
+  DEPENDS:=firewall4 +ip-full +kmod-tun +kmod-nft-tproxy +kmod-nft-socket +kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop
   PKGARCH:=all
 endef
 
@@ -70,11 +70,10 @@ define Package/hako/install
 	$(INSTALL_DATA) ./files/ucode/config.uc $(1)/usr/share/ucode/hako/config.uc
 	$(INSTALL_DATA) ./files/ucode/profile.uc $(1)/usr/share/ucode/hako/profile.uc
 
-	# the IP list of mainland China from SagerNet/sing-geoip, the latest when
-	# built: the initial_path of the geoip-cn rule set, which sing-box uses
-	# until it has downloaded and cached one of its own
+	# Offline initial_path files, used until sing-box caches its own updates.
 	$(INSTALL_DIR) $(1)/usr/share/hako/rule-set
 	$(INSTALL_DATA) ./files/rule-set/geoip-cn.srs $(1)/usr/share/hako/rule-set/geoip-cn.srs
+	$(INSTALL_DATA) ./files/rule-set/geosite-cn.srs $(1)/usr/share/hako/rule-set/geosite-cn.srs
 	echo "$(PKG_VERSION)-r$(PKG_RELEASE)" > $(1)/usr/share/hako/version
 endef
 

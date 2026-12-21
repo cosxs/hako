@@ -5,12 +5,14 @@ import { connect } from 'ubus';
 import * as socket from 'socket';
 import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
-import { dns_inbound, tun_route, tun_route_params } from 'hako.config';
+import { dns_inbound, tproxy_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
 import { SUBSCRIPTION_DIR, valid_name, profile_package, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
 
 const CONFIG_DIR = '/etc/config';
 // the template of a new profile
-const PROFILE_TEMPLATE = '/usr/share/hako/template/hako_template';
+const TEMPLATE_DIR = '/usr/share/hako/template';
+const TEMPLATE_PACKAGE = 'hako_template';
+const PROFILE_TEMPLATE = `${TEMPLATE_DIR}/${TEMPLATE_PACKAGE}`;
 const GENERATOR = '/usr/share/hako/ucode/generate.uc';
 const RUN_DIR = '/var/run/hako';
 const RUN_CONFIG = `${RUN_DIR}/config.json`;
@@ -89,7 +91,7 @@ function instance_pid() {
   ubus.disconnect();
 
   for (let name, instance in services?.hako?.instances ?? {})
-    if (instance.running)
+    if (name != 'service_bypass' && instance.running)
       return instance.pid;
 
   return null;
@@ -166,6 +168,24 @@ function check_title(title) {
     return 'exists';
 
   return null;
+}
+
+// Read the packaged template, never the editable profile named "default".
+// Only expose rule sections and the identifiers needed to resolve references.
+function rule_defaults(kind) {
+  const uci = cursor(TEMPLATE_DIR, '/var/empty');
+  if (!uci.load(TEMPLATE_PACKAGE))
+    return { error: 'template_unavailable' };
+
+  const sections = [];
+  uci.foreach(TEMPLATE_PACKAGE, null, (section) => {
+    const type = section['.type'];
+    if (type == kind || (kind == 'route_rule' && type == 'route_subrule'))
+      push(sections, section);
+    else if (type in [ 'dns_server', 'rule_set' ] || (kind == 'route_rule' && type == 'outbound'))
+      push(sections, { '.type': type, '.name': section['.name'], tag: section.tag || section['.name'], type: section.type });
+  });
+  return { sections: sections };
 }
 
 // a new profile from the template with its title: { name } or { error }
@@ -648,6 +668,16 @@ function install_running() {
 }
 
 const methods = {
+  router_options: {
+    call: function() {
+      return {
+        users: router_users(),
+        groups: router_groups(),
+        services: sort(keys(router_services()))
+      };
+    }
+  },
+
   status: {
     call: function() {
       const uci = cursor();
@@ -769,11 +799,16 @@ const methods = {
 
       const name = current_profile();
       const generated = profile_exists(name) ? command_output(`${generate_command(name)} 2>/dev/null`) : null;
-      const api = clash_api(load_json(RUN_CONFIG));
+      const config = load_json(RUN_CONFIG);
+      const api = clash_api(config);
+      // Router switches and group/service exceptions can change only nftables.
+      const firewall = dns_inbound(config) || tproxy_inbound(config);
+      const rules = firewall ? command_output(`ucode /usr/share/hako/ucode/firewall.uc ${RUN_CONFIG} 2>/dev/null`) : null;
 
       return {
         running: true,
-        current: generated != null && generated == readfile(RUN_CONFIG),
+        current: generated != null && generated == readfile(RUN_CONFIG) &&
+          (!firewall || (length(rules) > 0 && rules == readfile(`${RUN_DIR}/firewall.nft`))),
         restarting: access(RELOADING) == true,
         api: api != null && clash_request(api, 'GET', '/version')?.status == 200
       };
@@ -912,6 +947,14 @@ const methods = {
     call: function() {
       return { profile: current_profile(), profiles: list_profiles() };
     }
+  },
+
+  dns_rule_defaults: {
+    call: function() { return rule_defaults('dns_rule'); }
+  },
+
+  route_rule_defaults: {
+    call: function() { return rule_defaults('route_rule'); }
   },
 
   // a new profile from the template, with its title

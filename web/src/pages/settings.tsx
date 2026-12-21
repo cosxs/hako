@@ -1,5 +1,6 @@
-import { revalidateLogic, useForm } from '@tanstack/react-form'
+import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { PlusIcon, XIcon } from 'lucide-react'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -7,16 +8,17 @@ import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
+import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { saveSettings, settingsQuery, type Settings } from '@/lib/settings'
-import { FieldRow, FieldSection } from '@/pages/rules/form'
+import { routerOptionsQuery, saveSettings, settingsQuery, type Settings } from '@/lib/settings'
+import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 import { SingBoxSection } from '@/pages/sing-box'
 
 const URL_PATTERN = /^https?:\/\/\S+$/
 
-// the settings of Hako itself: sing-box and the latency tests
+// The settings of Hako itself: sing-box, the router and latency tests.
 export function SettingsPage() {
   const settingsResult = useQuery(settingsQuery)
   const error = settingsResult.error?.message
@@ -38,6 +40,56 @@ export function SettingsPage() {
   )
 }
 
+function BypassPicker({ id, kind, options, value, onChange }: {
+  id: string
+  kind: string
+  options: Record<string, string>
+  value: string[]
+  onChange: (next: string[]) => void
+}) {
+  const available = Object.keys(options).filter((name) => !value.includes(name)).sort()
+  return (
+    <FieldRow label={`绕过${kind}`} htmlFor={id} wide>
+      <div className="flex flex-wrap items-center justify-end gap-1.5">
+        {value.map((name) => (
+          <Button
+            key={name}
+            type="button"
+            variant="outline"
+            size="sm"
+            className="max-w-full bg-background font-mono text-[13px]"
+            title={options[name] ?? '当前不可用'}
+            aria-label={`移除绕过${kind} ${name}`}
+            onClick={() => onChange(value.filter((item) => item !== name))}
+          >
+            <span className="truncate">{name}</span>
+            <XIcon className="size-3.5 text-muted-foreground" />
+          </Button>
+        ))}
+        <Select
+          items={options}
+          value={null}
+          disabled={!available.length}
+          onValueChange={(name) => {
+            if (name && available.includes(name)) onChange([...value, name])
+          }}
+        >
+          <SelectTrigger id={id} size="sm" aria-label={`添加${kind}`} className="bg-background text-[13px]">
+            <PlusIcon className="size-3.5" /> 添加{kind}
+          </SelectTrigger>
+          <SelectContent className="max-h-64 min-w-48" align="end" alignItemWithTrigger={false}>
+            {available.map((name) => (
+              <SelectItem key={name} value={name} className="font-mono text-[13px]">
+                {options[name]}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </FieldRow>
+  )
+}
+
 function SettingsForm({ settings }: { settings: Settings }) {
   const queryClient = useQueryClient()
 
@@ -50,7 +102,15 @@ function SettingsForm({ settings }: { settings: Settings }) {
     onError: (failure: Error) => toast.error(`保存失败：${failure.message}`),
   })
 
+  const { data: options, error: optionsError } = useQuery(routerOptionsQuery)
+  const accounts = (ids: Record<string, number> = {}) =>
+    Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, `${name} (${id})`]))
   const schema = z.object({
+    routerProxy: z.boolean(),
+    routerDns: z.boolean(),
+    bypassUsers: z.array(z.string()),
+    bypassGroups: z.array(z.string()),
+    bypassServices: z.array(z.string()),
     testUrl: z.string().refine((value) => !value.trim() || URL_PATTERN.test(value.trim())),
     testTimeout: z.string().refine((value) => /^(\d*|(\d+(ms|s|m))+)$/.test(value.trim())),
   })
@@ -62,6 +122,15 @@ function SettingsForm({ settings }: { settings: Settings }) {
     onSubmit: ({ value }) => save.mutate(value),
   })
 
+  const routerProxy = useStore(form.store, (state) => state.values.routerProxy)
+  const routerDns = useStore(form.store, (state) => state.values.routerDns)
+  const bypass = (name: 'bypassUsers' | 'bypassGroups' | 'bypassServices', kind: string, choices: Record<string, string>) => (
+    <form.Field name={name}>
+      {(field) => (
+        <BypassPicker id={`settings-${name}`} kind={kind} options={choices} value={field.state.value} onChange={field.handleChange} />
+      )}
+    </form.Field>
+  )
   const invalid = (meta: { isTouched: boolean; isValid: boolean }) => meta.isTouched && !meta.isValid
 
   return (
@@ -73,6 +142,22 @@ function SettingsForm({ settings }: { settings: Settings }) {
         form.handleSubmit()
       }}
     >
+      <FieldSection title="路由器自身">
+        <form.Field name="routerProxy">
+          {(field) => <SwitchRow id="settings-router-proxy" label="接管流量" checked={field.state.value} onCheckedChange={field.handleChange} />}
+        </form.Field>
+        <form.Field name="routerDns">
+          {(field) => <SwitchRow id="settings-router-dns" label="接管 DNS" checked={field.state.value} onCheckedChange={field.handleChange} />}
+        </form.Field>
+        {bypass('bypassUsers', '用户', accounts(options?.users))}
+        {bypass('bypassGroups', '用户组', accounts(options?.groups))}
+        {bypass('bypassServices', '服务', Object.fromEntries((options?.services ?? []).map((name) => [name, name])))}
+        {optionsError && <p role="alert" className="py-2.5 text-xs text-destructive">无法读取路由器的用户、用户组和服务列表。</p>}
+        {options && !options.services.length && <p className="py-2.5 text-xs text-muted-foreground">当前系统没有可用的 cgroup v2 服务。</p>}
+        {!routerProxy && routerDns && (
+          <p className="py-2.5 text-xs text-muted-foreground">仅接管本机 DNS 时，返回 FakeIP 的域名可能无法从路由器访问。</p>
+        )}
+      </FieldSection>
       <FieldSection title="测速">
         <form.Field name="testUrl">
           {(field) => (

@@ -7,7 +7,11 @@
   "dns": {
     "final": "remote",
     "strategy": "ipv4_only",
-    "optimistic": true,
+    "optimistic": {
+      "enabled": true,
+      "timeout": "12h"
+    },
+    "timeout": "5s",
     "servers": [
       {
         "type": "local",
@@ -88,6 +92,133 @@
         "action": "respond"
       },
       {
+        "type": "logical",
+        "mode": "and",
+        "rules": [
+          {
+            "domain_suffix": [
+              "example.org"
+            ],
+            "query_type": [
+              "A",
+              "AAAA"
+            ]
+          },
+          {
+            "network": [
+              "udp"
+            ],
+            "invert": true,
+            "dns_search_domain": {
+              "local": "corp.example"
+            }
+          }
+        ],
+        "action": "reject",
+        "method": "drop"
+      },
+      {
+        "domain": [
+          "options.example"
+        ],
+        "action": "route-options",
+        "disable_optimistic_cache": true,
+        "rewrite_ttl": 0
+      },
+      {
+        "domain_suffix": [
+          "query.example"
+        ],
+        "action": "evaluate",
+        "tag": "lookup",
+        "server": "local",
+        "timeout": "1s"
+      },
+      {
+        "match_response": "lookup",
+        "response_rcode": "NOERROR",
+        "action": "respond"
+      },
+      {
+        "domain": [
+          "test.example"
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR",
+        "answer": [
+          "test.example. 60 IN A 192.0.2.1"
+        ]
+      },
+      {
+        "domain": [
+          "route.example"
+        ],
+        "action": "route",
+        "server": "remote",
+        "client_subnet": "192.0.2.0/24",
+        "interface_address": {
+          "eth0": [
+            "192.0.2.0/24",
+            "2001:db8::/64"
+          ],
+          "br-lan": [
+            "192.168.1.1"
+          ]
+        },
+        "default_interface_address": [
+          "198.51.100.0/24",
+          "2001:db8:1::/64"
+        ],
+        "dns_search_domain": {
+          "local": [
+            "lan",
+            "corp.example"
+          ]
+        },
+        "dns_server_address": {
+          "local": [
+            "192.0.2.1",
+            "2001:db8::/64"
+          ]
+        }
+      },
+      {
+        "dns_server_address": {
+          "local": "192.0.2.0/24"
+        },
+        "dns_search_domain": {
+          "local": [
+            "lab.example"
+          ]
+        },
+        "server": "alidns"
+      },
+      {
+        "preferred_by": [
+          "local"
+        ],
+        "server": "local"
+      },
+      {
+        "match_response": "lookup",
+        "response_rcode": 0,
+        "action": "respond"
+      },
+      {
+        "domain": [
+          "numeric.example"
+        ],
+        "action": "predefined",
+        "rcode": 9
+      },
+      {
+        "domain": [
+          "named.example"
+        ],
+        "action": "predefined",
+        "rcode": "NOTZONE"
+      },
+      {
         "query_type": [
           "A",
           "AAAA"
@@ -164,15 +295,18 @@
       ]
     }
   ],
-  "http_clients": [
-    {
-      "tag": "Default",
-      "detour": "Proxy"
-    }
-  ],
+  "http_clients": [],
   "route": {
     "final": "Proxy",
-    "default_domain_resolver": "alidns",
+    "default_domain_resolver": {
+      "server": "alidns",
+      "strategy": "prefer_ipv4",
+      "timeout": "4s",
+      "disable_cache": true,
+      "disable_optimistic_cache": true,
+      "rewrite_ttl": 0,
+      "client_subnet": "192.0.2.0/24"
+    },
     "find_neighbor": true,
     "auto_detect_interface": true,
     "rules": [
@@ -201,7 +335,20 @@
         "port": [
           853
         ],
-        "action": "reject"
+        "action": "reject",
+        "interface_address": {
+          "eth0": [
+            "192.0.2.0/24",
+            "2001:db8::/64"
+          ],
+          "br-lan": [
+            "192.168.1.1"
+          ]
+        },
+        "default_interface_address": [
+          "198.51.100.0/24",
+          "2001:db8:1::/64"
+        ]
       },
       {
         "protocol": [
@@ -214,6 +361,28 @@
           "geoip-cn"
         ],
         "outbound": "Direct"
+      },
+      {
+        "client": ["chromium", "OpenSSH_9.9 example"],
+        "process_name": ["curl"],
+        "process_path": ["/usr/bin/my client"],
+        "process_path_regex": ["^/usr/bin/(curl|wget)$"],
+        "user": ["root"],
+        "user_id": [0, 453],
+        "gateway_mac_address": ["02:00:00:00:00:01"],
+        "dns_server_address": {"local": ["192.0.2.1", "2001:db8::/64"]},
+        "dns_search_domain": {"local": ["corp.example", "lan"]},
+        "outbound": "Direct"
+      },
+      {
+        "type": "logical",
+        "mode": "and",
+        "outbound": "Direct",
+        "rules": [
+          {"network": ["icmp"]},
+          {"dns_server_address": {"local": ["192.0.2.0/24"]}},
+          {"user_id": [1000], "invert": true}
+        ]
       }
     ],
     "rule_set": [
@@ -233,6 +402,28 @@
             "domain_suffix": [
               "ads.example.com",
               "tracker.example.net"
+            ]
+          }
+        ]
+      },
+      {
+        "tag": "inline-nested",
+        "type": "inline",
+        "rules": [
+          {"domain_suffix": ["example.org"], "query_type": ["A", 28]},
+          {
+            "type": "logical",
+            "mode": "and",
+            "rules": [
+              {"network": ["tcp"], "port": [443]},
+              {
+                "type": "logical",
+                "mode": "or",
+                "rules": [
+                  {"domain": "example.net"},
+                  {"ip_cidr": ["192.0.2.0/24"], "invert": true}
+                ]
+              }
             ]
           }
         ]

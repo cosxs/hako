@@ -1,136 +1,18 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { deleteSections, findOutbound, findSubscription, list } from '@/lib/outbounds'
+import { dnsMapError } from '@/lib/address-conditions'
+import { optionsText, parseOptions, type ClientOptions } from '@/lib/client-fields'
+import { activeDnsServers, dnsServerDetour } from '@/lib/core'
+import { conditionKeys, conditionText, MATCH_KEYS, MATCH_SOURCE, ruleSets, type ConditionOptions } from '@/lib/conditions'
+import { dnsConfigServerChoices, names, nativeRuleUsers, resolveSection, ruleTree } from '@/lib/dns-rule-data'
+import { headlessRulesError, headlessSummary, readHeadlessRules } from '@/lib/headless-rules'
+import { deleteSections, durationField, findOutbound, findSubscription, list } from '@/lib/outbounds'
 import { isGroup, label, type Profile, type Subscription } from '@/lib/policy'
-import { addSection, applying, deleteOptions, getConfig, order, setOptions, writeSection, type UciSection } from '@/lib/uci'
+import { routeAction, routeActionOptions, type RouteActionValues } from '@/lib/route-actions'
+import { readRouteChild, routeMatches, subruleError, type MatchRule } from '@/lib/rule-matches'
+import { addSection, applying, deleteOptions, flag, getConfig, order, setOptions, writeSection, type UciSection } from '@/lib/uci'
 
-// the route rules of a profile as the rules page edits them: standard rules
-// of one condition, and logical ones with their conditions as route_subrule
-// sections naming their id. The rules Hako adds (sniffing, DNS hijacking,
-// private addresses, the outbound modes) are shown with the others. The rule
-// sets are sections of their own, which a rule_set
-// condition names, as route.rule_set and the rule_set of a rule in sing-box
-
-export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
-
-type Condition = {
-  // what the value is called in a dialog; a flag has none
-  label: string
-  kind: 'list' | 'flag' | 'choice' | 'set'
-  choices?: string[]
-  valid?: (value: string) => boolean
-}
-
-function isHostname(value: string) {
-  return /^\.?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.?$/.test(value)
-}
-
-function isRegex(value: string) {
-  try {
-    new RegExp(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function isCidr(value: string) {
-  const [address, prefix, ...rest] = value.split('/')
-  if (rest.length || (prefix != null && !/^\d{1,3}$/.test(prefix))) return false
-  if (address.includes(':')) return /^[0-9A-Fa-f:.]+$/.test(address) && (prefix == null || Number(prefix) <= 128)
-  const octets = address.split('.')
-  return octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255) && (prefix == null || Number(prefix) <= 32)
-}
-
-function isPort(value: string) {
-  return /^\d{1,5}$/.test(value) && Number(value) <= 65535
-}
-
-function isRange(value: string) {
-  const match = /^(\d*):(\d*)$/.exec(value)
-  return !!match && (match[1] !== '' || match[2] !== '') && [match[1], match[2]].every((port) => port === '' || isPort(port))
-}
-
-export const CONDITIONS: Record<string, Condition> = {
-  domain: { label: '域名', kind: 'list', valid: isHostname },
-  domain_suffix: { label: '域名', kind: 'list', valid: isHostname },
-  domain_keyword: { label: '关键字', kind: 'list' },
-  domain_regex: { label: '正则', kind: 'list', valid: isRegex },
-  ip_cidr: { label: '地址段', kind: 'list', valid: isCidr },
-  ip_is_private: { label: '', kind: 'flag' },
-  source_ip_cidr: { label: '地址段', kind: 'list', valid: isCidr },
-  source_ip_is_private: { label: '', kind: 'flag' },
-  source_mac_address: { label: 'MAC', kind: 'list', valid: (value) => /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/.test(value) },
-  source_hostname: { label: '设备名', kind: 'list' },
-  port: { label: '端口', kind: 'list', valid: isPort },
-  port_range: { label: '端口范围', kind: 'list', valid: isRange },
-  source_port: { label: '端口', kind: 'list', valid: isPort },
-  source_port_range: { label: '端口范围', kind: 'list', valid: isRange },
-  network: { label: '网络', kind: 'choice', choices: ['tcp', 'udp'] },
-  protocol: { label: '协议', kind: 'list', valid: (value) => PROTOCOLS.includes(value) },
-  ip_version: { label: '版本', kind: 'choice', choices: ['4', '6'] },
-  inbound: { label: '入站', kind: 'list' },
-  auth_user: { label: '用户', kind: 'list' },
-  // rule sets by section name, chosen from those there
-  rule_set: { label: '规则集', kind: 'set' },
-}
-
-// the types of the menu, in groups
-export const CONDITION_GROUPS = [
-  ['domain', 'domain_suffix', 'domain_keyword', 'domain_regex'],
-  ['ip_cidr', 'ip_is_private'],
-  ['source_ip_cidr', 'source_ip_is_private', 'source_mac_address', 'source_hostname'],
-  ['port', 'port_range', 'source_port', 'source_port_range'],
-  ['network', 'protocol', 'ip_version', 'inbound', 'auth_user'],
-  ['rule_set'],
-]
-
-// what a rule matches; clash_mode is for the rules of the outbound modes
-const MATCH_KEYS = [...Object.keys(CONDITIONS), 'clash_mode']
-
-// a rule_set condition matching the IP CIDRs of its rule sets against the
-// source address, not the destination
-export const MATCH_SOURCE = 'rule_set_ip_cidr_match_source'
-
-// Keep accepting multiple values pasted on a single line. A regex can
-// contain literal commas, so only split it at a comma followed by spaces.
-export function conditionValues(key: string, rows: string[]) {
-  if (CONDITIONS[key]?.kind !== 'list') return rows
-  return rows
-    .flatMap((row) => row.split(key === 'domain_regex' ? /,\s+/ : /[\s,]+/))
-    .map((value) => value.trim())
-    .filter(Boolean)
-}
-
-export function validValues(key: string, values: string[]) {
-  const condition = CONDITIONS[key]
-  if (!condition || condition.kind === 'flag') return true
-  return values.length > 0 && values.every((value) => !condition.valid || condition.valid(value))
-}
-
-export function conditionKeys(section: Record<string, unknown>) {
-  return MATCH_KEYS.filter((key) => list(section[key] as string | string[] | undefined).some((value) => value !== ''))
-}
-
-// Keep the individual values intact while editing, including empty rows.
-export function conditionRows(profile: Profile, key: string, options: Record<string, unknown>) {
-  const values = list(options[key] as string | string[] | undefined)
-  if (key === 'rule_set') return values.map((ref) => findRuleSet(profile, ref)?.['.name'] ?? ref)
-  if (CONDITIONS[key]?.kind === 'flag') return []
-  if (CONDITIONS[key]?.kind === 'choice') return values.slice(0, 1)
-  return values
-}
-
-export function validCondition(profile: Profile, key: string, rows: string[]) {
-  const values = conditionValues(key, rows)
-  if (key === 'rule_set') return values.length > 0 && values.every((ref) => findRuleSet(profile, ref))
-  return validValues(key, values)
-}
-
-// the value a type starts with when chosen
-export function initialValue(key: string): string[] {
-  return CONDITIONS[key]?.kind === 'choice' ? [CONDITIONS[key].choices![0]] : []
-}
+export { ruleSets }
 
 export type RuleKind = 'standard' | 'logical'
 
@@ -146,39 +28,6 @@ export function subrulesOf(profile: Profile, rule: UciSection) {
   return rule.id ? profile.sections.filter((section) => section['.type'] === 'route_subrule' && section.rule === rule.id) : []
 }
 
-export function ruleSets(profile: Profile) {
-  return profile.sections.filter((section) => section['.type'] === 'rule_set')
-}
-
-export function findRuleSet(profile: Profile, ref: string) {
-  const sets = ruleSets(profile)
-  return sets.find((section) => section['.name'] === ref) ?? sets.find((section) => section.tag === ref)
-}
-
-function valuesText(profile: Profile, key: string, section: Record<string, unknown>) {
-  if (CONDITIONS[key]?.kind === 'flag') return 'true'
-  const values = list(section[key] as string | string[] | undefined)
-  return (
-    key === 'rule_set'
-      ? values.map((ref) => {
-          const set = findRuleSet(profile, ref)
-          return set ? label(set) : ref
-        })
-      : values
-  ).join(', ')
-}
-
-// a condition as a table shows it: its type, inverted as not, and values; one
-// written as JSON as it is
-export function conditionText(profile: Profile, options: Record<string, unknown>) {
-  const not = options.invert === '1' ? 'not ' : ''
-  if (typeof options.json === 'string') return { type: `${not}json`, value: options.json.replace(/\s+/g, ' ') }
-  const keys = conditionKeys(options)
-  if (keys.length === 1) return { type: `${not}${keys[0]}`, value: valuesText(profile, keys[0], options) }
-  if (!keys.length) return { type: '-', value: '' }
-  return { type: `${not}multiple`, value: keys.map((key) => `${key} ${valuesText(profile, key, options)}`).join('; ') }
-}
-
 // the mode of a logical rule, and or or as sing-box has them
 export function logicalMode(section: UciSection) {
   return section.mode === 'or' ? 'or' : 'and'
@@ -186,38 +35,27 @@ export function logicalMode(section: UciSection) {
 
 export function ruleText(profile: Profile, section: UciSection) {
   if (section.type !== 'logical') return conditionText(profile, section)
-  const joiner = section.mode === 'or' ? ' || ' : ' && '
+  const joiner = section.mode === 'or' ? ' OR ' : ' AND '
   const value = subrulesOf(profile, section)
     .map((sub) => {
-      const text = conditionText(profile, sub)
-      return `(${text.type} ${text.value})`
+      const child = readRouteChild(profile, sub)
+      return child ? `(${routeMatches.matchSummary(child)})` : '(子规则格式错误)'
     })
     .join(joiner)
   return { type: `${section.invert === '1' ? 'not ' : ''}${logicalMode(section)}`, value }
 }
 
-// the outbound of a rule as a dialog chooses it: reject, another action as
-// it is, or the section of the outbound or subscription named
-export const REJECT = '__reject'
-const ACTION = '__action:'
-
 export function outboundChoice(profile: Profile, subscriptions: Subscription[], section: UciSection) {
-  const action = typeof section.action === 'string' && section.action ? section.action : 'route'
-  if (action === 'reject') return REJECT
-  if (action !== 'route') return ACTION + action
   const ref = typeof section.outbound === 'string' ? section.outbound : ''
+  if (!ref) return ''
   return findOutbound(profile, ref)?.['.name'] ?? findSubscription(subscriptions, ref)?.name ?? ref
 }
 
-// an outbound as the rules show it; the hidden direct ones of the profile in
-// capitals, as REJECT, the way Surge shows DIRECT
 function outboundLabel(section: UciSection) {
   return section.type === 'direct' && section.hidden === '1' ? label(section).toUpperCase() : label(section)
 }
 
 export function outboundText(profile: Profile, subscriptions: Subscription[], choice: string) {
-  if (choice === REJECT) return 'REJECT'
-  if (choice.startsWith(ACTION)) return choice.slice(ACTION.length)
   const section = findOutbound(profile, choice)
   if (section) return outboundLabel(section)
   return findSubscription(subscriptions, choice)?.tag ?? choice
@@ -225,20 +63,14 @@ export function outboundText(profile: Profile, subscriptions: Subscription[], ch
 
 export type ChoiceGroup = { title: string; items: [string, string][] }
 
-// what a rule may use: the hidden nodes such as DIRECT and REJECT, then the
-// nodes, the groups and the subscriptions; a new rule takes the first. One
-// a rule has that is none of them stays a choice. The default outbound has
-// no REJECT
-export function outboundChoices(profile: Profile, subscriptions: Subscription[], current: string, reject = true): ChoiceGroup[] {
+// A bypass may omit its fallback outbound. Only final can follow the first one.
+export function outboundChoices(profile: Profile, subscriptions: Subscription[], current: string, target: 'rule' | 'final' | 'bypass' = 'rule'): ChoiceGroup[] {
   const outbounds = profile.outbounds.filter((section) => section.type !== 'shadowtls')
   const named = (sections: UciSection[]) => sections.map((section): [string, string] => [section['.name'], outboundLabel(section)])
   const groups: ChoiceGroup[] = [
     {
       title: '',
-      items: [
-        ...named(outbounds.filter((section) => !isGroup(section) && section.hidden === '1')),
-        ...(reject ? [[REJECT, 'REJECT'] as [string, string]] : []),
-      ],
+      items: named(outbounds.filter((section) => !isGroup(section) && section.hidden === '1')),
     },
     { title: '节点', items: named(outbounds.filter((section) => !isGroup(section) && section.hidden !== '1')) },
     { title: '策略组', items: named(outbounds.filter((section) => isGroup(section) && section.hidden !== '1')) },
@@ -246,19 +78,28 @@ export function outboundChoices(profile: Profile, subscriptions: Subscription[],
   ]
   if (current && !groups.some((group) => group.items.some(([value]) => value === current)))
     groups[0].items.unshift([current, outboundText(profile, subscriptions, current)])
+  if (target === 'final') groups[0].items.unshift(['', '第一个出站'])
+  if (target === 'bypass') groups[0].items.unshift(['', '不指定'])
   return groups.filter((group) => group.items.length)
 }
 
-// the options of a rule for its outbound; an empty one is removed
-function actionOptions(choice: string, drop: boolean): Record<string, string> {
-  if (choice === REJECT) return { action: 'reject', outbound: '', method: drop ? 'drop' : '' }
-  if (choice.startsWith(ACTION)) return { action: choice.slice(ACTION.length), outbound: '', method: '' }
-  return { action: '', outbound: choice, method: '' }
+export function routeActionTarget(profile: Profile, subscriptions: Subscription[], section: UciSection) {
+  const action = routeAction(section)
+  if (action === 'route' || action === 'bypass') {
+    const choice = outboundChoice(profile, subscriptions, section)
+    return choice ? outboundText(profile, subscriptions, choice) : ''
+  }
+  if (action === 'resolve') {
+    if (!section.server) return '按 DNS 规则'
+    const server = resolveSection(profile, 'dns_server', String(section.server))
+    return server ? label(server) : String(section.server)
+  }
+  return ''
 }
 
 // the conditions a rule has no more
-function clearedConditions() {
-  return Object.fromEntries([...MATCH_KEYS.filter((key) => key !== 'clash_mode'), MATCH_SOURCE].map((key) => [key, '']))
+function clearedConditions(): ConditionOptions {
+  return Object.fromEntries([...MATCH_KEYS, MATCH_SOURCE].map((key) => [key, '']))
 }
 
 // the inbounds of the device settings, which may name rule sets of the
@@ -270,59 +111,103 @@ async function deviceInbounds() {
   return sections.filter((section) => section['.type'] === 'inbound')
 }
 
-export type StandardValues = {
-  // the type of the condition; none for a rule of several, kept as they are
-  key: string
-  values: string[]
-  // for a rule_set condition: its IP CIDRs match the source address
-  matchSource: boolean
+export type RouteRuleValues = {
+  mode: 'and' | 'or'
+  conditions: ConditionOptions[]
   invert: boolean
-  outbound: string
-  drop: boolean
+  action: RouteActionValues
   comment: string
 }
 
-export function conditionOptions(profile: Profile, key: string, values: string[]): Record<string, string | string[]> {
-  if (CONDITIONS[key]?.kind === 'flag') return { [key]: '1' }
-  if (key === 'rule_set') return { [key]: values.map((ref) => findRuleSet(profile, ref)?.['.name'] ?? ref) }
-  return { [key]: values }
+// A flat rule has one entry per field. Never overwrite a second row or
+// turn the rows into logical subrules: sing-box combines each group itself.
+export function standardMatchOptions(rows: ConditionOptions[]): ConditionOptions {
+  const options = clearedConditions()
+  const used = new Set<string>()
+  for (const row of rows) {
+    const keys = conditionKeys(row)
+    if (keys.length !== 1) throw new Error('每一行需要一个匹配条件')
+    const [key] = keys
+    if (used.has(key)) throw new Error(`匹配条件 ${key} 重复，请在同一行中添加多个值`)
+    used.add(key)
+    options[key] = row[key]
+    if (key === 'rule_set' && row[MATCH_SOURCE]) options[MATCH_SOURCE] = row[MATCH_SOURCE]
+  }
+  return options
 }
 
-// a standard rule saved, which a logical one may have been: its conditions go
-export async function saveStandardRule(profile: Profile, section: UciSection | null, values: StandardValues) {
+function checkRouteConditions(profile: Profile, conditions: ConditionOptions[], logical = false) {
+  const servers = dnsConfigServerChoices(profile)
+  const sets = new Set(ruleSets(profile).filter((set) => set.enabled !== '0').map(label))
+  if (logical && !conditions.some((row) => row.enabled !== '0')) throw new Error('逻辑规则至少需要一条启用的子规则')
+  for (const [index, condition] of conditions.entries()) {
+    if (!logical) {
+      const error = dnsMapError(condition, servers)
+      if (error) throw new Error(error)
+      continue
+    }
+    if (condition.enabled === '0') continue
+    const rule = readRouteChild(profile, condition)
+    const prefix = `第 ${index + 1} 条子规则：`
+    if (!rule) throw new Error(prefix + '格式错误，请检查配置')
+    const error = subruleError(rule, routeMatches)
+    if (error) throw new Error(prefix + error)
+    for (const node of ruleTree(rule)) {
+      const invalid = dnsMapError(node, servers)
+      if (invalid) throw new Error(prefix + invalid)
+      for (const ref of names(node.rule_set)) {
+        if (!sets.has(ref)) throw new Error(prefix + `规则集 ${ref} 不存在或已停用`)
+      }
+    }
+  }
+}
+
+// Reuse route slots when inserting or sorting so other anonymous sections
+// (including DNS servers and subrules) keep their UCI names.
+function orderedSections(profile: Profile, slots: Set<string>, names: string[]) {
+  let i = 0
+  const all = profile.sections.map((s) => slots.has(s['.name']) ? names[i++] : s['.name'])
+  return all.concat(names.slice(i))
+}
+
+async function writeRouteRule(profile: Profile, section: UciSection | null, options: ConditionOptions, before?: string) {
+  if (section) {
+    if (section.builtin) options.builtin = section.builtin
+    await writeSection(profile.config, section, 'route_rule', options)
+    return
+  }
+  // Named custom sections stay editable even when identical to a legacy default.
+  const name = await writeSection(profile.config, null, 'route_rule', options, `route_rule_${Date.now()}`)
+  if (!before) return
+  const names = routeRules(profile).map((s) => s['.name'])
+  const index = names.indexOf(before)
+  if (index < 0) throw new Error('路由规则列表已变化，请刷新后重试')
+  const slots = new Set(names)
+  names.splice(index, 0, name)
+  await order(profile.config, orderedSections(profile, slots, names))
+}
+
+export async function saveStandardRule(profile: Profile, section: UciSection | null, values: RouteRuleValues, before?: string) {
   const { config } = profile
+  checkRouteConditions(profile, values.conditions)
+  const action = routeActionOptions(values.action)
+  const match = standardMatchOptions(values.conditions)
   await applying(config, async () => {
     const options = {
-      ...(values.key
-        ? {
-            ...clearedConditions(),
-            ...conditionOptions(profile, values.key, values.values),
-            [MATCH_SOURCE]: values.key === 'rule_set' && values.matchSource ? '1' : '',
-          }
-        : {}),
+      ...match,
       type: '',
       mode: '',
       id: '',
       invert: values.invert ? '1' : '',
       comment: values.comment.trim(),
-      ...actionOptions(values.outbound, values.drop),
+      ...action,
     }
     if (section) {
       const subrules = subrulesOf(profile, section)
       if (subrules.length) await deleteSections(profile, subrules, await deviceInbounds())
     }
-    await writeSection(config, section, 'route_rule', options)
+    await writeRouteRule(profile, section, options, before)
   })
-}
-
-export type LogicalValues = {
-  mode: 'and' | 'or'
-  invert: boolean
-  outbound: string
-  drop: boolean
-  comment: string
-  // the options of each condition, but the rule they belong to
-  conditions: Record<string, string | string[]>[]
 }
 
 function newId(profile: Profile) {
@@ -334,23 +219,25 @@ function newId(profile: Profile) {
 }
 
 // a logical rule saved, its conditions written again in their order
-export async function saveLogicalRule(profile: Profile, section: UciSection | null, values: LogicalValues) {
+export async function saveLogicalRule(profile: Profile, section: UciSection | null, values: RouteRuleValues, before?: string) {
   const { config } = profile
+  checkRouteConditions(profile, values.conditions, true)
+  const action = routeActionOptions(values.action)
   await applying(config, async () => {
     const id = (section?.type === 'logical' && typeof section.id === 'string' && section.id) || newId(profile)
     if (section) {
       const subrules = subrulesOf(profile, section)
       if (subrules.length) await deleteSections(profile, subrules, await deviceInbounds())
     }
-    await writeSection(config, section, 'route_rule', {
+    await writeRouteRule(profile, section, {
       ...clearedConditions(),
       type: 'logical',
       mode: values.mode,
       invert: values.invert ? '1' : '',
       id,
       comment: values.comment.trim(),
-      ...actionOptions(values.outbound, values.drop),
-    })
+      ...action,
+    }, before)
     for (const condition of values.conditions) await addSection(config, 'route_subrule', { ...condition, rule: id })
   })
 }
@@ -367,25 +254,53 @@ export async function deleteRule(profile: Profile, section: UciSection) {
 
 export const RULE_SET_TYPES = { remote: '远程', local: '本地', inline: '内联' }
 export type RuleSetType = keyof typeof RULE_SET_TYPES
-export const RULE_SET_FORMATS = ['binary', 'source']
+export const RULE_SET_FORMATS = { '': '自动识别', binary: 'binary', source: 'source' }
+const DEFAULT_RULE_SET_HOURS = '24'
 
-export function ruleSetType(set: UciSection): RuleSetType {
-  return typeof set.type === 'string' && set.type in RULE_SET_TYPES ? (set.type as RuleSetType) : 'local'
+export function validRuleSetHours(input: string) {
+  const hours = input.trim()
+  return !hours || (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(hours) && Number.isFinite(Number(hours)) && Number(hours) > 0)
 }
 
-// the format of a rule set file; one written without, by the extension of its
-// file, as sing-box guessed it. An inline rule set has none
-export function ruleSetFormat(set: UciSection | null | undefined) {
-  if (set && ruleSetType(set) === 'inline') return ''
-  if (typeof set?.format === 'string' && RULE_SET_FORMATS.includes(set.format)) return set.format
-  const file = String(set?.url ?? set?.path ?? '')
-  return /\.json(\?.*)?$/i.test(file) ? 'source' : 'binary'
+function ruleSetInterval(input: string, previous?: string | string[]) {
+  const hours = input.trim() || DEFAULT_RULE_SET_HOURS
+  // Preserve the exact duration when an existing interval is a repeating fraction of an hour.
+  if (typeof previous === 'string' && hours === durationField(previous, 'h')) return previous
+  if (!validRuleSetHours(hours)) throw new Error('请填写大于 0 的小时数')
+  return `${hours}h`
+}
+
+export function ruleSetType(set: UciSection): RuleSetType {
+  // sing-box treats an omitted type as inline. New forms still start on remote.
+  if (set.type == null || set.type === '') return 'inline'
+  return typeof set.type === 'string' && Object.hasOwn(RULE_SET_TYPES, set.type) ? (set.type as RuleSetType) : 'local'
+}
+
+// Match sing-box's case-sensitive extension check on the URL path.
+// Never infer the format from a query parameter or a fallback file.
+export function inferRuleSetFormat(source: string) {
+  let path: string
+  try {
+    path = decodeURIComponent(new URL(source.trim(), 'file:///').pathname)
+  } catch {
+    return ''
+  }
+  if (path.endsWith('.json')) return 'source'
+  if (path.endsWith('.srs')) return 'binary'
+  return ''
+}
+
+// The list shows the effective format. The editor preserves an omitted format.
+export function ruleSetFormat(set: UciSection) {
+  if (ruleSetType(set) === 'inline') return ''
+  return String(set.format || inferRuleSetFormat(ruleSetSource(set)) || '—')
 }
 
 // where a rule set is: its address, its path, or its rules
 export function ruleSetSource(set: UciSection) {
   const type = ruleSetType(set)
-  const value = type === 'remote' ? set.url : type === 'local' ? set.path : set.rules
+  if (type === 'inline') return headlessSummary(set.rules)
+  const value = type === 'remote' ? set.url : set.path
   return typeof value === 'string' ? value.replace(/\s+/g, ' ') : ''
 }
 
@@ -396,16 +311,22 @@ export const inboundsQuery = queryOptions({
 
 // what uses a rule set, which keeps it from being deleted: the rules and the
 // conditions naming it, the DNS rules, and the routes of tun
+function nativeChildUsesSet(profile: Profile, section: UciSection, tag: string) {
+  if (section['.type'] !== 'route_subrule' || !section.json) return false
+  const child = readRouteChild(profile, section)
+  return !child || ruleTree(child).some((node) => names(node.rule_set).includes(tag))
+}
+
 export function ruleSetUsers(profile: Profile, inbounds: UciSection[], set: UciSection) {
   const refers = (refs: string | string[] | undefined) => list(refs).some((ref) => ref === set['.name'] || ref === set.tag)
   const users: string[] = []
-  let dns = 0
+  let dns = nativeRuleUsers(profile, set)
   const rule = (section: UciSection) => {
     const text = ruleText(profile, section)
     return `规则：${section.comment || `${text.type} ${text.value}`}`
   }
   for (const section of profile.sections) {
-    if (!refers(section.rule_set)) continue
+    if (!refers(section.rule_set) && !nativeChildUsesSet(profile, section, label(set))) continue
     const type = section['.type']
     if (type === 'route_rule') users.push(rule(section))
     else if (type === 'route_subrule') {
@@ -429,23 +350,25 @@ export type RuleSetValues = {
   format: string
   url: string
   path: string
-  rules: string
-  // hours
-  interval: string
-  client: string
+  rules: MatchRule[] | null
+  initial_path: string
+  update_interval: string
+  http_client: string
 }
 
-// update intervals are hours, as the dialog takes them; another duration is
-// kept as it is
-export function intervalHours(value: string | string[] | undefined) {
-  const text = typeof value === 'string' ? value : ''
-  const match = /^(\d+)h$/.exec(text)
-  return match ? match[1] : text
-}
-
-function intervalValue(hours: string) {
-  const value = hours.trim()
-  return /^\d+$/.test(value) ? (Number(value) > 0 ? `${value}h` : '') : value
+export function ruleSetValues(section: UciSection | null): RuleSetValues {
+  const text = (key: string) => typeof section?.[key] === 'string' ? section[key] : ''
+  return {
+    type: section ? ruleSetType(section) : 'remote',
+    tag: text('tag'),
+    format: text('format'),
+    url: text('url'),
+    initial_path: text('initial_path'),
+    http_client: text('http_client'),
+    update_interval: durationField(section?.update_interval, 'h') || DEFAULT_RULE_SET_HOURS,
+    path: text('path'),
+    rules: readHeadlessRules(section?.rules),
+  }
 }
 
 // a rule set saved. What named it by its tag names it by its section then, so
@@ -453,6 +376,14 @@ function intervalValue(hours: string) {
 export async function saveRuleSet(profile: Profile, section: UciSection | null, values: RuleSetValues) {
   const { config } = profile
   const tag = values.tag.trim()
+  if (values.type === 'inline') {
+    const error = headlessRulesError(values.rules)
+    if (error) throw new Error(error)
+  }
+  if (section && label(section) !== tag && nativeRuleUsers(profile, section)) throw new Error('请先修改引用原标签的 DNS 规则')
+  if (section && label(section) !== tag && profile.sections.some((child) => nativeChildUsesSet(profile, child, label(section)))) {
+    throw new Error('请先修改引用原标签的路由子规则')
+  }
   await applying(config, async () => {
     const remote = values.type === 'remote'
     const name = await writeSection(
@@ -465,10 +396,10 @@ export async function saveRuleSet(profile: Profile, section: UciSection | null, 
         format: values.type === 'inline' ? '' : values.format,
         url: remote ? values.url.trim() : '',
         path: values.type === 'local' ? values.path.trim() : '',
-        rules: values.type === 'inline' ? values.rules.trim() : '',
-        update_interval: remote ? intervalValue(values.interval) : '',
-        http_client: remote ? values.client : '',
-        initial_path: remote && section ? ((section.initial_path as string) ?? '') : '',
+        rules: values.type === 'inline' ? JSON.stringify(values.rules) : '',
+        initial_path: remote ? values.initial_path.trim() : '',
+        http_client: remote ? values.http_client : '',
+        update_interval: remote ? ruleSetInterval(values.update_interval, section?.update_interval) : '',
       },
       `rule_set_${Date.now()}`,
     )
@@ -501,12 +432,12 @@ export async function setRuleEnabled(profile: Profile, section: UciSection, enab
 }
 
 // the rules in a new order, in the places they had among the sections
-export async function reorderRules(profile: Profile, names: string[]) {
-  const all = profile.sections.map((section) => section['.name'])
-  const shown = new Set(routeRules(profile).map((section) => section['.name']))
-  const slots = all.flatMap((name, index) => (shown.has(name) ? [index] : []))
-  slots.forEach((slot, index) => (all[slot] = names[index]))
-  await applying(profile.config, () => order(profile.config, all).then(() => {}))
+export async function reorderRules(profile: Profile, custom: UciSection[], names: string[]) {
+  const slots = new Set(custom.map((section) => section['.name']))
+  if (names.length !== slots.size || new Set(names).size !== slots.size || names.some((id) => !slots.has(id))) {
+    throw new Error('路由规则列表已变化，请重新排序')
+  }
+  await applying(profile.config, () => order(profile.config, orderedSections(profile, slots, names)))
 }
 
 export function routeSection(profile: Profile) {
@@ -519,28 +450,38 @@ export function routeSection(profile: Profile) {
 export type RouteValues = {
   // the outbound of what matches no rule
   final: string
+  findProcess: boolean
   // the MAC address and host name of LAN devices, in the log
   findNeighbor: boolean
   leaseFiles: string[]
   // empty for the first http client
   httpClient: string
   domainResolver: string
+  resolverFields: ClientOptions | null
 }
 
 export function routeValues(profile: Profile, subscriptions: Subscription[]): RouteValues {
   const route = routeSection(profile)
   return {
     final: finalChoice(profile, subscriptions),
-    // on unless switched off, as the template has it
-    findNeighbor: route?.find_neighbor !== '0',
+    findProcess: flag(route?.find_process),
+    findNeighbor: flag(route?.find_neighbor),
     leaseFiles: list(route?.dhcp_lease_files),
     httpClient: typeof route?.default_http_client === 'string' ? route.default_http_client : '',
     domainResolver: typeof route?.default_domain_resolver === 'string' ? route.default_domain_resolver : '',
+    resolverFields: parseOptions(String(route?.default_domain_resolver_fields ?? '')),
   }
 }
 
 export async function saveRoute(profile: Profile, values: RouteValues) {
   const { config } = profile
+  if (!values.resolverFields) throw new Error('默认域名解析器配置格式错误')
+  // Keep the server as a UCI reference. A resolver with no overrides stays a tag.
+  const resolver = { ...values.resolverFields }
+  delete resolver.server
+  if (!resolver.disable_cache) delete resolver.disable_cache
+  if (!resolver.disable_optimistic_cache) delete resolver.disable_optimistic_cache
+  if (typeof resolver.timeout === 'string') resolver.timeout = resolver.timeout.trim() || undefined
   await applying(config, async () => {
     await writeSection(
       config,
@@ -548,10 +489,12 @@ export async function saveRoute(profile: Profile, values: RouteValues) {
       'route',
       {
         final: values.final,
-        find_neighbor: values.findNeighbor ? '1' : '0',
+        find_process: values.findProcess ? '1' : '',
+        find_neighbor: values.findNeighbor ? '1' : '',
         dhcp_lease_files: values.leaseFiles.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
         default_http_client: values.httpClient,
         default_domain_resolver: values.domainResolver,
+        default_domain_resolver_fields: values.domainResolver ? optionsText(resolver) : '',
       },
       'route',
     )
@@ -560,6 +503,7 @@ export async function saveRoute(profile: Profile, values: RouteValues) {
 
 export function finalChoice(profile: Profile, subscriptions: Subscription[]) {
   const ref = String(routeSection(profile)?.final ?? '')
+  if (!ref) return ''
   return findOutbound(profile, ref)?.['.name'] ?? findSubscription(subscriptions, ref)?.name ?? ref
 }
 
@@ -570,5 +514,5 @@ export function httpClients(profile: Profile) {
 // the DNS servers that may resolve the domains of the outbounds: direct, as
 // the nodes are not up yet, and not fakeip
 export function domainResolvers(profile: Profile) {
-  return profile.sections.filter((section) => section['.type'] === 'dns_server' && section.type !== 'fakeip' && !section.detour)
+  return activeDnsServers(profile).filter((section) => section.type !== 'fakeip' && !dnsServerDetour(profile, section))
 }

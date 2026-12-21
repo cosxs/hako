@@ -11,10 +11,11 @@ type ListInputProps = {
   onChange: (items: string[]) => void
   onBlur?: () => void
   invalid?: boolean | ((item: string) => boolean)
+  suggestions?: string[]
 }
 
 // Keep empty rows while editing. Each form owns validation and serialization.
-export function ListInput({ id, itemLabel, value, onChange, onBlur, invalid }: ListInputProps) {
+export function ListInput({ id, itemLabel, value, onChange, onBlur, invalid, suggestions }: ListInputProps) {
   const rows = value.length ? value : ['']
 
   function replace(index: number, ...items: string[]) {
@@ -23,10 +24,16 @@ export function ListInput({ id, itemLabel, value, onChange, onBlur, invalid }: L
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
+      {suggestions && (
+        <datalist id={`${id}-suggestions`}>
+          {suggestions.map((item) => <option key={item} value={item} />)}
+        </datalist>
+      )}
       {rows.map((item, index) => (
         <InputGroup key={index} className="bg-background">
           <InputGroupInput
             id={index === 0 ? id : `${id}-${index}`}
+            list={suggestions ? `${id}-suggestions` : undefined}
             aria-label={index === 0 ? undefined : `${itemLabel} ${index + 1}`}
             aria-invalid={typeof invalid === 'function' ? invalid(item) : invalid}
             className="font-mono text-[13px]"

@@ -48,7 +48,7 @@ export const TABS = {
   quic: 'QUIC',
   key: '私钥',
   advanced: '高级',
-  dial: '拨号',
+  dial: '拨号字段',
 } as const
 
 export type Tab = keyof typeof TABS

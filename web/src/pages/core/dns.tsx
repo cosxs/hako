@@ -4,57 +4,66 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { DialFieldsRow, TlsFieldsRow } from '@/components/client-fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { Textarea } from '@/components/ui/textarea'
+import { dialErrors, duration, headerError, resolverTag, tlsErrors } from '@/lib/client-fields'
 import {
+  defaultDnsPort,
   deleteProfileSection,
-  detourChoices,
+  dialChoices,
+  dnsServerDetour,
   DNS_TYPES,
-  foreignRules,
-  foreignServers,
   dnsServerUsers,
   dnsServerValues,
   dnsValues,
-  finalServers,
+  dnsFinalChoices,
+  HTTPS_DNS_TYPES,
   REMOTE_DNS_TYPES,
   saveDns,
   saveDnsServer,
   sectionsOf,
   STRATEGIES,
   TLS_DNS_TYPES,
-  validCidr4,
-  validCidr6,
   type DnsServerValues,
   type DnsValues,
 } from '@/lib/core'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
 import type { UciSection } from '@/lib/uci'
-import { ChoiceSelect, DeleteSectionDialog, SaveButton, SectionTable, TextInput } from '@/pages/core/fields'
-import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
+import { DnsRules } from '@/pages/core/dns-rules'
+import { DeleteSectionDialog, OptionField, SaveButton, SectionTable, SingBoxDocs } from '@/pages/core/fields'
+import { FieldSection } from '@/pages/rules/form'
 
 function invalid(meta: { isTouched: boolean; isValid: boolean }) {
   return meta.isTouched && !meta.isValid
 }
 
-function isRulesJson(text: string) {
-  if (!text.trim()) return true
-  try {
-    return Array.isArray(JSON.parse(text))
-  } catch {
-    return false
-  }
+const subnet = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])
+const ipAddress = z.union([z.ipv4(), z.ipv6()])
+const fakeip4 = z.cidrv4()
+const fakeip6 = z.cidrv6()
+const validTimeout = (value: string) => !value || (duration.test(value) && !value.startsWith('-'))
+
+// sing-box needs at least two host bits in each configured pool.
+function rangeError(input: string, family: 4 | 6) {
+  const cidr = input.trim()
+  if (!cidr) return
+  const schema = family === 4 ? fakeip4 : fakeip6
+  if (!schema.safeParse(cidr).success) return `请填写有效的 IPv${family} CIDR 地址段`
+  const max = family === 4 ? 30 : 126
+  if (Number(cidr.split('/')[1]) > max) return `IPv${family} 前缀长度不能超过 /${max}`
 }
 
-// the DNS of the profile: the settings of the dns object, the servers, each
-// changed by its own dialog, and DNS rules of sing-box written as JSON, put
-// after the names of the LAN and before the split of mainland and foreign
-// answers
 export function DnsTab({ profile }: { profile: Profile }) {
   const values = dnsValues(profile)
-  return <DnsForm key={JSON.stringify(values)} profile={profile} values={values} />
+  return (
+    <div className="flex w-full max-w-[1120px] flex-col gap-6">
+      <DnsForm key={JSON.stringify([profile.config, values])} profile={profile} values={values} />
+      <DnsRules key={profile.config} profile={profile} />
+    </div>
+  )
 }
 
 function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
@@ -81,45 +90,73 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
     onError: (error: Error, section) => toast.error(`无法删除 DNS 服务器 ${label(section)}：${error.message}`),
   })
 
-  const finals = Object.fromEntries(finalServers(profile).map((server) => [server['.name'], label(server)]))
-  // the foreign domains, as the rules of the template split them off
-  const hasForeign = foreignRules(profile).length > 0
-  const foreigns = Object.fromEntries(foreignServers(profile).map((server) => [server['.name'], label(server)]))
+  const finals = dnsFinalChoices(profile)
+  const servers = sectionsOf(profile, 'dns_server').filter((s) => s.type !== 'fakeip')
   const form = useForm({
     defaultValues: values,
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z
         .object({
-          final: z.string(),
+          final: z.string().refine((value) => Object.hasOwn(finals, value), '请选择已启用且类型不是 fakeip 的 DNS 服务器'),
           fakeip: z.boolean(),
-          fakeip4: z.string(),
-          fakeip6: z.string(),
-          foreignServer: z.string(),
+          tag: z.string(),
+          inet4_range: z.string(),
+          inet6_range: z.string(),
           strategy: z.string(),
           optimistic: z.boolean(),
-          customRules: z.string().refine(isRulesJson),
+          optimistic_timeout: z.string().trim(),
+          timeout: z.string().trim().refine(validTimeout, '请填写带单位的时间，如 10s 或 500ms'),
+          reverse_mapping: z.boolean(),
+          client_subnet: z.string().trim().refine((v) => !v || subnet.safeParse(v).success, '请填写 IPv4、IPv6 地址或 CIDR 前缀'),
+          disable_cache: z.boolean(),
+          disable_expire: z.boolean(),
+          cache_capacity: z.string(),
         })
         .superRefine((value, context) => {
-          const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
-          if (hasForeign && !value.fakeip && !value.foreignServer) fail('foreignServer')
-          if (!validCidr4(value.fakeip4)) fail('fakeip4')
-          if (!validCidr6(value.fakeip6)) fail('fakeip6')
-          if (value.fakeip && !value.fakeip4.trim() && !value.fakeip6.trim()) fail('fakeip4')
+          const fail = (path: string, message = '') => context.addIssue({ code: 'custom', path: [path], message })
+          if (value.optimistic && !validTimeout(value.optimistic_timeout)) {
+            fail('optimistic_timeout', '请填写带单位的时间，如 3d 或 12h')
+          }
+          const capacity = value.cache_capacity.trim()
+          if (!value.optimistic && capacity && (!/^\d+$/.test(capacity) || Number(capacity) > 0xffffffff)) {
+            fail('cache_capacity', '请填写 0 到 4294967295 之间的整数')
+          }
+          if (!value.fakeip) return
+          const tag = value.tag.trim()
+          if (!tag) fail('tag', '请填写 FakeIP 服务器名称')
+          else if (servers.some((server) => label(server) === tag)) fail('tag', '该名称已被使用')
+          if (!value.inet4_range.trim() && !value.inet6_range.trim()) {
+            fail('inet4_range', '请至少填写一个 IPv4 或 IPv6 地址段')
+          }
+          const error4 = rangeError(value.inet4_range, 4)
+          const error6 = rangeError(value.inet6_range, 6)
+          if (error4) fail('inet4_range', error4)
+          if (error6) fail('inet6_range', error6)
         }),
     },
     onSubmit: ({ value }) => save.mutate(value),
   })
 
   const fakeip = useStore(form.store, (state) => state.values.fakeip)
-
-  // the built-in servers are not listed: local, the router's resolver, which
-  // the template uses throughout, and fakeip, which the FakeIP switch adds
-  const servers = sectionsOf(profile, 'dns_server').filter((section) => !['local', 'fakeip'].includes(String(section.type)))
-  const server = (section: UciSection) => {
-    return typeof section.server === 'string' && section.server ? section.server : '—'
-  }
-  const detours = detourChoices(profile)
+  const optimistic = useStore(form.store, (state) => state.values.optimistic)
+  const option = (name: Exclude<keyof DnsValues, 'fakeip'>, choices?: Record<string, string>) => (
+    <form.Field name={name}>
+      {(field) => (
+        <OptionField
+          id={`dns-${name}`}
+          label={name === 'optimistic_timeout' ? 'optimistic.timeout' : name}
+          width="w-full @min-[20rem]:w-3/5"
+          choices={choices}
+          clearLabel={name === 'strategy' ? '清空 strategy' : undefined}
+          value={field.state.value}
+          invalid={invalid(field.state.meta)}
+          error={field.state.meta.errors[0]?.message}
+          onChange={(next) => !Array.isArray(next) && field.handleChange(next)}
+        />
+      )}
+    </form.Field>
+  )
 
   return (
     <form
@@ -132,79 +169,33 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
     >
       {/* the settings of the dns object on the left, FakeIP on the right */}
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <FieldSection title="DNS">
-          <form.Field name="final">
-            {(field) => (
-              <FieldRow label="默认 DNS 服务器" htmlFor="dns-final" wide>
-                <ChoiceSelect id="dns-final" mono items={finals} value={field.state.value} onChange={field.handleChange} />
-              </FieldRow>
-            )}
-          </form.Field>
-          <form.Field name="strategy">
-            {(field) => (
-              <FieldRow label="解析策略" htmlFor="dns-strategy" wide>
-                <ChoiceSelect id="dns-strategy" items={STRATEGIES} value={field.state.value} onChange={field.handleChange} />
-              </FieldRow>
-            )}
-          </form.Field>
-          <form.Field name="optimistic">
-            {(field) => <SwitchRow id="dns-optimistic" label="乐观缓存" checked={field.state.value} onCheckedChange={field.handleChange} />}
-          </form.Field>
+        <FieldSection title="DNS" action={<SingBoxDocs page="dns" />}>
+          {option('final', finals)}
+          {option('strategy', STRATEGIES)}
+          {option('optimistic')}
+          {optimistic && option('optimistic_timeout')}
+          {!optimistic && option('disable_cache')}
+          {!optimistic && option('disable_expire')}
+          {!optimistic && option('cache_capacity')}
+          {option('timeout')}
+          {option('reverse_mapping')}
+          {option('client_subnet')}
         </FieldSection>
-        {hasForeign && (
-          <FieldSection title="FakeIP">
-            <form.Field name="fakeip">
-              {(field) => <SwitchRow id="dns-fakeip" label="启用" checked={field.state.value} onCheckedChange={field.handleChange} />}
-            </form.Field>
-            {fakeip && (
-              <form.Field name="fakeip4">
-                {(field) => (
-                  <FieldRow label="IPv4 地址段" htmlFor="dns-fakeip4" wide>
-                    <TextInput
-                      id="dns-fakeip4"
-                      mono
-                      value={field.state.value}
-                      invalid={field.state.meta.isTouched && !field.state.meta.isValid}
-                      onChange={field.handleChange}
-                    />
-                  </FieldRow>
-                )}
-              </form.Field>
-            )}
-            {fakeip && (
-              <form.Field name="fakeip6">
-                {(field) => (
-                  <FieldRow label="IPv6 地址段" htmlFor="dns-fakeip6" wide>
-                    <TextInput
-                      id="dns-fakeip6"
-                      mono
-                      value={field.state.value}
-                      invalid={field.state.meta.isTouched && !field.state.meta.isValid}
-                      onChange={field.handleChange}
-                    />
-                  </FieldRow>
-                )}
-              </form.Field>
-            )}
-            {!fakeip && (
-              <form.Field name="foreignServer">
-                {(field) => (
-                  <FieldRow label="境外 DNS 服务器" htmlFor="dns-foreign" wide>
-                    <ChoiceSelect
-                      id="dns-foreign"
-                      mono
-                      items={foreigns}
-                      value={field.state.value}
-                      invalid={field.state.meta.isTouched && !field.state.meta.isValid}
-                      onChange={field.handleChange}
-                    />
-                  </FieldRow>
-                )}
-              </form.Field>
-            )}
-          </FieldSection>
-        )}
+        <FieldSection title="FakeIP" action={<SingBoxDocs page="dns/server/fakeip" />}>
+          {fakeip ? (
+            <>
+              {option('tag')}
+              {option('inet4_range')}
+              {option('inet6_range')}
+            </>
+          ) : (
+            <div className="py-3">
+              <Button variant="outline" type="button" size="sm" onClick={() => form.setFieldValue('fakeip', true)}>添加 FakeIP 服务器</Button>
+            </div>
+          )}
+        </FieldSection>
       </div>
+      <SaveButton pending={save.isPending} />
 
       <section className="flex flex-col gap-2">
         <h3 className="px-0.5 text-[13px] font-semibold">DNS 服务器</h3>
@@ -215,33 +206,14 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
           cells={(section) => [
             label(section),
             DNS_TYPES[String(section.type)] ?? String(section.type ?? ''),
-            server(section),
-            section.detour ? (detours[String(section.detour)] ?? String(section.detour)) : '—',
+            section.type === 'local' ? '系统 DNS' : String(section.server || '—'),
+            dnsServerDetour(profile, section) || '—',
           ]}
           busy={remove.isPending}
           onOpen={(section) => setOpened({ section })}
           onDelete={setDeleting}
         />
       </section>
-
-      <section className="flex flex-col gap-2">
-        <h3 className="px-0.5 text-[13px] font-semibold">自定义规则</h3>
-        <form.Field name="customRules">
-          {(field) => (
-            <Textarea
-              aria-label="自定义 DNS 规则"
-              rows={9}
-              spellCheck={false}
-              value={field.state.value}
-              aria-invalid={invalid(field.state.meta)}
-              className="max-h-96 min-h-36 font-mono text-[13px]"
-              onChange={(event) => field.handleChange(event.target.value)}
-            />
-          )}
-        </form.Field>
-      </section>
-
-      <SaveButton pending={save.isPending} />
 
       {opened && <DnsServerDialog profile={profile} section={opened.section} onOpenChange={(open) => !open && setOpened(null)} />}
       <DeleteSectionDialog
@@ -261,10 +233,6 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
 function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile; section: UciSection | null; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const others = sectionsOf(profile, 'dns_server').filter((other) => other !== section)
-  const resolvers: Record<string, string> = Object.fromEntries([
-    ['', '默认'],
-    ...others.filter((other) => other.type !== 'fakeip').map((other) => [other['.name'], label(other)]),
-  ])
 
   const mutation = useMutation({
     mutationFn: (values: DnsServerValues) => untilApplied(() => saveDnsServer(profile, section, values)),
@@ -277,50 +245,86 @@ function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile;
   })
 
   const form = useForm({
-    defaultValues: dnsServerValues(section),
+    defaultValues: dnsServerValues(profile, section),
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z
         .object({
           tag: z.string(),
           type: z.string(),
+          prefer_go: z.boolean(),
+          neighbor_domain: z.array(z.string()),
+          tls: z.custom<DnsServerValues['tls']>(),
+          dial: z.custom<DnsServerValues['dial']>(),
           server: z.string(),
-          port: z.string(),
+          server_port: z.string(),
           path: z.string(),
-          tlsServerName: z.string(),
-          detour: z.string(),
-          domainResolver: z.string(),
+          headers: z.array(z.string()),
         })
         .superRefine((value, context) => {
-          const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
+          const fail = (path: string, message = '') => context.addIssue({ code: 'custom', path: [path], message })
           const tag = value.tag.trim()
-          if (!tag || others.map(label).includes(tag)) fail('tag')
-          if (REMOTE_DNS_TYPES.includes(value.type) && !value.server.trim()) fail('server')
-          if (value.port.trim() && !(/^\d+$/.test(value.port.trim()) && Number(value.port) > 0 && Number(value.port) < 65536)) fail('port')
+          if (!tag) fail('tag', '请填写 DNS 服务器名称')
+          else if (others.some((other) => label(other) === tag)) fail('tag', '该名称已被使用')
+          if (value.type === 'local' && value.neighbor_domain.some((item) => item.trim() && !item.trim().startsWith('.'))) {
+            fail('neighbor_domain', '域名后缀必须以 . 开头，如 .lan 或 .')
+          }
+          const dial = value.dial
+          const resolver = dial && resolverTag(dial)
+          if (!dial || Object.keys(dialErrors(dial)).length || resolver === tag) fail('dial')
+          if (!REMOTE_DNS_TYPES.includes(value.type)) return
+          if (TLS_DNS_TYPES.includes(value.type) && (!value.tls || Object.keys(tlsErrors(value.tls)).length)) fail('tls')
+          if (HTTPS_DNS_TYPES.includes(value.type)) {
+            const error = headerError(value.headers)
+            if (error) fail('headers', error)
+          }
+          const server = value.server.trim()
+          if (!server) fail('server', '请填写 DNS 服务器地址')
+          else if (dial && !dial.detour && !resolver && !ipAddress.safeParse(server).success) {
+            fail('server', '直连域名时，请在「拨号字段」中选择 domain_resolver')
+          }
+          const port = value.server_port.trim()
+          if (port && !(/^\d+$/.test(port) && Number(port) > 0 && Number(port) < 65536)) {
+            fail('server_port', '端口范围为 1–65535')
+          }
         }),
     },
     onSubmit: ({ value }) => mutation.mutate(value),
   })
 
   const type = useStore(form.store, (state) => state.values.type)
-  const remote = REMOTE_DNS_TYPES.includes(type)
+  const local = type === 'local'
+  const https = HTTPS_DNS_TYPES.includes(type)
+  const docsPage = type === 'h3' ? 'http3' : type
 
-  const text = (name: 'tag' | 'server' | 'port' | 'path' | 'tlsServerName', title: string, mono = true) => (
-    <form.Field name={name}>
+  function changeType(next: string) {
+    const port = form.getFieldValue('server_port')
+    if (!port || port === defaultDnsPort(type)) form.setFieldValue('server_port', defaultDnsPort(next))
+    form.setFieldValue('type', next)
+  }
+
+  const option = (name: Exclude<keyof DnsServerValues, 'tls' | 'dial'>) => (
+    <form.Field key={name} name={name}>
       {(field) => (
-        <FieldRow label={title} htmlFor={`dns-server-${name}`} wide>
-          <TextInput id={`dns-server-${name}`} mono={mono} value={field.state.value} invalid={invalid(field.state.meta)} onChange={field.handleChange} />
-        </FieldRow>
+        <OptionField
+          id={`dns-server-${name}`}
+          label={name}
+          width="w-full @min-[20rem]:w-3/5"
+          itemLabel={name === 'headers' ? '请求头' : '域名后缀'}
+          inputType={name === 'server_port' ? 'number' : undefined}
+          choices={name === 'type' ? DNS_TYPES : undefined}
+          value={field.state.value}
+          invalid={invalid(field.state.meta)}
+          error={field.state.meta.errors[0]?.message}
+          onChange={(next) => name === 'type' && typeof next === 'string' ? changeType(next) : field.handleChange(next)}
+        />
       )}
     </form.Field>
   )
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      {/* as the node dialog, of one height whatever the type: the server on
-          the left, its dial fields on the right, scrolling between the title
-          and the buttons */}
-      <DialogContent className="flex h-[min(38rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[560px]">
         <form
           noValidate
           className="flex min-h-0 flex-1 flex-col"
@@ -336,38 +340,38 @@ function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile;
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="grid items-start gap-6 sm:grid-cols-2">
-              <FieldSection title="DNS 服务器">
-                {text('tag', '名称', false)}
-                <form.Field name="type">
+            <FieldSection title={local ? '本地 DNS' : DNS_TYPES[type]} action={<SingBoxDocs page={`dns/server/${docsPage}`} />}>
+              {option('type')}
+              {option('tag')}
+              {local ? option('prefer_go') : option('server')}
+              {local ? option('neighbor_domain') : option('server_port')}
+              {https && option('path')}
+              {https && option('headers')}
+              {TLS_DNS_TYPES.includes(type) && (
+                <form.Field name="tls">
                   {(field) => (
-                    <FieldRow label="类型" htmlFor="dns-server-type" wide>
-                      <ChoiceSelect id="dns-server-type" items={DNS_TYPES} value={field.state.value} onChange={field.handleChange} />
-                    </FieldRow>
+                    <TlsFieldsRow
+                      id="dns-server-tls"
+                      hideEnabled
+                      value={field.state.value}
+                      invalid={invalid(field.state.meta)}
+                      onChange={field.handleChange}
+                    />
                   )}
                 </form.Field>
-                {remote && text('server', '服务器')}
-                {remote && text('port', '端口', false)}
-                {(type === 'https' || type === 'h3') && text('path', '路径')}
-                {TLS_DNS_TYPES.includes(type) && text('tlsServerName', 'TLS 服务器名称')}
-              </FieldSection>
-              <FieldSection title="拨号字段">
-                <form.Field name="detour">
-                  {(field) => (
-                    <FieldRow label="出站" htmlFor="dns-server-detour" wide>
-                      <ChoiceSelect id="dns-server-detour" items={detourChoices(profile)} value={field.state.value} onChange={field.handleChange} />
-                    </FieldRow>
-                  )}
-                </form.Field>
-                <form.Field name="domainResolver">
-                  {(field) => (
-                    <FieldRow label="域名解析" htmlFor="dns-server-resolver" wide>
-                      <ChoiceSelect id="dns-server-resolver" items={resolvers} value={field.state.value} onChange={field.handleChange} />
-                    </FieldRow>
-                  )}
-                </form.Field>
-              </FieldSection>
-            </div>
+              )}
+              <form.Field name="dial">
+                {(field) => (
+                  <DialFieldsRow
+                    id="dns-server-dial"
+                    {...dialChoices(profile, section)}
+                    value={field.state.value}
+                    invalid={invalid(field.state.meta)}
+                    onChange={field.handleChange}
+                  />
+                )}
+              </form.Field>
+            </FieldSection>
           </div>
 
           <DialogFooter className="border-t px-6 py-3.5">

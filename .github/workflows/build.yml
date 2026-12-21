@@ -56,17 +56,20 @@ jobs:
           # the whole checkout becomes the SDK feed, keep it free of node_modules
           rm -rf node_modules
 
-      # the geoip-cn rule set shipped as its initial_path, the latest of
-      # SagerNet/sing-geoip; the one in the repository when it cannot be had
-      - name: update geoip-cn
+      # Refresh each bootstrap file independently. Keep the checked-in copy
+      # if an upstream release is unavailable.
+      - name: update geoip-cn and geosite-cn
         run: |
-          if curl -fsSL --retry 3 -o "$RUNNER_TEMP/geoip-cn.srs" \
-             https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs &&
-             [ "$(head -c 3 "$RUNNER_TEMP/geoip-cn.srs")" = SRS ]; then
-            mv "$RUNNER_TEMP/geoip-cn.srs" hako/files/rule-set/geoip-cn.srs
-          else
-            echo "::warning::geoip-cn.srs not updated, shipping the one in the repository"
-          fi
+          for kind in geoip geosite; do
+            file="$kind-cn.srs"
+            if curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" \
+               "https://raw.githubusercontent.com/SagerNet/sing-$kind/rule-set/$file" &&
+               [ "$(head -c 3 "$RUNNER_TEMP/$file")" = SRS ]; then
+              mv "$RUNNER_TEMP/$file" "hako/files/rule-set/$file"
+            else
+              echo "::warning::$file not updated, shipping the one in the repository"
+            fi
+          done
 
       - uses: openwrt/gh-action-sdk@v11
         env:

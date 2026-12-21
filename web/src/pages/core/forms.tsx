@@ -1,16 +1,14 @@
-import { revalidateLogic, useForm } from '@tanstack/react-form'
+import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLinkIcon } from 'lucide-react'
-import { useState } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { ListInput } from '@/components/list-input'
-import { Button } from '@/components/ui/button'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { ChoiceSelect } from '@/components/choice-select'
+import { DialFieldsRow } from '@/components/client-fields'
+import { ListenFields } from '@/components/listen-fields'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Switch } from '@/components/ui/switch'
 import {
+  dialChoices,
   experimentalQuery,
   LOG_LEVELS,
   logValues,
@@ -18,16 +16,21 @@ import {
   saveExperimental,
   saveLog,
   saveNtp,
+  saveService,
+  sectionsOf,
+  serviceValues,
   validDuration,
-  validJsonObject,
   type ExperimentalValues,
   type LogValues,
   type NtpValues,
+  type ServiceValues,
 } from '@/lib/core'
+import { dialErrors, duration } from '@/lib/client-fields'
 import { effectToast, untilApplied } from '@/lib/hako'
+import { listenErrors } from '@/lib/listen'
 import { label, type Profile } from '@/lib/policy'
-import { cn } from '@/lib/utils'
-import { ChoiceSelect, JsonFieldsDialog, SaveButton, TextInput, UnitInput } from '@/pages/core/fields'
+import type { UciSection } from '@/lib/uci'
+import { OptionField, SaveButton, SingBoxDocs } from '@/pages/core/fields'
 import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 
 const URL_PATTERN = /^https?:\/\/\S+$/
@@ -44,7 +47,7 @@ function useSave<T>(save: (values: T) => Promise<void>, done: string) {
     mutationFn: (values: T) => untilApplied(() => save(values)),
     onSuccess: ({ effect }) => {
       effectToast(done, effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
+      return queryClient.invalidateQueries({ queryKey: ['hako'] })
     },
     onError: (error: Error) => toast.error(`保存失败：${error.message}`),
   })
@@ -99,28 +102,47 @@ function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
 
 export function NtpTab({ profile }: { profile: Profile }) {
   const values = ntpValues(profile)
-  return <NtpForm key={JSON.stringify(values)} profile={profile} values={values} />
+  return <NtpForm key={JSON.stringify([profile.config, values])} profile={profile} values={values} />
 }
 
 function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
-  const [dialOpen, setDialOpen] = useState(false)
   const save = useSave((next: NtpValues) => saveNtp(profile, next), '已保存 NTP 设置')
   const form = useForm({
     defaultValues: values,
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z
-        .object({ enabled: z.boolean(), server: z.string(), port: z.string(), interval: z.string(), dialFields: z.string() })
+        .object({
+          enabled: z.boolean(),
+          server: z.string(),
+          server_port: z.string().trim().refine(
+            (port) => !port || (/^\d+$/.test(port) && Number(port) > 0 && Number(port) <= 65535),
+            '端口范围为 1–65535',
+          ),
+          interval: z.string().trim().refine((value) => !value || duration.test(value), '请填写带单位的时间，如 30m 或 1h'),
+          dial: z.custom<NtpValues['dial']>().refine((dial) => dial && !Object.keys(dialErrors(dial)).length),
+        })
         .superRefine((value, context) => {
-          const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
-          if (value.enabled && !value.server.trim()) fail('server')
-          if (value.port.trim() && !(/^\d+$/.test(value.port.trim()) && Number(value.port) > 0 && Number(value.port) < 65536)) fail('port')
-          if (!validDuration(value.interval)) fail('interval')
-          if (!validJsonObject(value.dialFields)) fail('dialFields')
+          if (value.enabled && !value.server.trim()) context.addIssue({ code: 'custom', path: ['server'], message: '请填写 NTP 服务器地址' })
         }),
     },
     onSubmit: ({ value }) => save.mutate(value),
   })
+  const option = (name: Exclude<keyof NtpValues, 'dial'>) => (
+    <form.Field name={name}>
+      {(field) => (
+        <OptionField
+          id={`ntp-${name}`}
+          label={name}
+          width="w-full @min-[18rem]:w-3/5"
+          value={field.state.value}
+          invalid={invalid(field.state.meta)}
+          error={field.state.meta.errors[0]?.message}
+          onChange={(next) => !Array.isArray(next) && field.handleChange(next)}
+        />
+      )}
+    </form.Field>
+  )
 
   return (
     <form
@@ -131,43 +153,21 @@ function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
         form.handleSubmit()
       }}
     >
-      {/* cards side by side, one alone takes half the width */}
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <FieldSection title="NTP">
-          <form.Field name="enabled">
-            {(field) => <SwitchRow id="ntp-enabled" label="启用" checked={field.state.value} onCheckedChange={field.handleChange} />}
-          </form.Field>
-          <form.Field name="server">
+        <FieldSection title="NTP" action={<SingBoxDocs page="ntp" />}>
+          {option('enabled')}
+          {option('server')}
+          {option('server_port')}
+          {option('interval')}
+          <form.Field name="dial">
             {(field) => (
-              <FieldRow label="服务器" htmlFor="ntp-server" wide>
-                <TextInput id="ntp-server" mono value={field.state.value} invalid={invalid(field.state.meta)} onChange={field.handleChange} />
-              </FieldRow>
-            )}
-          </form.Field>
-          <form.Field name="port">
-            {(field) => (
-              <FieldRow label="端口" htmlFor="ntp-port" wide>
-                <TextInput id="ntp-port" value={field.state.value} invalid={invalid(field.state.meta)} onChange={field.handleChange} />
-              </FieldRow>
-            )}
-          </form.Field>
-          <form.Field name="interval">
-            {(field) => (
-              <FieldRow label="同步间隔" htmlFor="ntp-interval" wide>
-                <UnitInput id="ntp-interval" unit="分钟" value={field.state.value} invalid={invalid(field.state.meta)} onChange={field.handleChange} />
-              </FieldRow>
-            )}
-          </form.Field>
-          <form.Field name="dialFields">
-            {(field) => (
-              <FieldRow label="拨号字段" htmlFor="ntp-dial" wide>
-                <div className="flex justify-end">
-                  <Button id="ntp-dial" type="button" variant="outline" size="sm" className="bg-background" onClick={() => setDialOpen(true)}>
-                    配置…
-                  </Button>
-                </div>
-                {dialOpen && <JsonFieldsDialog title="拨号字段" value={field.state.value} onDone={field.handleChange} onOpenChange={setDialOpen} />}
-              </FieldRow>
+              <DialFieldsRow
+                id="ntp-dial"
+                {...dialChoices(profile)}
+                value={field.state.value}
+                invalid={invalid(field.state.meta)}
+                onChange={field.handleChange}
+              />
             )}
           </form.Field>
         </FieldSection>
@@ -177,16 +177,106 @@ function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
   )
 }
 
-function ExperimentalDocs({ page }: { page: 'clash-api' | 'cache-file' }) {
+// Both APIs use the same long CORS keys. Stack controls below labels on narrow screens.
+const API_INPUT_WIDTH = 'w-full @sm:w-2/3 @sm:max-w-[calc(100%-14.5rem)]'
+
+// Edit one service in place. The generator still consumes every enabled service.
+export function ApiTab({ profile }: { profile: Profile }) {
+  const section = sectionsOf(profile, 'service')[0] ?? null
+  const values = serviceValues(section)
+  return <ApiForm key={JSON.stringify([profile.config, section?.['.name'], values])} profile={profile} section={section} values={values} />
+}
+
+function ApiForm({ profile, section, values }: { profile: Profile; section: UciSection | null; values: ServiceValues }) {
+  const save = useSave((next: ServiceValues) => saveService(profile, section, next), '已保存 sing-box API 设置')
+  const clients = Object.fromEntries([
+    ['', '默认'],
+    ...sectionsOf(profile, 'http_client').map((client) => [client['.name'], label(client)]),
+  ])
+  const form = useForm({
+    defaultValues: values,
+    validationLogic: revalidateLogic(),
+    validators: {
+      onDynamic: z.object({
+        enabled: z.boolean(),
+        listener: z.custom<ServiceValues['listener']>().refine((value) => !listenErrors(value)),
+        secret: z.string(),
+        origins: z.array(z.string()),
+        privateNetwork: z.boolean(),
+        dashboard: z.boolean(),
+        dashboardPath: z.string(),
+        dashboardUrl: z.string(),
+        dashboardClient: z.string(),
+        dashboardInterval: z.string(),
+      }).superRefine((value, context) => {
+        if (!value.dashboard) return
+        const fail = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message })
+        if (value.dashboardUrl.trim() && !URL_PATTERN.test(value.dashboardUrl.trim())) fail('dashboardUrl', '请输入 HTTP 或 HTTPS 地址')
+        if (value.dashboardPath.trim() && !value.dashboardPath.trim().startsWith('/')) fail('dashboardPath', '请输入绝对路径')
+        if (!validDuration(value.dashboardInterval)) fail('dashboardInterval', '请输入有效的更新间隔')
+      }),
+    },
+    onSubmit: ({ value }) => save.mutate(value),
+  })
+  const dashboard = useStore(form.store, (state) => state.values.dashboard)
+  const option = (name: Exclude<keyof ServiceValues, 'listener'>, key: string) => (
+    <form.Field name={name}>
+      {(field) => (
+        <OptionField
+          id={`service-${name}`}
+          width={API_INPUT_WIDTH}
+          label={key}
+          value={field.state.value}
+          choices={name === 'dashboardClient' ? clients : undefined}
+          unit={name === 'dashboardInterval' ? '小时' : undefined}
+          invalid={invalid(field.state.meta)}
+          error={field.state.meta.errors[0]?.message}
+          onChange={field.handleChange}
+        />
+      )}
+    </form.Field>
+  )
+
   return (
-    <a
-      href={`https://sing-box.sagernet.org/zh-Hans/docs/configuration/experimental/${page}/`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary hover:underline"
+    <form
+      noValidate
+      className="flex w-full max-w-[1120px] flex-col gap-6"
+      onSubmit={(event) => {
+        event.preventDefault()
+        form.handleSubmit()
+      }}
     >
-      官方文档 <ExternalLinkIcon className="size-3" aria-hidden="true" />
-    </a>
+      <div className="grid items-start gap-6 xl:grid-cols-2">
+        <div className="flex min-w-0 flex-col gap-6">
+          <FieldSection title="sing-box API" action={<SingBoxDocs page="service/api" />}>
+            {option('enabled', 'enabled')}
+            {option('secret', 'secret')}
+            {option('origins', 'access_control_allow_origin')}
+            {option('privateNetwork', 'access_control_allow_private_network')}
+          </FieldSection>
+          <FieldSection title="面板">
+            {option('dashboard', 'enabled')}
+            {dashboard && option('dashboardPath', 'path')}
+            {dashboard && option('dashboardUrl', 'download_url')}
+            {dashboard && option('dashboardClient', 'http_client')}
+            {dashboard && option('dashboardInterval', 'update_interval')}
+          </FieldSection>
+        </div>
+        <FieldSection title="监听" action={<SingBoxDocs page="shared/listen" />}>
+          <form.Field name="listener">
+            {(field) => (
+              <ListenFields
+                inputWidth={API_INPUT_WIDTH}
+                value={field.state.value}
+                onChange={field.handleChange}
+                errors={invalid(field.state.meta) ? listenErrors(field.state.value) : undefined}
+              />
+            )}
+          </form.Field>
+        </FieldSection>
+      </div>
+      <SaveButton pending={save.isPending} />
+    </form>
   )
 }
 
@@ -240,50 +330,23 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
 
   const option = (name: keyof ExperimentalValues, key: string, width: string, placeholder?: string) => (
     <form.Field name={name}>
-      {(field) => {
-        const id = `experimental-${name}`
-        const { value, meta } = field.state
-        const error = invalid(meta) && meta.errors[0]?.message
-        return (
-          <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
-            <FieldLabel
-              htmlFor={id}
-              className={cn('min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]', name === 'origins' && '@sm:h-9 @sm:self-start')}
-            >
-              {key}
-            </FieldLabel>
-            {typeof value === 'boolean' ? (
-              <Switch id={id} checked={value} onCheckedChange={field.handleChange} />
-            ) : (
-              <div className={width}>
-                {Array.isArray(value) ? (
-                  <ListInput id={id} itemLabel="来源" value={value} onChange={field.handleChange} />
-                ) : name === 'uiDetour' ? (
-                  <ChoiceSelect id={id} items={outbounds} value={value} onChange={field.handleChange} />
-                ) : (
-                  <TextInput
-                    id={id}
-                    type={name === 'secret' ? 'password' : 'text'}
-                    mono={name !== 'secret'}
-                    describedBy={error ? `${id}-error` : undefined}
-                    placeholder={placeholder}
-                    value={value}
-                    invalid={invalid(meta)}
-                    onChange={field.handleChange}
-                  />
-                )}
-                {error && <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
-              </div>
-            )}
-          </Field>
-        )
-      }}
+      {(field) => (
+        <OptionField
+          id={`experimental-${name}`}
+          label={key}
+          width={width}
+          placeholder={placeholder}
+          choices={name === 'uiDetour' ? outbounds : undefined}
+          value={field.state.value}
+          invalid={invalid(field.state.meta)}
+          error={field.state.meta.errors[0]?.message}
+          onChange={field.handleChange}
+        />
+      )}
     </form.Field>
   )
 
-  // Reserve space for long Clash API labels. Stack both groups on narrow screens.
-  const clashField = (name: keyof ExperimentalValues, key: string) =>
-    option(name, key, 'w-full @sm:w-2/3 @sm:max-w-[calc(100%-14.5rem)]')
+  const clashField = (name: keyof ExperimentalValues, key: string) => option(name, key, API_INPUT_WIDTH)
   const cacheField = (name: keyof ExperimentalValues, key: string, placeholder?: string) =>
     option(name, key, 'w-full @sm:w-2/3', placeholder)
 
@@ -298,7 +361,7 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
     >
       {/* cards side by side, one alone takes half the width */}
       <div className="grid items-start gap-6 xl:grid-cols-2">
-        <FieldSection title="Clash API" action={<ExperimentalDocs page="clash-api" />}>
+        <FieldSection title="Clash API" action={<SingBoxDocs page="experimental/clash-api" />}>
           {clashField('controller', 'external_controller')}
           {clashField('uiPath', 'external_ui')}
           {clashField('uiUrl', 'external_ui_download_url')}
@@ -307,7 +370,7 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
           {clashField('origins', 'access_control_allow_origin')}
           {clashField('privateNetwork', 'access_control_allow_private_network')}
         </FieldSection>
-        <FieldSection title="缓存文件" action={<ExperimentalDocs page="cache-file" />}>
+        <FieldSection title="缓存文件" action={<SingBoxDocs page="experimental/cache-file" />}>
           {cacheField('cache', 'enabled')}
           {cacheField('cachePath', 'path', 'cache.db')}
           {cacheField('cacheId', 'cache_id')}

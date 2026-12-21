@@ -5,8 +5,6 @@
     "timestamp": true
   },
   "dns": {
-    "final": "local",
-    "strategy": "ipv4_only",
     "optimistic": true,
     "servers": [
       {
@@ -24,6 +22,7 @@
       {
         "domain_suffix": [
           "lan",
+          "home.arpa",
           "10.in-addr.arpa",
           "168.192.in-addr.arpa"
         ],
@@ -33,37 +32,18 @@
         "server": "local"
       },
       {
-        "action": "evaluate",
-        "server": "local",
-        "timeout": "2s"
-      },
-      {
-        "match_response": true,
-        "rule_set": [
-          "geoip-cn"
+        "preferred_by": [
+          "local"
         ],
-        "action": "respond"
+        "server": "local"
       },
       {
-        "match_response": true,
-        "response_rcode": "NOERROR",
-        "ip_accept_any": true,
         "query_type": [
-          "A",
-          "AAAA"
+          "HTTPS",
+          "SVCB"
         ],
-        "server": "fakeip",
-        "rewrite_ttl": 1
-      },
-      {
-        "match_response": true,
-        "response_rcode": "NOERROR",
-        "action": "respond"
-      },
-      {
-        "match_response": true,
-        "response_rcode": "NXDOMAIN",
-        "action": "respond"
+        "action": "predefined",
+        "rcode": "NOTIMP"
       },
       {
         "query_type": [
@@ -71,13 +51,13 @@
           "AAAA"
         ],
         "server": "fakeip",
-        "rewrite_ttl": 1
+        "rewrite_ttl": 30
       }
     ]
   },
   "ntp": {
     "enabled": false,
-    "server": "ntp.aliyun.com",
+    "server": "time.apple.com",
     "server_port": 123,
     "interval": "30m"
   },
@@ -153,14 +133,13 @@
   ],
   "http_clients": [
     {
-      "tag": "HTTP Proxy",
-      "detour": "Proxy"
+      "tag": "HTTP Client",
+      "version": 2
     }
   ],
   "route": {
     "final": "Final",
     "default_domain_resolver": "local",
-    "find_neighbor": true,
     "auto_detect_interface": true,
     "rules": [
       {
@@ -198,6 +177,12 @@
       },
       {
         "rule_set": [
+          "geosite-cn"
+        ],
+        "outbound": "Direct"
+      },
+      {
+        "rule_set": [
           "geoip-cn"
         ],
         "outbound": "Direct"
@@ -207,10 +192,16 @@
       {
         "tag": "geoip-cn",
         "type": "remote",
-        "format": "binary",
         "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
         "update_interval": "24h",
         "initial_path": "/usr/share/hako/rule-set/geoip-cn.srs"
+      },
+      {
+        "tag": "geosite-cn",
+        "type": "remote",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+        "update_interval": "24h",
+        "initial_path": "/usr/share/hako/rule-set/geosite-cn.srs"
       }
     ]
   },

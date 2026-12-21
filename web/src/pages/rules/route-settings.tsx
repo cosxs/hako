@@ -3,13 +3,17 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { ChoiceSelect } from '@/components/choice-select'
+import { DomainResolverDialog } from '@/components/client-fields'
 import { ListField } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { resolverErrors } from '@/lib/client-fields'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile, type Subscription } from '@/lib/policy'
 import { domainResolvers, httpClients, outboundChoices, routeValues, saveRoute, type RouteValues } from '@/lib/rules'
+import { SingBoxDocs } from '@/pages/core/fields'
 import { FieldRow, FieldSection, OutboundSelect, SwitchRow } from '@/pages/rules/form'
 
 const validLeaseRow = (row: string) => row.split(/[\s,]+/).every((file) => !file || file.startsWith('/'))
@@ -41,19 +45,19 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
     ...httpClients(profile).map((client) => [client['.name'], label(client)]),
   ])
   const resolvers: Record<string, string> = Object.fromEntries(domainResolvers(profile).map((server) => [server['.name'], label(server)]))
-  // one set that is none of them stays a choice
-  if (values.domainResolver && !(values.domainResolver in resolvers)) resolvers[values.domainResolver] = values.domainResolver
 
   const form = useForm({
     defaultValues: values,
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z.object({
-        final: z.string().min(1),
+        final: z.string(),
+        findProcess: z.boolean(),
         findNeighbor: z.boolean(),
         leaseFiles: z.array(z.string()).refine((rows) => rows.every(validLeaseRow)),
         httpClient: z.string(),
         domainResolver: z.string(),
+        resolverFields: z.custom<RouteValues['resolverFields']>().refine((value) => !!value && !Object.keys(resolverErrors(value)).length),
       }),
     },
     onSubmit: ({ value }) => save.mutate(value),
@@ -70,13 +74,13 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
         form.handleSubmit()
       }}
     >
-      <FieldSection title="路由">
+      <FieldSection title="路由" action={<SingBoxDocs page="route" />}>
         <form.Field name="final">
           {(field) => (
-            <FieldRow label="默认出站" htmlFor="route-final" wide>
+            <FieldRow label="final" htmlFor="route-final" wide>
               <OutboundSelect
                 id="route-final"
-                choices={outboundChoices(profile, subscriptions, values.final, false)}
+                choices={outboundChoices(profile, subscriptions, values.final, 'final')}
                 value={field.state.value}
                 invalid={invalid(field.state.meta)}
                 onChange={field.handleChange}
@@ -84,14 +88,17 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
             </FieldRow>
           )}
         </form.Field>
+        <form.Field name="findProcess">
+          {(field) => <SwitchRow id="route-find-process" label="find_process" checked={field.state.value} onCheckedChange={field.handleChange} />}
+        </form.Field>
         <form.Field name="findNeighbor">
-          {(field) => <SwitchRow id="route-find-neighbor" label="邻居解析" checked={field.state.value} onCheckedChange={field.handleChange} />}
+          {(field) => <SwitchRow id="route-find-neighbor" label="find_neighbor" checked={field.state.value} onCheckedChange={field.handleChange} />}
         </form.Field>
         <form.Field name="leaseFiles">
           {(field) => (
             <ListField
               id="route-lease-files"
-              label="DHCP 租约文件"
+              label="dhcp_lease_files"
               itemLabel="文件"
               value={field.state.value}
               invalid={(row) => invalid(field.state.meta) && !validLeaseRow(row)}
@@ -102,7 +109,7 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
         </form.Field>
         <form.Field name="httpClient">
           {(field) => (
-            <FieldRow label="默认 HTTP 客户端" htmlFor="route-http-client" wide>
+            <FieldRow label="default_http_client" htmlFor="route-http-client" wide>
               <Select
                 items={clients}
                 value={field.state.value in clients ? field.state.value : ''}
@@ -124,19 +131,20 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
         </form.Field>
         <form.Field name="domainResolver">
           {(field) => (
-            <FieldRow label="默认域名解析服务器" htmlFor="route-domain-resolver" wide>
-              <Select items={resolvers} value={field.state.value || null} onValueChange={(next) => field.handleChange(String(next ?? ''))}>
-                <SelectTrigger id="route-domain-resolver" className="w-full bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(resolvers).map(([value, text]) => (
-                    <SelectItem key={value} value={value}>
-                      {text}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <FieldRow label="default_domain_resolver" htmlFor="route-domain-resolver" wide>
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <ChoiceSelect id="route-domain-resolver" items={resolvers} value={field.state.value} onChange={field.handleChange} />
+                </div>
+                {field.state.value && (
+                  <form.Field name="resolverFields">
+                    {(options) => options.state.value && (
+                      <DomainResolverDialog id="route-domain-resolver-fields" value={options.state.value} onChange={options.handleChange} />
+                    )}
+                  </form.Field>
+                )}
+              </div>
+              {!values.resolverFields && <p role="alert" className="text-xs text-destructive">请检查 default_domain_resolver_fields 的格式</p>}
             </FieldRow>
           )}
         </form.Field>

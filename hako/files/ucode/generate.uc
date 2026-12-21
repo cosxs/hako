@@ -12,7 +12,7 @@
 import { cursor } from 'uci';
 import { readfile } from 'fs';
 import { DEVICE, current_profile, profile_source, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
-import { dnsmasq_uid } from 'hako.config';
+import { router_users, bypass_ids } from 'hako.config';
 
 // HAKO_CONFDIR and HAKO_SAVEDIR point the tests at their own config
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
@@ -107,7 +107,7 @@ const CACHE_FILE_FIELDS = {
 // "outbound" and "dns_server" fields refer to another section by name or tag
 const DNS_FIELDS = {
   final: 'dns_server', strategy: 'string', disable_cache: 'bool', disable_expire: 'bool',
-  cache_capacity: 'number', optimistic: 'bool', timeout: 'string',
+  cache_capacity: 'number', optimistic: 'bool', optimistic_timeout: 'hako', timeout: 'string',
   reverse_mapping: 'bool', client_subnet: 'string', custom_rules: 'hako'
 };
 
@@ -119,8 +119,8 @@ const NTP_FIELDS = {
 };
 
 const ROUTE_FIELDS = {
-  final: 'outbound', default_domain_resolver: 'dns_server', auto_detect_interface: 'hako',
-  find_neighbor: 'bool', dhcp_lease_files: 'list', default_http_client: 'http_client'
+  final: 'outbound', default_domain_resolver: 'dns_server', default_domain_resolver_fields: 'hako', auto_detect_interface: 'hako',
+  find_process: 'bool', find_neighbor: 'bool', dhcp_lease_files: 'list', default_http_client: 'http_client'
 };
 
 // array elements: inbounds, http clients, rule sets and rules
@@ -144,19 +144,24 @@ const RULE_SET_FIELDS = {
 // match fields shared by dns and route rules
 const MATCH_FIELDS = {
   domain: 'list', domain_suffix: 'list', domain_keyword: 'list', domain_regex: 'list',
+  interface_address: 'json_object', default_interface_address: 'list',
+  dns_server_address: 'json_object', dns_search_domain: 'json_object',
   ip_cidr: 'list', ip_is_private: 'bool', source_ip_cidr: 'list', rule_set: 'rule_sets',
   rule_set_ip_cidr_match_source: 'bool', clash_mode: 'string', invert: 'bool'
 };
 
 const DNS_RULE_FIELDS = merge({
+  comment: 'hako', builtin: 'hako',
   action: 'string', server: 'dns_server', tag: 'string', timeout: 'string',
   disable_cache: 'bool', rewrite_ttl: 'number', query_type: 'list', match_response: 'match_response',
-  response_rcode: 'string', ip_accept_any: 'bool'
+  response_rcode: 'dns_rcode', rcode: 'dns_rcode', preferred_by: 'list', ip_accept_any: 'bool'
 }, MATCH_FIELDS);
 
 // what a route rule matches, and so a rule of a logical one
 const ROUTE_MATCH_FIELDS = merge({
-  inbound: 'list', ip_version: 'number', auth_user: 'list', protocol: 'list', network: 'list',
+  inbound: 'list', ip_version: 'number', auth_user: 'list', protocol: 'list', client: 'list', network: 'list',
+  process_name: 'list', process_path: 'list', process_path_regex: 'list',
+  user: 'list', user_id: 'numbers', gateway_mac_address: 'list',
   port: 'numbers', port_range: 'list', source_port: 'numbers', source_port_range: 'list',
   source_ip_is_private: 'bool', source_mac_address: 'list', source_hostname: 'list'
 }, MATCH_FIELDS);
@@ -165,7 +170,12 @@ const ROUTE_MATCH_FIELDS = merge({
 const ROUTE_RULE_FIELDS = merge({
   type: 'string', mode: 'string', id: 'string',
   action: 'string', outbound: 'outbound', method: 'string', no_drop: 'bool',
-  comment: 'hako'
+  override_address: 'string', override_port: 'number', network_strategy: 'string', fallback_delay: 'string',
+  udp_disable_domain_unmapping: 'bool', udp_connect: 'bool', udp_timeout: 'string',
+  tls_fragment: 'string', tls_fragment_fallback_delay: 'string', tls_spoof: 'string', tls_spoof_method: 'string',
+  sniffer: 'list', timeout: 'string', server: 'dns_server', strategy: 'string',
+  disable_cache: 'bool', disable_optimistic_cache: 'bool', rewrite_ttl: 'number', client_subnet: 'string',
+  comment: 'hako', builtin: 'hako'
 }, ROUTE_MATCH_FIELDS);
 
 // a rule of a logical rule: the conditions of a standard rule, or any rule
@@ -174,9 +184,8 @@ const ROUTE_SUBRULE_FIELDS = merge({
   rule: 'hako', json: 'hako'
 }, ROUTE_MATCH_FIELDS);
 
-// headers, as transport_headers, the extra_headers of naive and those of an
-// http client: "Name: value" items; a name given more than once has a list
-// of values
+// HTTP clients, DNS and transports store "Name: value" rows. Repeated
+// names produce a list of values.
 function headers(section, option) {
   let result = null;
 
@@ -204,6 +213,28 @@ function headers(section, option) {
 // a size such as 6MB or 64 MB, or a number of bytes
 function size(value) {
   return match(value ?? '', /^[0-9]+$/) ? int(value) : value;
+}
+
+// An option stored as a native JSON object. Empty or invalid options yield null.
+function json_fields(section, option) {
+  if (!section[option])
+    return null;
+
+  let fields;
+  try {
+    fields = json(section[option]);
+  }
+  catch (e) {
+    warn(`hako: ${section['.type']} ${section['.name']}: skipping ${option}: ${e}\n`);
+    return null;
+  }
+
+  if (type(fields) != 'object') {
+    warn(`hako: ${section['.type']} ${section['.name']}: skipping ${option}: not an object\n`);
+    return null;
+  }
+
+  return fields;
 }
 
 // convert the options of a section by a field table; "enabled" is the UCI
@@ -245,6 +276,10 @@ function convert(section, fields, where, refs) {
     case 'hako':
       break;
 
+    case 'json_object':
+      result[key] = json_fields(section, key);
+      break;
+
     // JSON written as it is, such as the rules of an inline rule set;
     // one object is a list of one
     case 'json_list':
@@ -255,6 +290,10 @@ function convert(section, fields, where, refs) {
       catch (e) {
         warn(`hako: ${where}: ${key}: ${e}\n`);
       }
+      break;
+
+    case 'dns_rcode':
+      result[key] = match(value, /^[0-9]+$/) ? int(value, 10) : uc(value);
       break;
 
     // true for the latest evaluate action without a tag, or that tag
@@ -303,29 +342,6 @@ puci.foreach(PROFILE, 'outbound', (section) => {
 
 function tag(section) {
   return section.tag || section['.name'];
-}
-
-// an option of a node written as JSON, an object of sing-box fields taken as
-// it is; null when empty or not an object
-function json_fields(section, option) {
-  if (!section[option])
-    return null;
-
-  let fields;
-  try {
-    fields = json(section[option]);
-  }
-  catch (e) {
-    warn(`hako: ${section['.type']} ${section['.name']}: skipping ${option}: ${e}\n`);
-    return null;
-  }
-
-  if (type(fields) != 'object') {
-    warn(`hako: ${section['.type']} ${section['.name']}: skipping ${option}: not an object\n`);
-    return null;
-  }
-
-  return fields;
 }
 
 // tls_fields: more TLS fields written as JSON, which go over the options
@@ -987,7 +1003,23 @@ for (let sub in subscriptions) {
 // dns servers
 
 const REMOTE_DNS_TYPES = [ 'udp', 'tcp', 'tls', 'quic', 'https', 'h3' ];
-const TLS_DNS_TYPES = [ 'tls', 'quic', 'https', 'h3' ];
+const HTTPS_DNS_TYPES = [ 'https', 'h3' ];
+
+function dns_tls(section) {
+  if (!(section.type in [ 'tls', 'quic' ]) && !(section.type in HTTPS_DNS_TYPES))
+    return null;
+
+  const options = {};
+  if (section.tls_server_name)
+    options.server_name = section.tls_server_name;
+  if (bool(section.tls_insecure))
+    options.insecure = true;
+
+  merge(options, json_fields(section, 'tls_fields'));
+  // These transports always enable TLS. Nested switches belong to their own options.
+  delete options.enabled;
+  return length(keys(options)) ? options : null;
+}
 
 function dns_server(section) {
   const server = { type: section.type, tag: tag(section) };
@@ -1001,21 +1033,23 @@ function dns_server(section) {
     domain_resolver: resolve_dns(section.domain_resolver)
   });
 
-  if (section.type == 'local')
-    return merge(server, { prefer_go: bool(section.prefer_go) || null });
+  // As for NTP, the shared dial editor takes precedence over legacy UCI references.
+  merge(server, json_fields(section, 'dial_fields'));
+
+  if (section.type == 'local') {
+    server.prefer_go = bool(section.prefer_go) || null;
+    server.neighbor_domain = nonempty(section.neighbor_domain);
+    return server;
+  }
 
   if (section.type in REMOTE_DNS_TYPES) {
-    const tlsOptions = (section.type in TLS_DNS_TYPES && (section.tls_server_name || bool(section.tls_insecure))) ? {
-      enabled: true,
-      server_name: section.tls_server_name,
-      insecure: bool(section.tls_insecure) || null
-    } : null;
-
+    const https = section.type in HTTPS_DNS_TYPES;
     return merge(server, {
       server: section.server,
       server_port: number(section.server_port),
-      path: (section.type in [ 'https', 'h3' ]) ? section.path : null,
-      tls: tlsOptions
+      path: https ? section.path : null,
+      headers: https ? headers(section, 'headers') : null,
+      tls: dns_tls(section)
     });
   }
 
@@ -1085,12 +1119,18 @@ function elements(sectionType, fields, keep, named) {
 
   for (let section in enabled_sections(sectionType)) {
     const where = `${sectionType} ${section['.name']}`;
-    const element = convert(section, fields, where, refs);
+    // The visual DNS editor stores each native rule separately. Older
+    // field-based sections still resolve their UCI references as before.
+    const element = sectionType == 'dns_rule' && section.json
+      ? json_fields(section, 'json')
+      : convert(section, fields, where, refs);
+    if (!element)
+      continue;
 
     if (named)
       element.tag = tag(section);
 
-    const reason = keep(element);
+    const reason = keep(element, section);
     if (reason)
       warn(`hako: skipping ${where}: ${reason}\n`);
     else
@@ -1116,14 +1156,13 @@ for (let inbound in inbounds) {
   delete inbound.password;
 }
 
-// a tun with auto_route takes the router's own connections too, and hijacks
-// its DNS queries: those of dnsmasq to its upstream servers stay out, as the
-// local DNS server asks dnsmasq
-const dnsmasqUid = dnsmasq_uid();
-if (dnsmasqUid != null)
+// Exempt users from auto_route as soon as TUN starts, including DNS
+// upstreams used during startup. Keep any explicit inbound exclusions.
+const bypassUsers = bypass_ids(uci.get(DEVICE, 'router', 'bypass_user'), router_users());
+if (length(bypassUsers))
   for (let inbound in inbounds)
-    if (inbound.type == 'tun' && inbound.auto_route && !(dnsmasqUid in (inbound.exclude_uid ?? [])))
-      inbound.exclude_uid = [ ...(inbound.exclude_uid ?? []), dnsmasqUid ];
+    if (inbound.type == 'tun' && inbound.auto_route)
+      inbound.exclude_uid = uniq([ ...(inbound.exclude_uid ?? []), ...bypassUsers ]);
 
 // in Global mode every connection goes through sing-box, so nothing bypasses
 // it in the firewall; switching the mode keeps it in main.mode
@@ -1163,21 +1202,19 @@ function http_client(section) {
     disable_path_mtu_discovery: (quic && bool(section.disable_path_mtu_discovery)) || null,
     idle_timeout: http2 ? section.idle_timeout : null,
     keep_alive_period: http2 ? section.keep_alive_period : null,
-    stream_receive_window: http2 ? section.stream_receive_window : null,
-    connection_receive_window: http2 ? section.connection_receive_window : null,
+    stream_receive_window: http2 ? size(section.stream_receive_window) : null,
+    connection_receive_window: http2 ? size(section.connection_receive_window) : null,
     max_concurrent_streams: http2 ? number(section.max_concurrent_streams) : null,
     tls: json_fields(section, 'tls_fields')
   }, json_fields(section, 'dial_fields'));
 }
-
-const httpClientObjects = map(httpClients, http_client);
 
 // the sing-box API, as services of type api: the fields used most are
 // options, the others written as JSON and put over them
 function api_service(section) {
   return clean(merge({
     type: 'api',
-    tag: tag(section),
+    tag: section.tag,
     listen: section.listen,
     listen_port: number(section.listen_port),
     secret: section.secret,
@@ -1196,7 +1233,7 @@ function api_service(section) {
 
 const serviceObjects = filter(map(enabled_sections('service'), api_service), (object) => {
   if (!object.listen_port)
-    warn(`hako: skipping service ${object.tag}: needs a port\n`);
+    warn(`hako: skipping service ${object.tag ?? object.type}: needs a port\n`);
 
   return !!object.listen_port;
 });
@@ -1206,28 +1243,12 @@ const ruleSetObjects = elements('rule_set', RULE_SET_FIELDS, (ruleSet) =>
   (ruleSet.type == 'local' && !ruleSet.path) ? 'needs path' :
   (ruleSet.type == 'inline' && type(ruleSet.rules) != 'array') ? 'needs rules' : null, true);
 
-// with no http client, sing-box makes the requests of remote rule sets,
-// realms and the dashboard of the API through the default outbound, which
-// it no longer does from 1.16: then one is added that goes the same way,
-// through route.final, or directly when that is a direct outbound
-if (!length(httpClientObjects) &&
-    (length(filter(ruleSetObjects, (ruleSet) => ruleSet.type == 'remote')) ||
-     length(filter(proxyObjects, (object) => object.realm)) ||
-     length(filter(serviceObjects, (object) => object.dashboard?.enabled)))) {
-  const outbound = puci.get(PROFILE, 'route', 'final');
-  push(httpClientObjects, {
-    tag: 'Default',
-    detour: (find(proxies, outbound)?.type == 'direct') ? null : resolve(outbound)
-  });
-}
-
 // actions that send a query to a server need a valid one
 const dnsRules = elements('dns_rule', DNS_RULE_FIELDS, (rule) =>
   ((rule.action ?? 'route') in [ 'route', 'evaluate' ] && !rule.server) ? 'needs a valid server' : null);
 
-// dns.custom_rules: sing-box dns rules written as JSON, an array taken as it
-// is; they go in front of the split between mainland and foreign answers,
-// which starts with the evaluate action, behind the rules for LAN names
+// Older profiles keep a custom_rules array until the first list edit.
+// The editor uses the same insertion point, before the first evaluate.
 const customRules = (() => {
   const text = puci.get(PROFILE, 'dns', 'custom_rules');
   if (!text)
@@ -1283,10 +1304,15 @@ for (let section in enabled_sections('route_subrule')) {
     push(subrules[section.rule] ??= [], rule);
 }
 
-// the route action, the default, needs a valid outbound, and a logical rule
-// its rules
-const routeRules = filter(elements('route_rule', ROUTE_RULE_FIELDS, (rule) =>
-  ((rule.action ?? 'route') == 'route' && !rule.outbound) ? 'needs a valid outbound' : null), (rule) => {
+// Do not silently fall back to DNS rules or an unqualified bypass when an
+// explicitly selected target no longer exists.
+const routeRules = filter(elements('route_rule', ROUTE_RULE_FIELDS, (rule, section) => {
+  if (((rule.action ?? 'route') == 'route' || (rule.action == 'bypass' && section.outbound)) && !rule.outbound)
+    return 'needs a valid outbound';
+  if (rule.action == 'resolve' && section.server && !rule.server)
+    return 'needs a valid DNS server';
+  return null;
+}), (rule) => {
   const id = rule.id;
   delete rule.id;
   if (rule.type != 'logical')
@@ -1300,6 +1326,18 @@ const routeRules = filter(elements('route_rule', ROUTE_RULE_FIELDS, (rule) =>
   return false;
 });
 
+// The boolean form uses sing-box's default optimistic cache window (3d).
+const dns = mirror('dns', 'dns', DNS_FIELDS, refs) ?? {};
+const optimisticTimeout = puci.get(PROFILE, 'dns', 'optimistic_timeout');
+if (dns.optimistic && optimisticTimeout)
+  dns.optimistic = { enabled: true, timeout: optimisticTimeout };
+
+// Resolve the UCI reference first. Only expand the tag when options are set.
+const route = mirror('route', 'route', ROUTE_FIELDS, refs) ?? {};
+const resolverFields = json_fields(puci.get_all(PROFILE, 'route') ?? {}, 'default_domain_resolver_fields');
+if (route.default_domain_resolver && resolverFields && length(keys(resolverFields)))
+  route.default_domain_resolver = merge(resolverFields, { server: route.default_domain_resolver });
+
 function ntp_object() {
   const ntp = mirror('ntp', 'ntp', NTP_FIELDS, refs);
   return ntp ? merge(ntp, json_fields(puci.get_all(PROFILE, 'ntp') ?? {}, 'dial_fields') ?? {}) : null;
@@ -1308,7 +1346,7 @@ function ntp_object() {
 const config = {
   '$schema': 'https://sing-box.sagernet.org/schema.json',
   log: mirror('log', 'log', LOG_FIELDS, refs),
-  dns: merge(mirror('dns', 'dns', DNS_FIELDS, refs) ?? {}, { servers: dnsServerObjects, rules: dnsRules }),
+  dns: merge(dns, { servers: dnsServerObjects, rules: dnsRules }),
   ntp: ntp_object(),
   inbounds: inbounds,
   outbounds: [
@@ -1320,10 +1358,10 @@ const config = {
   // only the nodes of a subscription may be endpoints
   endpoints: length(filter(subNodes, (n) => n.endpoint))
     ? map(filter(subNodes, (n) => n.endpoint), (n) => n.node) : null,
-  http_clients: httpClientObjects,
+  http_clients: map(httpClients, http_client),
   // auto_detect_interface is always on: with it the connections of sing-box
   // leave by the interface of the default route, not back into the takeover
-  route: merge(mirror('route', 'route', ROUTE_FIELDS, refs) ?? {}, {
+  route: merge(route, {
     auto_detect_interface: true,
     default_mark: default_mark(),
     rules: routeRules,

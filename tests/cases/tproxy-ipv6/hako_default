@@ -80,6 +80,7 @@ config route 'route'
   option final 'proxy'
   option default_domain_resolver 'alidns'
   option auto_detect_interface '1'
+  option find_process '1'
   option find_neighbor '1'
 
 config rule_set 'cn_ip'

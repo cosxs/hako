@@ -14,7 +14,8 @@ import {
 import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile, Subscription } from '@/lib/policy'
-import { deleteRule, outboundChoice, outboundText, ruleText } from '@/lib/rules'
+import { routeAction } from '@/lib/route-actions'
+import { deleteRule, routeActionTarget, ruleText } from '@/lib/rules'
 import type { UciSection } from '@/lib/uci'
 
 // a rule deleted, with its conditions
@@ -41,13 +42,14 @@ export function DeleteRuleDialog({
   })
 
   const text = section ? ruleText(profile, section) : null
+  const action = section ? [routeAction(section), routeActionTarget(profile, subscriptions, section)].filter(Boolean).join(' · ') : ''
   return (
     <AlertDialog open={!!section} onOpenChange={onOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>删除这条规则？</AlertDialogTitle>
           <AlertDialogDescription className="break-all">
-            {text && section && `${text.type} ${text.value} → ${outboundText(profile, subscriptions, outboundChoice(profile, subscriptions, section))}。`}
+            {text && section && `${text.type} ${text.value} → ${action}。`}
             这一步不能撤销。
           </AlertDialogDescription>
         </AlertDialogHeader>

@@ -4,6 +4,7 @@ import { EyeIcon, EyeOffIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
+import { ChoiceSelect } from '@/components/choice-select'
 import { ListField } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -15,7 +16,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { effectToast, untilApplied } from '@/lib/hako'
+import { devicesQuery, effectToast, untilApplied } from '@/lib/hako'
 import { cn } from '@/lib/utils'
 import {
   clearMultiplex,
@@ -37,7 +38,6 @@ import {
 } from '@/lib/node-fields'
 import { copyName, saveOutbound } from '@/lib/outbounds'
 import { isGroup, label, type Profile, type Subscription } from '@/lib/policy'
-import { call } from '@/lib/ubus'
 import type { UciSection } from '@/lib/uci'
 
 // the width of a control in its row
@@ -45,20 +45,6 @@ const WIDTHS = { short: 'w-2/5', tiny: 'w-1/3', wide: 'w-2/3' }
 
 // a value of none, which a segmented control has no item for
 const NONE = '-'
-
-// the network devices of the router, by the interface they carry
-const devicesQuery = {
-  queryKey: ['hako', 'devices'],
-  queryFn: async () => {
-    const result = await call<{ interface?: { interface: string; l3_device?: string; device?: string }[] }>('network.interface', 'dump')
-    const devices = new Map<string, string>()
-    for (const item of result.interface ?? []) {
-      const device = item.l3_device ?? item.device
-      if (device && device !== 'lo' && !devices.has(device)) devices.set(device, `${device}（${item.interface}）`)
-    }
-    return [...devices]
-  },
-}
 
 // a row of a section: the label, with what it means under it, and the
 // control on the right; an error shows as such, without a message
@@ -137,23 +123,15 @@ function NodeInput({ field, def, invalid, choices }: { field: AnyFieldApi; def: 
 
   let control: ReactNode
   if (def.kind === 'select') {
-    const items = Object.fromEntries(choices ?? def.choices ?? [])
-    // a value saved that is no choice is kept and shown as it is
-    if (text && !(text in items)) items[text] = text
     control = (
-      <Select items={items} value={text} onValueChange={(next) => field.handleChange(String(next ?? ''))}>
-        {/* an empty value is a choice too, shown as the others */}
-        <SelectTrigger id={id} className="w-full bg-background data-placeholder:text-foreground" aria-invalid={invalid}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {Object.entries(items).map(([item, name]) => (
-            <SelectItem key={item} value={item}>
-              {name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      <ChoiceSelect
+        id={id}
+        items={Object.fromEntries(choices ?? def.choices ?? [])}
+        value={text}
+        invalid={invalid}
+        clearLabel={def.key === 'dial_detour' ? '清空跳板代理' : undefined}
+        onChange={field.handleChange}
+      />
     )
   } else if (def.unit || def.kind === 'password')
     control = (
@@ -284,9 +262,8 @@ export function NodeDialog({
     // another outbound by its tag, as sing-box takes it: not direct, nor a
     // group of a mode
     dial_detour: [
-      ['', '不使用'],
       ...profile.outbounds
-        .filter((other) => other['.name'] !== self && other.type !== 'direct' && !(isGroup(other) && other.hidden === '1'))
+        .filter((other) => other['.name'] !== self && other.enabled !== '0' && other.type !== 'direct' && !(isGroup(other) && other.hidden === '1'))
         .map((other): [string, string] => [label(other), label(other)]),
       ...subscriptions.filter((sub) => sub.enabled).map((sub): [string, string] => [sub.tag, `${sub.tag}（订阅）`]),
     ],

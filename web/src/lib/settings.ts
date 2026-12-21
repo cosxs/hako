@@ -1,75 +1,74 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { addSection, apply, deleteOptions, getSection, revert, setOptions } from '@/lib/uci'
+import { call } from '@/lib/ubus'
+import { applying, getConfig, writeSection } from '@/lib/uci'
 
-// the settings of Hako itself, in the hako package: the latency tests
-
-// what the latency tests use when none is set: sing-box's URL, and the
-// timeout of the rpcd plugin
+// Hako device settings, shared by all profiles.
 const TEST_URL = 'https://www.gstatic.com/generate_204'
 const TEST_TIMEOUT = '5'
 
 export type Settings = {
   testUrl: string
-  // seconds, or another duration as it is
   testTimeout: string
+  routerProxy: boolean
+  routerDns: boolean
+  bypassUsers: string[]
+  bypassGroups: string[]
+  bypassServices: string[]
 }
+
+type RouterOptions = {
+  users: Record<string, number>
+  groups: Record<string, number>
+  services: string[]
+}
+
+export const routerOptionsQuery = queryOptions({
+  queryKey: ['hako', 'router-options'],
+  queryFn: () => call<RouterOptions>('luci.hako', 'router_options'),
+})
 
 function text(value: string | string[] | undefined) {
   return typeof value === 'string' ? value : ''
 }
 
-// a timeout in seconds, as the page takes it; another duration is kept as it is
-function seconds(value: string) {
-  const match = /^(\d+)s$/.exec(value)
-  return match ? match[1] : value
+function list(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value : value ? [value] : []
 }
 
 export const settingsQuery = queryOptions({
   queryKey: ['hako', 'settings'],
   queryFn: async (): Promise<Settings> => {
-    const latency = await getSection('hako', 'latency').catch(() => null)
+    const sections = await getConfig('hako')
+    const latency = sections.find((section) => section['.name'] === 'latency')
+    const router = sections.find((section) => section['.name'] === 'router')
     return {
       testUrl: text(latency?.url) || TEST_URL,
-      testTimeout: seconds(text(latency?.timeout)) || TEST_TIMEOUT,
+      testTimeout: text(latency?.timeout).replace(/^(\d+)s$/, '$1') || TEST_TIMEOUT,
+      routerProxy: router?.proxy !== '0',
+      routerDns: router?.dns !== '0',
+      bypassUsers: router ? list(router.bypass_user) : ['dnsmasq'],
+      bypassGroups: list(router?.bypass_group),
+      bypassServices: list(router?.bypass_service),
     }
   },
 })
 
-// a section of the hako package written: the options with a value set, those
-// empty removed; one there is not yet is added
-async function writeSection(name: string, values: Record<string, string>) {
-  const exists = await getSection('hako', name).then(
-    () => true,
-    () => false,
-  )
-  if (!exists) {
-    await addSection('hako', 'hako', Object.fromEntries(Object.entries(values).filter(([, value]) => value !== '')), name)
-    return
-  }
-  const set = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== ''))
-  const unset = Object.keys(values).filter((key) => values[key] === '')
-  if (Object.keys(set).length) await setOptions('hako', name, set)
-  if (unset.length) await deleteOptions('hako', name, unset)
-}
-
-// sections written, then applied; reverted when one fails
-async function applying(change: () => Promise<void>) {
-  try {
-    await change()
-    await apply()
-  } catch (error) {
-    await revert('hako').catch(() => {})
-    throw error
-  }
-}
-
 export async function saveSettings(values: Settings) {
   const timeout = values.testTimeout.trim()
-  await applying(() =>
-    writeSection('latency', {
+  const sections = await getConfig('hako')
+  const at = (name: string) => sections.find((section) => section['.name'] === name) ?? null
+  await applying('hako', async () => {
+    await writeSection('hako', at('router'), 'hako', {
+      proxy: values.routerProxy ? '1' : '0',
+      dns: values.routerDns ? '1' : '0',
+      bypass_user: values.bypassUsers,
+      bypass_group: values.bypassGroups,
+      bypass_service: values.bypassServices,
+    }, 'router')
+    await writeSection('hako', at('latency'), 'hako', {
       url: values.testUrl.trim(),
       timeout: /^\d+$/.test(timeout) ? (Number(timeout) > 0 ? `${timeout}s` : '') : timeout,
-    }),
-  )
+    }, 'latency')
+  })
 }

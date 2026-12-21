@@ -248,6 +248,17 @@ function store_dns_by_default(uci) {
     uci.set(CONFIG, 'cache_file', 'store_dns', '1');
 }
 
+// 7: expose the former router defaults once. An empty bypass list after
+// migration is intentional and must survive restarts.
+function router_settings(uci) {
+  if (uci.get(CONFIG, 'router') != null)
+    return;
+  uci.set(CONFIG, 'router', 'hako');
+  uci.set(CONFIG, 'router', 'proxy', '1');
+  uci.set(CONFIG, 'router', 'dns', '1');
+  uci.set(CONFIG, 'router', 'bypass_user', [ 'dnsmasq' ]);
+}
+
 // MIGRATIONS[i] moves version i + 1 to i + 2. Version 1 is the baseline:
 // the device settings in hako and each profile in a package of its own;
 // configs from before it are not migrated
@@ -256,7 +267,8 @@ const MIGRATIONS = [
   named_sections,
   geoip_rule_set,
   shown_route_rules,
-  store_dns_by_default
+  store_dns_by_default,
+  router_settings
 ];
 
 const latest = length(MIGRATIONS) + 1;

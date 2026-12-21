@@ -161,11 +161,6 @@ dns_inbound() {
   inspect dns_inbound
 }
 
-# dnsmasq_uid: the user dnsmasq runs as, from /etc/passwd
-dnsmasq_uid() {
-  inspect dnsmasq_uid
-}
-
 # tproxy_port: the listen port of the (first) tproxy inbound of the config
 # sing-box runs
 tproxy_port() {
@@ -283,40 +278,28 @@ core_cleanup() {
   return 0
 }
 
-# resolver_rule_up <fallback priority>: dnsmasq is the router's resolver,
-# which the local DNS server of sing-box asks, so its queries to its upstream
-# servers must not come back to sing-box. The tun leaves its user out of its
-# nftables rules (exclude_uid, added by the generator), but with auto_redirect
-# what the main table has no route for goes to the tun at the fallback
-# priority, whoever sends it; the IPv6 default routes of OpenWrt are from
-# source prefixes, so a query of dnsmasq, whose source address is not chosen
-# yet, would. A rule just before it makes such a route unreachable for
-# dnsmasq: the kernel then chooses the source address and looks the route up
-# again, as when Hako does not run. What was set up is kept in a state file.
+# The auto_redirect fallback lookup runs even for UIDs excluded by nft.
+# Stop it catching those sockets while the kernel selects an IPv6 source.
 resolver_rule_up() {
   local pref="$(($1 - 1))" uid
-
   resolver_rule_down
-
-  uid=$(dnsmasq_uid)
-  [ -n "$uid" ] || return 0
-
-  if ! ip -4 rule add pref "$pref" uidrange "$uid-$uid" unreachable 2>> "$APP_LOG"; then
-    log "failed to keep the queries of dnsmasq out of the tun"
-    return 1
-  fi
-  ip -6 rule add pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
-  echo "$pref $uid" > "$RESOLVER_RULE_STATE"
+  for uid in $(inspect tun_exclude_uids); do
+    if ! ip -4 rule add pref "$pref" uidrange "$uid-$uid" unreachable 2>> "$APP_LOG"; then
+      log "failed to keep UID $uid out of the tun fallback"
+      continue
+    fi
+    ip -6 rule add pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
+    echo "$pref $uid" >> "$RESOLVER_RULE_STATE"
+  done
 }
 
 resolver_rule_down() {
   local pref uid
-
   [ -f "$RESOLVER_RULE_STATE" ] || return 0
-
-  read -r pref uid < "$RESOLVER_RULE_STATE"
-  ip -4 rule del pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
-  ip -6 rule del pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
+  while read -r pref uid; do
+    ip -4 rule del pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
+    ip -6 rule del pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
+  done < "$RESOLVER_RULE_STATE"
   rm -f "$RESOLVER_RULE_STATE"
 }
 
@@ -331,16 +314,18 @@ uses_firewall() {
 # delivers marked packets to the local host; what was set up is kept in a
 # state file so it can be removed after the config changed
 firewall_up() {
-  local mark table priority
+  local mark table priority rules="$RUN_DIR/firewall.nft.$$"
 
-  firewall_down
-
-  if ! ucode "$FIREWALL" "$RUN_CONFIG" > "$RUN_DIR/firewall.nft" 2>> "$APP_LOG" ||
-     ! nft -f "$RUN_DIR/firewall.nft" 2>> "$APP_LOG"; then
+  # Replace our table in a single transaction. A failed service lookup or
+  # invalid rule must not remove the previous LAN and router protections.
+  if ! ucode "$FIREWALL" "$RUN_CONFIG" > "$rules" 2>> "$APP_LOG" ||
+     ! { echo "add table inet hako"; echo "delete table inet hako"; cat "$rules"; } | nft -f - 2>> "$APP_LOG"; then
     log "failed to set up the firewall"
-    nft delete table inet hako 2> /dev/null
+    rm -f "$rules"
     return 1
   fi
+  mv "$rules" "$RUN_DIR/firewall.nft"
+  firewall_routes_down
 
   if ! uses_tproxy; then
     : > "$FIREWALL_STATE"
@@ -362,11 +347,8 @@ firewall_up() {
   log "firewall set up, with tproxy"
 }
 
-firewall_down() {
+firewall_routes_down() {
   local priority table
-
-  nft delete table inet hako 2> /dev/null
-  rm -f "$RUN_DIR/firewall.nft"
 
   if [ -f "$FIREWALL_STATE" ]; then
     read -r priority table < "$FIREWALL_STATE"
@@ -377,8 +359,14 @@ firewall_down() {
       ip -6 route flush table "$table" 2> /dev/null
     fi
     rm -f "$FIREWALL_STATE"
-    log "firewall removed"
   fi
 
   return 0
+}
+
+firewall_down() {
+  nft delete table inet hako 2> /dev/null
+  rm -f "$RUN_DIR/firewall.nft"
+  [ ! -f "$FIREWALL_STATE" ] || log "firewall removed"
+  firewall_routes_down
 }

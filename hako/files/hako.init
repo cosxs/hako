@@ -80,6 +80,15 @@ start_service() {
 	procd_set_param respawn
 	procd_close_instance
 
+	local services
+	config_get services router bypass_service
+	if [ -n "$services" ]; then
+		procd_open_instance service_bypass
+		procd_set_param command /usr/bin/ucode "$FIREWALL" --watch-services
+		procd_set_param respawn
+		procd_close_instance
+	fi
+
 	set_cron 1
 
 	# a new config makes procd restart the instance, and the runner sets the

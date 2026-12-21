@@ -1,8 +1,12 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { deleteSections, list } from '@/lib/outbounds'
+import { addressGroups, DNS_SERVER_MAPS } from '@/lib/address-conditions'
+import { headerLines, optionsText, parseOptions, resolverTag, transportKeys, type ClientOptions } from '@/lib/client-fields'
+import { nativeRuleUsers, ruleTree } from '@/lib/dns-rule-data'
+import { listenOptions, listenValues, type ListenValues } from '@/lib/listen'
+import { deleteSections, findOutbound, list } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
-import { applying, getConfig, getSection, writeSection, type UciSection } from '@/lib/uci'
+import { applying, flag, getConfig, getSection, writeSection, type UciSection } from '@/lib/uci'
 
 // the core settings: the objects of the sing-box config besides the
 // outbounds and the route, each a section of the profile as sing-box has it
@@ -12,16 +16,15 @@ import { applying, getConfig, getSection, writeSection, type UciSection } from '
 export const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic']
 
 export const STRATEGIES: Record<string, string> = {
-  '': '默认',
   prefer_ipv4: '优先 IPv4',
   prefer_ipv6: '优先 IPv6',
   ipv4_only: '仅 IPv4',
   ipv6_only: '仅 IPv6',
 }
 
-// the types of the DNS servers added by hand, named as in the sing-box
-// documentation; local and fakeip are built in
+// FakeIP is managed separately by the FakeIP card.
 export const DNS_TYPES: Record<string, string> = {
+  local: 'local',
   udp: 'UDP',
   tcp: 'TCP',
   tls: 'TLS',
@@ -30,11 +33,19 @@ export const DNS_TYPES: Record<string, string> = {
   h3: 'HTTP/3',
 }
 
-// the address ranges of a fakeip server added by the FakeIP switch, as in the
-// template
+// Defaults for a new FakeIP server.
 const FAKEIP_RANGES = { inet4_range: '198.18.0.0/15', inet6_range: '2001:2::/48' }
-export const REMOTE_DNS_TYPES = ['udp', 'tcp', 'tls', 'quic', 'https', 'h3']
-export const TLS_DNS_TYPES = ['tls', 'quic', 'https', 'h3']
+const PLAIN_DNS_TYPES = ['udp', 'tcp']
+export const HTTPS_DNS_TYPES = ['https', 'h3']
+export const TLS_DNS_TYPES = ['tls', 'quic', ...HTTPS_DNS_TYPES]
+export const REMOTE_DNS_TYPES = [...PLAIN_DNS_TYPES, ...TLS_DNS_TYPES]
+const DNS_QUERY_PATH = '/dns-query'
+
+export function defaultDnsPort(type: string) {
+  if (HTTPS_DNS_TYPES.includes(type)) return '443'
+  if (TLS_DNS_TYPES.includes(type)) return '853'
+  return PLAIN_DNS_TYPES.includes(type) ? '53' : ''
+}
 
 // words joined as Chinese text has them: a space before a Latin one
 export function joined(before: string, word: string) {
@@ -65,28 +76,37 @@ function durationValue(input: string, unit: string) {
   return /^\d+$/.test(value) ? (Number(value) > 0 ? `${value}${unit}` : '') : value
 }
 
-// a JSON object of sing-box fields, or nothing
 export function validJsonObject(text: string) {
-  if (!text.trim()) return true
-  try {
-    const value = JSON.parse(text)
-    return !!value && typeof value === 'object' && !Array.isArray(value)
-  } catch {
-    return false
-  }
+  return parseOptions(text) != null
 }
 
 export function validDuration(input: string) {
   return /^(\d*|(\d+(ns|us|µs|ms|s|m|h|d))+)$/.test(input.trim())
 }
 
-// the outbounds a dial detour may take, by section name: sing-box refuses a
-// plain direct one, and none is direct already; a hidden group is a mode's
-export function detourChoices(profile: Profile): Record<string, string> {
-  return Object.fromEntries([
-    ['', '直连（默认）'],
-    ...profile.outbounds.filter((section) => section.type !== 'direct' && section.hidden !== '1').map((section) => [section['.name'], label(section)]),
-  ])
+// JSON dial fields refer to the same outbound and DNS tags across clients.
+export function dialChoices(profile: Profile, exclude?: UciSection | null) {
+  const outbounds = profile.outbounds.filter((section) => section.type !== 'direct' && section.hidden !== '1' && section.enabled !== '0')
+  const resolvers = activeDnsServers(profile).filter((server) => server !== exclude && server.type !== 'fakeip')
+  return {
+    outbounds: Object.fromEntries(outbounds.map((section) => [label(section), label(section)])),
+    resolvers: Object.fromEntries([['', '默认'], ...resolvers.map((server) => [label(server), label(server)])]),
+  }
+}
+
+// Match generate.uc: dial_fields overrides legacy UCI references. Selectors
+// and the JSON object both use sing-box tags.
+function dialValues(profile: Profile, section: UciSection | null) {
+  const dial = parseOptions(text(section?.dial_fields))
+  if (dial && section?.detour && !('detour' in dial)) {
+    const outbound = findOutbound(profile, text(section.detour))
+    if (outbound?.type !== 'direct') dial.detour = outbound ? label(outbound) : text(section.detour)
+  }
+  if (dial && section?.domain_resolver && !('domain_resolver' in dial)) {
+    const server = sectionsOf(profile, 'dns_server').find((item) => item['.name'] === section.domain_resolver)
+    dial.domain_resolver = server ? label(server) : text(section.domain_resolver)
+  }
+  return dial
 }
 
 // a reference to a section by name or tag
@@ -117,127 +137,176 @@ export async function saveLog(profile: Profile, values: LogValues) {
 
 // DNS
 
-// fakeip answers the foreign domains, those whose answer from the system DNS
-// is not in the mainland, or another server of foreignServer answers them:
-// the server of the foreign and fallback DNS rules of the template; the
-// address ranges are those of the fakeip server
-export type DnsValues = {
+const DEFAULT_OPTIMISTIC_TIMEOUT = '3d'
+
+export type DnsSettings = {
   final: string
-  fakeip: boolean
-  fakeip4: string
-  fakeip6: string
-  foreignServer: string
   strategy: string
   optimistic: boolean
-  customRules: string
+  optimistic_timeout: string
+  timeout: string
+  reverse_mapping: boolean
+  client_subnet: string
+  disable_cache: boolean
+  disable_expire: boolean
+  cache_capacity: string
 }
 
-const CIDR4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}\/([12]?\d|3[0-2])$/
-const CIDR6 = /^[0-9a-f:]*:[0-9a-f:.]*\/(12[0-8]|1[01]\d|\d?\d)$/i
-
-export const validCidr4 = (input: string) => !input.trim() || CIDR4.test(input.trim())
-export const validCidr6 = (input: string) => !input.trim() || CIDR6.test(input.trim())
-
-const FOREIGN_RULES = ['foreign', 'fallback']
-
-export function foreignRules(profile: Profile) {
-  return profile.sections.filter((section) => section['.type'] === 'dns_rule' && FOREIGN_RULES.includes(section['.name']))
+// Creating a FakeIP server never changes which rules use it.
+export type DnsValues = DnsSettings & {
+  fakeip: boolean
+  tag: string
+  inet4_range: string
+  inet6_range: string
 }
 
 export function fakeipServer(profile: Profile) {
   return sectionsOf(profile, 'dns_server').find((section) => section.type === 'fakeip') ?? null
 }
 
-// the servers that may answer the foreign domains with real addresses
-export function foreignServers(profile: Profile) {
-  return sectionsOf(profile, 'dns_server').filter((section) => section.type !== 'fakeip')
-}
-
 export function dnsValues(profile: Profile): DnsValues {
   const dns = sectionOf(profile, 'dns')
-  const server = text(foreignRules(profile)[0]?.server)
-  const fake = sectionsOf(profile, 'dns_server').find((section) => section['.name'] === server || section.tag === server)
-  const fakeip = !server || fake?.type === 'fakeip'
-  // a profile without a fakeip server gets one with the ranges of the
-  // template once the switch is on
-  const ranges = fakeipServer(profile) ?? FAKEIP_RANGES
+  const final = text(dns?.final)
+  const servers = activeDnsServers(profile)
+  const selected = final ? servers.find((item) => item['.name'] === final) ?? servers.find((item) => item.tag === final) : undefined
+  const disableCache = flag(dns?.disable_cache)
+  const disableExpire = flag(dns?.disable_expire)
+  const fake = fakeipServer(profile)
+  // Preserve single-stack configurations. Defaults apply only to a new server.
+  const ranges = fake ?? FAKEIP_RANGES
   return {
-    final: text(dns?.final),
-    fakeip,
-    fakeip4: text(ranges.inet4_range),
-    fakeip6: text(ranges.inet6_range),
-    foreignServer: fakeip ? '' : server,
-    strategy: text(dns?.strategy),
-    optimistic: dns?.optimistic !== '0',
-    customRules: text(dns?.custom_rules),
+    final: selected?.['.name'] ?? final,
+    strategy: dns?.strategy === 'as_is' ? '' : text(dns?.strategy),
+    optimistic: dns?.optimistic == null ? !disableCache && !disableExpire : flag(dns.optimistic),
+    optimistic_timeout: text(dns?.optimistic_timeout) || DEFAULT_OPTIMISTIC_TIMEOUT,
+    timeout: text(dns?.timeout) || '10s',
+    reverse_mapping: flag(dns?.reverse_mapping),
+    client_subnet: text(dns?.client_subnet),
+    disable_cache: disableCache,
+    disable_expire: disableExpire,
+    cache_capacity: text(dns?.cache_capacity) || '0',
+    fakeip: !!fake,
+    tag: fake ? label(fake) : 'fakeip',
+    inet4_range: text(ranges.inet4_range),
+    inet6_range: text(ranges.inet6_range),
   }
 }
 
-// the default DNS server answers what no rule sends elsewhere: not fakeip,
-// which answers A and AAAA only
-export function finalServers(profile: Profile) {
-  return sectionsOf(profile, 'dns_server').filter((section) => section.type !== 'fakeip')
+// Match the order and types that generate.uc puts in dns.servers.
+export function activeDnsServers(profile: Profile) {
+  return sectionsOf(profile, 'dns_server').filter((server) =>
+    server.enabled !== '0' && (server.type === 'local' || server.type === 'fakeip' || REMOTE_DNS_TYPES.includes(String(server.type))),
+  )
+}
+
+export function dnsFinalChoices(profile: Profile): Record<string, string> {
+  const servers = activeDnsServers(profile)
+  // An omitted final means the actual first server. sing-box won't skip FakeIP.
+  return Object.fromEntries([
+    ...(servers[0]?.type === 'fakeip' ? [] : [['', '第一个 DNS 服务器']]),
+    ...servers.filter((server) => server.type !== 'fakeip').map((server) => [server['.name'], label(server)]),
+  ])
+}
+
+// Keep the kernel defaults implicit. Empty UCI options are removed on save.
+export function dnsOptions(values: DnsSettings) {
+  const optimisticTimeout = values.optimistic_timeout.trim()
+  const timeout = values.timeout.trim()
+  const capacity = values.cache_capacity.trim()
+  return {
+    final: values.final,
+    strategy: values.strategy,
+    optimistic: values.optimistic ? '1' : '0',
+    optimistic_timeout: values.optimistic && optimisticTimeout !== DEFAULT_OPTIMISTIC_TIMEOUT ? optimisticTimeout : '',
+    timeout: timeout === '10s' ? '' : timeout,
+    reverse_mapping: values.reverse_mapping ? '1' : '',
+    client_subnet: values.client_subnet.trim(),
+    disable_cache: !values.optimistic && values.disable_cache ? '1' : '',
+    disable_expire: !values.optimistic && values.disable_expire ? '1' : '',
+    cache_capacity: !values.optimistic && capacity !== '0' ? capacity : '',
+  }
 }
 
 export async function saveDns(profile: Profile, values: DnsValues) {
-  const rules = values.customRules.trim()
   const fake = fakeipServer(profile)
+  const tag = values.tag.trim()
+  if (fake && label(fake) !== tag) {
+    const users = dnsServerUsers(profile, fake, 'rename')
+    if (users.length) throw new Error(`请先修改引用原标签的配置：${users.join('、')}`)
+  }
   await applying(profile.config, async () => {
-    await writeSection(
-      profile.config,
-      sectionOf(profile, 'dns'),
-      'dns',
-      {
-        final: values.final,
-        strategy: values.strategy,
-        optimistic: values.optimistic ? '1' : '0',
-        // as written, but none when it is an empty array
-        custom_rules: rules && !/^\[\s*\]$/.test(rules) ? rules : '',
-      },
-      'dns',
-    )
-    // fake addresses are answered with a TTL of 1 second, so devices hardly
-    // cache them and get real ones as soon as Hako stops
-    // the FakeIP switch adds the fakeip server when there is none; off, the
-    // server stays with its ranges, which no rule uses
-    const ranges = { inet4_range: values.fakeip4.trim(), inet6_range: values.fakeip6.trim() }
-    const fakeName = fake
-      ? await writeSection(profile.config, fake, 'dns_server', ranges)
-      : values.fakeip
-        ? await writeSection(profile.config, null, 'dns_server', { tag: 'fakeip', type: 'fakeip', ...ranges }, 'fakeip')
-        : ''
-    const server = values.fakeip ? fakeName : values.foreignServer
-    if (server)
-      for (const rule of foreignRules(profile)) await writeSection(profile.config, rule, 'dns_rule', { server, rewrite_ttl: values.fakeip ? '1' : '' })
+    await writeSection(profile.config, sectionOf(profile, 'dns'), 'dns', dnsOptions(values), 'dns')
+    if (values.fakeip) {
+      await writeSection(
+        profile.config,
+        fake,
+        'dns_server',
+        { type: 'fakeip', tag, inet4_range: values.inet4_range.trim(), inet6_range: values.inet6_range.trim() },
+        'fakeip',
+      )
+    }
   })
 }
 
 export type DnsServerValues = {
   tag: string
   type: string
+  prefer_go: boolean
+  neighbor_domain: string[]
+  tls: ClientOptions | null
+  dial: ClientOptions | null
   server: string
-  port: string
+  server_port: string
   path: string
-  tlsServerName: string
-  detour: string
-  domainResolver: string
+  headers: string[]
 }
 
-export function dnsServerValues(section: UciSection | null): DnsServerValues {
+export function dnsServerDetour(profile: Profile, section: UciSection) {
+  return String(dialValues(profile, section)?.detour || '')
+}
+
+function dnsTlsValues(section: UciSection | null) {
+  const tls = parseOptions(text(section?.tls_fields))
+  if (!tls) return null
+  // Encrypted DNS always uses TLS. Keep enabled switches inside ECH, uTLS and Reality.
+  delete tls.enabled
+  if (section?.tls_server_name && !('server_name' in tls)) tls.server_name = text(section.tls_server_name)
+  if (flag(section?.tls_insecure) && !('insecure' in tls)) tls.insecure = true
+  return tls
+}
+
+export function dnsServerValues(profile: Profile, section: UciSection | null): DnsServerValues {
+  const type = text(section?.type) || 'udp'
   return {
-    tag: text(section?.tag),
-    type: text(section?.type) || 'udp',
+    tag: section ? label(section) : '',
+    type,
+    prefer_go: flag(section?.prefer_go),
+    neighbor_domain: list(section?.neighbor_domain),
+    tls: dnsTlsValues(section),
+    dial: dialValues(profile, section),
     server: text(section?.server),
-    port: text(section?.server_port),
-    path: text(section?.path),
-    tlsServerName: text(section?.tls_server_name),
-    detour: text(section?.detour),
-    domainResolver: text(section?.domain_resolver),
+    server_port: text(section?.server_port) || defaultDnsPort(type),
+    path: text(section?.path) || DNS_QUERY_PATH,
+    headers: list(section?.headers),
   }
 }
 
 export async function saveDnsServer(profile: Profile, section: UciSection | null, values: DnsServerValues) {
+  const local = values.type === 'local'
   const remote = REMOTE_DNS_TYPES.includes(values.type)
+  const encrypted = TLS_DNS_TYPES.includes(values.type)
+  const https = HTTPS_DNS_TYPES.includes(values.type)
+  const { dial, tls } = values
+  if (encrypted && !tls) throw new Error('DNS TLS 字段格式错误')
+  if (!dial) throw new Error('DNS 拨号字段格式错误')
+  const port = values.server_port.trim() || defaultDnsPort(values.type)
+  if (section && values.tag.trim() !== label(section)) {
+    const users = dnsServerUsers(profile, section, 'rename')
+    if (users.length) throw new Error(`请先修改引用原标签的配置：${users.join('、')}`)
+  }
+  if (section?.type === 'local' && !local && routeUsesDnsServer(profile, label(section))) {
+    throw new Error('请先修改路由规则中引用该服务器的 dns_server_address 或 dns_search_domain')
+  }
   await applying(profile.config, () =>
     writeSection(
       profile.config,
@@ -246,84 +315,125 @@ export async function saveDnsServer(profile: Profile, section: UciSection | null
       {
         tag: values.tag.trim(),
         type: values.type,
+        prefer_go: local && values.prefer_go ? '1' : '',
+        neighbor_domain: local ? values.neighbor_domain.map((item) => item.trim()).filter(Boolean) : [],
         server: remote ? values.server.trim() : '',
-        server_port: remote ? values.port.trim() : '',
-        path: ['https', 'h3'].includes(values.type) ? values.path.trim() : '',
-        tls_server_name: TLS_DNS_TYPES.includes(values.type) ? values.tlsServerName.trim() : '',
-        detour: values.detour,
-        domain_resolver: values.domainResolver,
+        server_port: remote ? port : '',
+        path: https ? values.path.trim() || DNS_QUERY_PATH : '',
+        headers: https ? headerLines(values.headers) : [],
+        tls_fields: encrypted && tls ? optionsText(tls) : '',
+        dial_fields: optionsText(dial),
+        // Older settings were folded into the two objects when the form opened.
+        tls_server_name: '',
+        tls_insecure: '',
+        detour: '',
+        domain_resolver: '',
       },
       `dns_${Date.now()}`,
     ),
   )
 }
 
-// what uses a DNS server, which keeps it from being deleted
-export function dnsServerUsers(profile: Profile, server: UciSection) {
-  const refers = refersTo(server)
+// DNS map keys are tags, including those in imported logical subrules.
+function routeUsesDnsServer(profile: Profile, tag: string) {
+  return profile.sections.some((section) => {
+    if (section['.type'] !== 'route_rule' && section['.type'] !== 'route_subrule') return false
+    const nodes = section.json ? ruleTree(jsonFields(section.json)) : [section]
+    return nodes.some((node) => DNS_SERVER_MAPS.some((key) =>
+      node[key] && addressGroups(node[key]).some((group) => group.key === tag)))
+  })
+}
+
+// UCI references by section name survive a tag change. Native JSON always uses tags.
+export function dnsServerUsers(profile: Profile, server: UciSection, action: 'delete' | 'rename' = 'delete') {
+  const tag = label(server)
+  const refers = action === 'delete' ? refersTo(server) : (ref: UciSection[string]) => ref === tag && tag !== server['.name']
   const users: string[] = []
-  let rules = 0
+  const [first, second] = activeDnsServers(profile)
+  if (action === 'delete' && !sectionOf(profile, 'dns')?.final && first === server && second?.type === 'fakeip') {
+    users.push('删除后 fakeip 会成为默认 DNS 服务器，请先为 final 选择其他服务器')
+  }
+  let rules = nativeRuleUsers(profile, server)
   for (const section of profile.sections) {
     if (section === server) continue
     const type = section['.type']
     if (type === 'dns' && refers(section.final)) users.push('DNS：默认 DNS 服务器')
     if (type === 'route' && refers(section.default_domain_resolver)) users.push('路由：默认域名解析服务器')
+    if (type === 'route_rule' && section.action === 'resolve' && refers(section.server)) users.push('路由规则：resolve')
     if (type === 'dns_rule' && refers(section.server)) rules++
-    if (type === 'dns_server' && refers(section.domain_resolver)) users.push(`DNS 服务器 ${label(section)}：域名解析`)
-    if (type === 'ntp' && refers(section.domain_resolver)) users.push('NTP：域名解析')
+    if (type === 'dns_server' || type === 'ntp' || type === 'http_client' || type === 'outbound') {
+      const resolver = resolverTag(jsonFields(section.dial_fields))
+      if (resolver == null ? refers(section.domain_resolver) : resolver === tag) {
+        const owner = { dns_server: 'DNS 服务器', http_client: 'HTTP 客户端', outbound: '出站' }
+        users.push(type === 'ntp' ? 'NTP：域名解析' : `${owner[type]} ${label(section)}：域名解析`)
+      }
+    }
   }
   if (rules) users.push(`DNS 规则 ${rules} 条`)
+  if (routeUsesDnsServer(profile, tag)) users.push('路由规则：DNS 服务器地址或搜索域')
   return users
 }
 
-// HTTP clients: what remote rule sets, Hysteria2 realms and dashboards
-// download with; the dial fields, TLS fields and the tuning of HTTP2 and QUIC
-// are kept as they are
+// Keep the TLS and dial objects intact until writing them back to UCI.
+export type HttpClientValues = {
+  tag: string
+  version: string
+  noFallback: boolean
+  headers: string[]
+  transport: ClientOptions
+  tls: ClientOptions | null
+  dial: ClientOptions | null
+}
 
-export type HttpClientValues = { tag: string; version: string; noFallback: boolean; headers: string[]; detour: string }
-
-function dialFields(section: UciSection | null): Record<string, unknown> {
-  try {
-    const fields = JSON.parse(text(section?.dial_fields) || '{}')
-    return fields && typeof fields === 'object' && !Array.isArray(fields) ? fields : {}
-  } catch {
-    return {}
-  }
+function jsonFields(value: UciSection[string] | undefined): ClientOptions {
+  return parseOptions(text(value)) ?? {}
 }
 
 export function httpClientValues(profile: Profile, section: UciSection | null): HttpClientValues {
-  const detour = dialFields(section).detour
-  // the outbound by its tag, as sing-box has it in the dial fields
-  const outbound = typeof detour === 'string' ? profile.outbounds.find((other) => label(other) === detour || other['.name'] === detour) : undefined
+  const transport: ClientOptions = {}
+  for (const key of transportKeys('3')) {
+    const value = text(section?.[key])
+    if (value) transport[key] = key === 'disable_path_mtu_discovery' ? flag(value) : value
+  }
+  const dial = parseOptions(text(section?.dial_fields))
+  // Use the tag in both the selectors and the JSON, as sing-box expects.
+  if (dial && typeof dial.detour === 'string') {
+    const outbound = profile.outbounds.find((other) => label(other) === dial.detour || other['.name'] === dial.detour)
+    if (outbound) dial.detour = label(outbound)
+  }
   return {
     tag: text(section?.tag),
     version: text(section?.version) || '2',
-    noFallback: section?.disable_version_fallback === '1',
+    noFallback: flag(section?.disable_version_fallback),
     headers: list(section?.headers),
-    detour: outbound ? outbound['.name'] : typeof detour === 'string' ? detour : '',
+    transport,
+    tls: parseOptions(text(section?.tls_fields)),
+    dial,
   }
 }
 
+export function httpClientOptions(values: HttpClientValues) {
+  const { tls, dial } = values
+  if (!tls || !dial) throw new Error('TLS 和拨号字段必须是 JSON 对象')
+  const options: Record<string, string | string[]> = {
+    tag: values.tag.trim(),
+    version: values.version,
+    disable_version_fallback: values.noFallback ? '1' : '',
+    headers: headerLines(values.headers),
+    tls_fields: optionsText(tls),
+    dial_fields: optionsText(dial),
+  }
+  // Leave dormant options alone. The generator emits only the selected version.
+  for (const key of transportKeys(values.version)) {
+    const value = values.transport[key]
+    options[key] = typeof value === 'boolean' ? (value ? '1' : '') : String(value ?? '').trim()
+  }
+  return options
+}
+
 export async function saveHttpClient(profile: Profile, section: UciSection | null, values: HttpClientValues) {
-  const fields = dialFields(section)
-  const outbound = profile.outbounds.find((other) => other['.name'] === values.detour)
-  if (values.detour) fields.detour = outbound ? label(outbound) : values.detour
-  else delete fields.detour
-  await applying(profile.config, () =>
-    writeSection(
-      profile.config,
-      section,
-      'http_client',
-      {
-        tag: values.tag.trim(),
-        version: values.version,
-        disable_version_fallback: values.noFallback ? '1' : '',
-        headers: values.headers.map((line) => line.trim()).filter(Boolean),
-        dial_fields: Object.keys(fields).length ? JSON.stringify(fields, null, 2) : '',
-      },
-      `http_client_${Date.now()}`,
-    ),
-  )
+  const options = httpClientOptions(values)
+  await applying(profile.config, () => writeSection(profile.config, section, 'http_client', options, `http_client_${Date.now()}`))
 }
 
 export function httpClientUsers(profile: Profile, client: UciSection) {
@@ -333,19 +443,18 @@ export function httpClientUsers(profile: Profile, client: UciSection) {
     const type = section['.type']
     if (type === 'route' && refers(section.default_http_client)) users.push('路由：默认 HTTP 客户端')
     if (type === 'rule_set' && refers(section.http_client)) users.push(`规则集 ${label(section)}：下载方式`)
+    if (type === 'outbound' && refers(section.realm_http_client)) users.push(`节点 ${label(section)}：Realm`)
     if (type === 'service' && refers(section.dashboard_http_client)) users.push(`API ${label(section)}：面板下载`)
   }
   return users
 }
 
-// the sing-box API, services of type api; their TLS and further fields are
-// kept as they are
+// The API generator merges extra_fields last. Read the effective listener
+// even when an older profile overrides the address or port there.
 
 export type ServiceValues = {
   enabled: boolean
-  tag: string
-  listen: string
-  port: string
+  listener: ListenValues
   secret: string
   origins: string[]
   privateNetwork: boolean
@@ -362,40 +471,29 @@ export type ServiceValues = {
 export const DASHBOARD_PATH = '/etc/hako/dashboard'
 export const DASHBOARD_URL = 'https://github.com/SagerNet/sing-box-dashboard/archive/refs/heads/gh-pages.zip'
 
-// a new API has its dashboard off, filled in for when it is switched on
+// The initial form is a draft. Only enabling and saving it starts a listener.
 export function serviceValues(section: UciSection | null): ServiceValues {
-  if (!section)
-    return {
-      enabled: true,
-      tag: '',
-      listen: '',
-      port: '',
-      secret: '',
-      origins: [],
-      privateNetwork: false,
-      dashboard: false,
-      dashboardPath: DASHBOARD_PATH,
-      dashboardUrl: DASHBOARD_URL,
-      dashboardClient: '',
-      dashboardInterval: '24',
-    }
   return {
-    enabled: section?.enabled !== '0',
-    tag: text(section?.tag),
-    listen: text(section?.listen),
-    port: text(section?.listen_port),
+    enabled: !!section && section.enabled !== '0',
+    listener: listenValues({
+      listen: text(section?.listen),
+      listen_port: section ? text(section.listen_port) : '9091',
+      ...jsonFields(section?.extra_fields),
+    }),
     secret: text(section?.secret),
     origins: list(section?.access_control_allow_origin),
     privateNetwork: section?.access_control_allow_private_network === '1',
     dashboard: section?.dashboard === '1',
-    dashboardPath: text(section?.dashboard_path),
-    dashboardUrl: text(section?.dashboard_download_url),
+    dashboardPath: section ? text(section.dashboard_path) : DASHBOARD_PATH,
+    dashboardUrl: section ? text(section.dashboard_download_url) : DASHBOARD_URL,
     dashboardClient: text(section?.dashboard_http_client),
-    dashboardInterval: durationIn(section?.dashboard_update_interval, 'h'),
+    dashboardInterval: section ? durationIn(section.dashboard_update_interval, 'h') : '24',
   }
 }
 
 export async function saveService(profile: Profile, section: UciSection | null, values: ServiceValues) {
+  if (!validJsonObject(text(section?.extra_fields))) throw new Error('现有 extra_fields 不是有效的 JSON 对象，无法保存监听设置')
+  const { listen, listen_port, ...extra } = listenOptions(values.listener, jsonFields(section?.extra_fields))
   await applying(profile.config, () =>
     writeSection(
       profile.config,
@@ -403,9 +501,9 @@ export async function saveService(profile: Profile, section: UciSection | null, 
       'service',
       {
         enabled: values.enabled ? '' : '0',
-        tag: values.tag.trim(),
-        listen: values.listen.trim(),
-        listen_port: values.port.trim(),
+        listen: String(listen),
+        listen_port: String(listen_port),
+        extra_fields: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : '',
         secret: values.secret,
         access_control_allow_origin: values.origins.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
         access_control_allow_private_network: values.privateNetwork ? '1' : '',
@@ -424,28 +522,41 @@ export async function saveService(profile: Profile, section: UciSection | null, 
 // a section of the profile deleted, as nothing uses it; what refers to an
 // anonymous one after it takes its new name
 export async function deleteProfileSection(profile: Profile, section: UciSection) {
+  if (section['.type'] === 'http_client') {
+    // Recheck at confirmation time in case another tab deleted a client.
+    const current = await getConfig(profile.config)
+    if (!current.some((other) => other['.type'] === 'http_client' && other['.name'] !== section['.name'])) {
+      throw new Error('至少需要保留一个 HTTP 客户端')
+    }
+  }
   const inbounds = (await getConfig('hako').catch(() => [])).filter((other) => other['.type'] === 'inbound')
   await applying(profile.config, () => deleteSections(profile, [section], inbounds))
 }
 
 // NTP
 
-// the dial fields written as JSON, an object of sing-box fields; detour and
-// domain_resolver, options of their own of earlier versions, are kept
-export type NtpValues = { enabled: boolean; server: string; port: string; interval: string; dialFields: string }
+export type NtpValues = {
+  enabled: boolean
+  server: string
+  server_port: string
+  interval: string
+  dial: ClientOptions | null
+}
 
 export function ntpValues(profile: Profile): NtpValues {
   const ntp = sectionOf(profile, 'ntp')
   return {
-    enabled: ntp?.enabled === '1',
-    server: text(ntp?.server),
-    port: text(ntp?.server_port) || '123',
-    interval: durationIn(ntp?.interval, 'm') || '30',
-    dialFields: text(ntp?.dial_fields),
+    enabled: flag(ntp?.enabled),
+    server: text(ntp?.server) || 'time.apple.com',
+    server_port: text(ntp?.server_port) || '123',
+    interval: text(ntp?.interval) || '30m',
+    dial: dialValues(profile, ntp),
   }
 }
 
 export async function saveNtp(profile: Profile, values: NtpValues) {
+  if (!values.dial) throw new Error('NTP 拨号字段格式错误')
+  const dialFields = optionsText(values.dial)
   await applying(profile.config, () =>
     writeSection(
       profile.config,
@@ -453,12 +564,13 @@ export async function saveNtp(profile: Profile, values: NtpValues) {
       'ntp',
       {
         enabled: values.enabled ? '1' : '0',
-        // kept while NTP is off
         server: values.server.trim(),
-        server_port: values.port.trim(),
-        interval: durationValue(values.interval, 'm'),
-        // none when empty
-        dial_fields: /^\{\s*\}$/.test(values.dialFields.trim()) ? '' : values.dialFields.trim(),
+        server_port: values.server_port.trim(),
+        interval: values.interval.trim(),
+        dial_fields: dialFields,
+        // Keep one source of truth so clearing a field also clears old references.
+        detour: '',
+        domain_resolver: '',
       },
       'ntp',
     ),
@@ -482,11 +594,6 @@ export type ExperimentalValues = {
   storeDns: boolean
   bufferSize: string
   flushInterval: string
-}
-
-// Accept the same UCI flags as generate.uc, including an absent flag (off).
-function flag(value: string | string[] | undefined) {
-  return ['1', 'true', 'yes', 'on'].includes(text(value))
 }
 
 export const experimentalQuery = queryOptions({

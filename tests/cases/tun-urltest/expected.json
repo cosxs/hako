@@ -206,10 +206,6 @@
     }
   ],
   "http_clients": [
-    {
-      "tag": "Default",
-      "detour": "Proxy"
-    }
   ],
   "route": {
     "final": "Proxy",
@@ -264,7 +260,9 @@
           {
             "source_ip_cidr": [
               "192.168.1.50/32"
-            ]
+            ],
+            "network": ["tcp"],
+            "port": [443]
           },
           {
             "type": "logical",
@@ -276,8 +274,11 @@
                 ]
               },
               {
-                "domain_keyword": [
-                  "nflx"
+                "type": "logical",
+                "mode": "and",
+                "rules": [
+                  {"domain_keyword": ["nflx"], "ip_version": 4},
+                  {"rule_set": ["geosite-cn"], "invert": true}
                 ]
               }
             ]
@@ -289,6 +290,61 @@
             "invert": true
           }
         ]
+      },
+      {
+        "network": ["tcp"],
+        "action": "sniff",
+        "sniffer": ["http", "tls"],
+        "timeout": "600ms"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "rules": [{"domain_suffix": ["example.org"]}],
+        "action": "resolve",
+        "server": "local",
+        "strategy": "prefer_ipv4",
+        "timeout": "3s",
+        "disable_cache": true,
+        "disable_optimistic_cache": true,
+        "rewrite_ttl": 0,
+        "client_subnet": "192.0.2.0/24"
+      },
+      {
+        "network": ["icmp"],
+        "action": "reject",
+        "method": "reply",
+        "no_drop": true
+      },
+      {
+        "domain": ["example.net"],
+        "action": "route-options",
+        "override_address": "192.0.2.1",
+        "override_port": 8443,
+        "network_strategy": "default",
+        "fallback_delay": "250ms",
+        "udp_disable_domain_unmapping": true,
+        "udp_connect": true,
+        "udp_timeout": "45s",
+        "tls_fragment": "segment",
+        "tls_fragment_fallback_delay": "300ms",
+        "tls_spoof": "example.org",
+        "tls_spoof_method": "wrong-sequence"
+      },
+      {
+        "ip_cidr": ["192.0.2.0/24"],
+        "action": "bypass"
+      },
+      {
+        "port": [123],
+        "action": "bypass",
+        "outbound": "Direct",
+        "udp_timeout": "15s"
+      },
+      {
+        "domain": ["example.com"],
+        "outbound": "Direct",
+        "override_port": 8000
       }
     ],
     "rule_set": [

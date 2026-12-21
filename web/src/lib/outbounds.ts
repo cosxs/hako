@@ -1,4 +1,6 @@
+import { duration } from '@/lib/client-fields'
 import { isGroup, label, type Profile, type Subscription } from '@/lib/policy'
+import { ACTION_FIELDS } from '@/lib/route-actions'
 import { addSection, apply, deleteOptions, deleteSection, revert, setOptions, type UciSection } from '@/lib/uci'
 
 // editing the outbounds of a profile, groups and nodes alike. A reference to
@@ -60,8 +62,13 @@ export function outboundUsers(profile: Profile, section: UciSection) {
     if (type === 'route_rule' && other.outbound != null && refers(other.outbound, section)) blockers.push(`规则：${describeRule(other)}`)
     if (type === 'route' && refers(other.final, section)) blockers.push('路由：默认出站')
     if (other.detour != null && refers(other.detour, section)) blockers.push(`${SECTION_NAMES[type] ?? type} ${label(other)}：经由它连接`)
-    if (type === 'outbound' && typeof other.dial_fields === 'string' && dialDetour(other.dial_fields) && refers(dialDetour(other.dial_fields), section))
-      blockers.push(`节点 ${label(other)}：经由它拨号`)
+    if ((type === 'outbound' || type === 'http_client' || type === 'ntp' || type === 'dns_server') && typeof other.dial_fields === 'string') {
+      const detour = dialDetour(other.dial_fields)
+      if (detour && refers(detour, section)) {
+        const owner = type === 'ntp' ? 'NTP' : `${SECTION_NAMES[type]} ${label(other)}`
+        blockers.push(`${owner} 的拨号字段引用了这个出站`)
+      }
+    }
   }
   if (profile.clashDetour && refers(profile.clashDetour, section)) blockers.push('Clash API：经由它下载面板')
 
@@ -71,7 +78,7 @@ export function outboundUsers(profile: Profile, section: UciSection) {
 const SECTION_NAMES: Record<string, string> = { dns_server: 'DNS 服务器', ntp: 'NTP', http_client: 'HTTP 客户端', outbound: '节点' }
 
 // the options of a rule that are no condition
-const RULE_OPTIONS = new Set(['action', 'outbound', 'hidden', 'enabled', 'comment', 'type', 'mode', 'id', 'invert', 'method'])
+const RULE_OPTIONS = new Set(['action', ...ACTION_FIELDS, 'builtin', 'hidden', 'enabled', 'comment', 'type', 'mode', 'id', 'invert'])
 
 // a rule as its comment, or else its first condition
 export function describeRule(rule: UciSection) {
@@ -216,22 +223,27 @@ export function copyName(profile: Profile, name: string) {
   }
 }
 
-// durations: sing-box takes them as 30s, 3m or 1h30m. A field shows a whole
-// number of its unit, and takes one; another duration is kept as it is
-const UNITS: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
+// The rule-set editor displays decimal hours. The other editors keep the
+// original duration if it isn't a whole number of seconds or minutes.
+const UNITS: Record<string, number> = {
+  ns: 1e-6, us: 1e-3, µs: 1e-3, μs: 1e-3, ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000,
+}
 
 export const DURATION = /^((\d+(ms|s|m|h|d))+)$/
 
 function durationMs(value: string) {
-  if (!DURATION.test(value)) return null
+  if (!duration.test(value) || value.startsWith('-')) return null
   let ms = 0
-  for (const [, n, unit] of value.matchAll(/(\d+)(ms|s|m|h|d)/g)) ms += Number(n) * UNITS[unit]
+  for (const [, n, unit] of value.matchAll(/([\d.]+)(ns|us|µs|μs|ms|s|m|h|d)/g)) ms += Number(n) * UNITS[unit]
   return ms
 }
 
-export function durationField(value: string | string[] | undefined, unit: 's' | 'm') {
+export function durationField(value: string | string[] | undefined, unit: 's' | 'm' | 'h') {
   const text = typeof value === 'string' ? value : ''
+  if (unit !== 'h' && !DURATION.test(text)) return text
   const ms = durationMs(text)
+  if (unit === 'h') return ms && Number.isFinite(ms)
+    ? (ms / UNITS.h).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 15 }) : ''
   return ms != null && ms % UNITS[unit] === 0 ? String(ms / UNITS[unit]) : text
 }
 

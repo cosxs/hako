@@ -40,6 +40,20 @@ export const statusQuery = queryOptions({
   refetchInterval: 5000,
 })
 
+// the network devices of the router, by the interface they carry
+export const devicesQuery = queryOptions({
+  queryKey: ['hako', 'devices'],
+  queryFn: async () => {
+    const result = await call<{ interface?: { interface: string; l3_device?: string; device?: string }[] }>('network.interface', 'dump')
+    const devices = new Map<string, string>()
+    for (const item of result.interface ?? []) {
+      const device = item.l3_device ?? item.device
+      if (device && device !== 'lo' && !devices.has(device)) devices.set(device, `${device}（${item.interface}）`)
+    }
+    return [...devices]
+  },
+})
+
 // the outbound modes sing-box offers by default, by their lowercase names
 const MODE_NAMES: Record<string, string> = {
   rule: '规则判定',

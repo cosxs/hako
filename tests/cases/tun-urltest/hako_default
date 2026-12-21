@@ -90,8 +90,8 @@ config rule_set 'cn_ip'
   option update_interval '24h'
   option initial_path '/usr/share/hako/rule-set/geoip-cn.srs'
 
-# a remote rule set without an http client: one is added through route.final;
-# the one it names is gone, so it falls back to it with a warning
+# An unknown HTTP client is dropped with a warning. No client is
+# synthesized from route.final, even when there are remote rule sets.
 config rule_set 'geosite_cn'
   option tag 'geosite-cn'
   option type 'remote'
@@ -198,10 +198,12 @@ config route_rule
 config route_subrule
   option rule 'netflix'
   list source_ip_cidr '192.168.1.50/32'
+  list network 'tcp'
+  list port '443'
 
 config route_subrule
   option rule 'netflix'
-  option json '{"type": "logical", "mode": "or", "rules": [{"domain_suffix": ["netflix.com"]}, {"domain_keyword": ["nflx"]}]}'
+  option json '{"type":"logical","mode":"or","rules":[{"domain_suffix":["netflix.com"]},{"type":"logical","mode":"and","rules":[{"domain_keyword":["nflx"],"ip_version":4},{"rule_set":["geosite-cn"],"invert":true}]}]}'
 
 config route_subrule
   option rule 'netflix'
@@ -214,3 +216,64 @@ config route_rule
   option id 'empty'
   option mode 'or'
   option outbound 'auto'
+
+# Route actions share fields between standard and logical rules.
+config route_rule
+  list network 'tcp'
+  option action 'sniff'
+  list sniffer 'http'
+  list sniffer 'tls'
+  option timeout '600ms'
+
+config route_rule
+  option type 'logical'
+  option id 'resolve_test'
+  option mode 'or'
+  option action 'resolve'
+  option server 'local'
+  option strategy 'prefer_ipv4'
+  option timeout '3s'
+  option disable_cache '1'
+  option disable_optimistic_cache '1'
+  option rewrite_ttl '0'
+  option client_subnet '192.0.2.0/24'
+
+config route_subrule
+  option rule 'resolve_test'
+  list domain_suffix 'example.org'
+
+config route_rule
+  list network 'icmp'
+  option action 'reject'
+  option method 'reply'
+  option no_drop '1'
+
+config route_rule
+  list domain 'example.net'
+  option action 'route-options'
+  option override_address '192.0.2.1'
+  option override_port '8443'
+  option network_strategy 'default'
+  option fallback_delay '250ms'
+  option udp_disable_domain_unmapping '1'
+  option udp_connect '1'
+  option udp_timeout '45s'
+  option tls_fragment 'segment'
+  option tls_fragment_fallback_delay '300ms'
+  option tls_spoof 'example.org'
+  option tls_spoof_method 'wrong-sequence'
+
+config route_rule
+  list ip_cidr '192.0.2.0/24'
+  option action 'bypass'
+
+config route_rule
+  list port '123'
+  option action 'bypass'
+  option outbound 'direct'
+  option udp_timeout '15s'
+
+config route_rule
+  list domain 'example.com'
+  option outbound 'direct'
+  option override_port '8000'

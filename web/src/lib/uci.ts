@@ -11,6 +11,11 @@ export type UciSection = Record<string, string | string[]> & {
   '.index': number
 }
 
+// Accept the same UCI flags as generate.uc, including an absent flag (off).
+export function flag(value: string | string[] | undefined) {
+  return ['1', 'true', 'yes', 'on'].includes(typeof value === 'string' ? value : '')
+}
+
 const APPLY_TIMEOUT = 30
 // what uci apply answers when there is nothing to apply
 const UBUS_NO_DATA = 5

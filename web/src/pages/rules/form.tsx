@@ -68,7 +68,7 @@ export function SwitchRow({
   )
 }
 
-// the outbound of a rule: DIRECT and REJECT first, then the nodes, the
+// the outbound of a rule: DIRECT first, then the nodes, the
 // groups and the subscriptions
 export function OutboundSelect({
   id,

@@ -1,4 +1,4 @@
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
+import { revalidateLogic, useForm } from '@tanstack/react-form'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { z } from 'zod'
@@ -6,46 +6,62 @@ import { z } from 'zod'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
+import { standardConditions, type ConditionOptions } from '@/lib/conditions'
+import { dnsConfigServerChoices } from '@/lib/dns-rule-data'
 import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile, Subscription } from '@/lib/policy'
+import { routeActionErrors, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
 import {
-  conditionKeys,
-  conditionRows,
-  conditionText,
-  conditionValues,
-  initialValue,
-  MATCH_SOURCE,
+  logicalMode,
   outboundChoice,
   outboundChoices,
-  REJECT,
+  saveLogicalRule,
   saveStandardRule,
-  validCondition,
+  subrulesOf,
+  type RouteRuleValues,
+  type RuleKind,
 } from '@/lib/rules'
+import { routeMatches } from '@/lib/rule-matches'
 import type { UciSection } from '@/lib/uci'
-import { ConditionFields } from '@/pages/rules/condition-fields'
-import { FieldRow, FieldSection, OutboundSelect, SwitchRow } from '@/pages/rules/form'
+import { ConditionList } from '@/pages/rules/condition-list'
+import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
+import { SubruleList } from '@/pages/rules/rule-matches'
+import { RouteActionFields } from '@/pages/rules/route-action-fields'
 
-// a standard rule, new or changed: a condition, the outbound, and options. A
-// rule of several conditions, written by hand, keeps them and changes the rest
+const MODES = { and: 'AND', or: 'OR' }
+
+function matchRows(profile: Profile, section: UciSection | null): ConditionOptions[] {
+  if (!section) return []
+  if (section.type !== 'logical') return standardConditions(section)
+  return subrulesOf(profile, section).map((sub) => {
+    const row: ConditionOptions = {}
+    for (const key of Object.keys(sub)) if (!key.startsWith('.') && key !== 'rule') row[key] = sub[key]
+    return row
+  })
+}
+
 export function RuleDialog({
+  kind,
   profile,
   subscriptions,
   section,
+  insertBefore,
   onOpenChange,
 }: {
+  kind: RuleKind
   profile: Profile
   subscriptions: Subscription[]
   section: UciSection | null
+  insertBefore?: string
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
-  const keys = section ? conditionKeys(section).filter((key) => key !== 'clash_mode') : []
-  const startKey = !section ? 'domain_suffix' : keys.length === 1 ? keys[0] : 'multiple'
-  const extra = startKey === 'multiple' ? startKey : undefined
-
+  const logical = kind === 'logical'
+  const save = logical ? saveLogicalRule : saveStandardRule
   const mutation = useMutation({
-    mutationFn: (values: Parameters<typeof saveStandardRule>[2]) => untilApplied(() => saveStandardRule(profile, section, values)),
+    mutationFn: (values: RouteRuleValues) => untilApplied(() => save(profile, section, values, insertBefore)),
     onSuccess: ({ effect }) => {
       effectToast(section ? '已保存规则' : '已添加规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -54,52 +70,34 @@ export function RuleDialog({
     onError: (error: Error) => toast.error(`保存失败：${error.message}`),
   })
 
-  const schema = z
-    .object({
-      key: z.string(),
-      value: z.array(z.string()),
-      matchSource: z.boolean(),
-      invert: z.boolean(),
-      outbound: z.string().min(1),
-      drop: z.boolean(),
-      comment: z.string(),
-    })
-    .refine((value) => value.key === 'multiple' || validCondition(profile, value.key, value.value), { path: ['value'] })
-
-  const choices = outboundChoices(profile, subscriptions, section ? outboundChoice(profile, subscriptions, section) : '')
+  const outbound = section ? outboundChoice(profile, subscriptions, section)
+    : (outboundChoices(profile, subscriptions, '')[0]?.items[0]?.[0] ?? '')
+  const servers = dnsConfigServerChoices(profile)
 
   const form = useForm({
     defaultValues: {
-      key: startKey,
-      value: startKey === 'multiple' ? [conditionText(profile, { ...section, invert: '' }).value] : section ? conditionRows(profile, startKey, section) : [],
-      matchSource: section?.[MATCH_SOURCE] === '1',
+      mode: (section ? logicalMode(section) : 'and') as RouteRuleValues['mode'],
       invert: section?.invert === '1',
-      outbound: section ? outboundChoice(profile, subscriptions, section) : (choices[0]?.items[0]?.[0] ?? ''),
-      drop: section?.method === 'drop',
+      action: routeActionValues(section, outbound),
       comment: typeof section?.comment === 'string' ? section.comment : '',
+      conditions: matchRows(profile, section),
     },
     validationLogic: revalidateLogic(),
-    validators: { onDynamic: schema },
-    onSubmit: ({ value }) =>
-      mutation.mutate({
-        key: value.key === 'multiple' ? '' : value.key,
-        values: conditionValues(value.key, value.value),
-        matchSource: value.matchSource,
-        invert: value.invert,
-        outbound: value.outbound,
-        drop: value.drop,
-        comment: value.comment,
+    validators: {
+      onDynamic: z.object({
+        mode: z.enum(['and', 'or']),
+        invert: z.boolean(),
+        action: z.custom<RouteActionValues>().refine((value) => !Object.keys(routeActionErrors(value)).length),
+        comment: z.string(),
+        conditions: z.array(z.record(z.string(), z.union([z.string(), z.array(z.string())]))).min(logical ? 1 : 0),
       }),
+    },
+    onSubmit: ({ value }) => mutation.mutate(value),
   })
-
-  const outbound = useStore(form.store, (state) => state.values.outbound)
-  const key = useStore(form.store, (state) => state.values.key)
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      {/* of one height, as the node dialog: the fields scroll between the
-          title and the buttons */}
-      <DialogContent className="flex h-[min(38rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
         <form
           noValidate
           className="flex min-h-0 flex-1 flex-col"
@@ -109,85 +107,75 @@ export function RuleDialog({
           }}
         >
           <DialogHeader className="border-b px-6 pt-5 pb-3.5">
-            <DialogTitle>{section ? '编辑普通规则' : '新增普通规则'}</DialogTitle>
+            <DialogTitle>{section?.builtin ? '编辑内置路由规则' : `${section ? '编辑' : '新增'}${logical ? '逻辑规则' : '普通规则'}`}</DialogTitle>
             <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="grid items-start gap-6 sm:grid-cols-2">
-              <div className="flex flex-col gap-5">
-                <FieldSection title="规则">
-                  <form.Field name="key">
-                    {(keyField) => (
-                      <form.Field name="value">
-                        {(field) => (
-                          <ConditionFields
-                            profile={profile}
-                            id="rule"
-                            type={keyField.state.value}
-                            value={field.state.value}
-                            invalid={field.state.meta.isTouched && !field.state.meta.isValid}
-                            extra={extra}
-                            onTypeChange={(key) => {
-                              keyField.handleChange(key)
-                              field.handleChange(initialValue(key))
-                            }}
-                            onValueChange={field.handleChange}
-                          />
-                        )}
-                      </form.Field>
-                    )}
-                  </form.Field>
-                </FieldSection>
-
-                <FieldSection title="动作">
-                  <form.Field name="outbound">
-                    {(field) => (
-                      <FieldRow label="出站" htmlFor="rule-outbound">
-                        <OutboundSelect
-                          id="rule-outbound"
-                          choices={choices}
-                          value={field.state.value}
-                          invalid={field.state.meta.isTouched && !field.state.meta.isValid}
-                          onChange={field.handleChange}
-                        />
-                      </FieldRow>
-                    )}
-                  </form.Field>
-                  {outbound === REJECT && (
-                    <form.Field name="drop">
-                      {(field) => <SwitchRow id="rule-drop" label="静默丢弃" checked={field.state.value} onCheckedChange={field.handleChange} />}
+            <div className="grid items-start gap-6 md:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-5">
+                {logical && (
+                  <FieldSection title="规则">
+                    <form.Field name="mode">
+                      {(field) => (
+                        <FieldRow label="运算符" htmlFor="rule-mode">
+                          <Select items={MODES} value={field.state.value} onValueChange={(next) => field.handleChange(next as RouteRuleValues['mode'])}>
+                            <SelectTrigger id="rule-mode" className="w-full bg-background font-mono text-[13px]">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {Object.entries(MODES).map(([value, text]) => (
+                                <SelectItem key={value} value={value} className="font-mono text-[13px]">
+                                  {text}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </FieldRow>
+                      )}
                     </form.Field>
-                  )}
-                </FieldSection>
-              </div>
+                  </FieldSection>
+                )}
 
-              <div className="flex flex-col gap-5">
+                <form.Field name="conditions">
+                  {(field) => {
+                    const props = {
+                      profile,
+                      choices: { dns_server_address: servers, dns_search_domain: servers },
+                      value: field.state.value,
+                      invalid: field.state.meta.isTouched && !field.state.meta.isValid,
+                      onChange: field.handleChange,
+                    }
+                    return logical
+                      ? <SubruleList {...props} routeSections matches={routeMatches} />
+                      : <ConditionList {...props} />
+                  }}
+                </form.Field>
+
                 <FieldSection title="选项">
                   <form.Field name="invert">
                     {(field) => <SwitchRow id="rule-invert" label="反向匹配" checked={field.state.value} onCheckedChange={field.handleChange} />}
                   </form.Field>
-                  {key === 'rule_set' && (
-                    <form.Field name="matchSource">
-                      {(field) => <SwitchRow id="rule-match-source" label="匹配来源地址" checked={field.state.value} onCheckedChange={field.handleChange} />}
-                    </form.Field>
-                  )}
                 </FieldSection>
 
                 <FieldSection title="杂项">
                   <form.Field name="comment">
                     {(field) => (
                       <FieldRow label="注释" htmlFor="rule-comment">
-                        <Input
-                          id="rule-comment"
-                          className="bg-background"
-                          value={field.state.value}
-                          onChange={(event) => field.handleChange(event.target.value)}
-                        />
+                        <Input id="rule-comment" className="bg-background" value={field.state.value} onChange={(event) => field.handleChange(event.target.value)} />
                       </FieldRow>
                     )}
                   </form.Field>
                 </FieldSection>
+              </div>
+              <div className="@container flex min-w-0 flex-col gap-5">
+                <form.Field name="action">
+                  {(field) => (
+                    <RouteActionFields profile={profile} subscriptions={subscriptions}
+                      value={field.state.value} onChange={field.handleChange}
+                      invalid={field.state.meta.isTouched && !field.state.meta.isValid} />
+                  )}
+                </form.Field>
               </div>
             </div>
           </div>

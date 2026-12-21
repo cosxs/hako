@@ -9,7 +9,7 @@
 // tun with an IPv6 address; otherwise IPv6 connections are refused, so
 // clients fall back to IPv4 instead of going out past sing-box.
 //
-// Usage: firewall.uc <running config>
+// Usage: firewall.uc <running config> | firewall.uc --watch-services
 // Ports and the mark of sing-box's own connections come from the config
 // sing-box runs, so the rules always match it; interfaces, bypassed
 // addresses and the routing marks come from UCI. Rule sets are matched by
@@ -21,11 +21,11 @@ import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { readfile } from 'fs';
 import { DEVICE } from 'hako.profile';
-import { tun_route, tun_route_params, dnsmasq_uid } from 'hako.config';
+import { tun_route, tun_route_params, router_users, router_groups, router_services, bypass_ids } from 'hako.config';
 
 const RUN_CONFIG = ARGV[0];
 
-const uci = cursor();
+const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
 uci.load(DEVICE);
 
 function list(value) {
@@ -33,6 +33,27 @@ function list(value) {
     return value;
 
   return (value != null && value != '') ? [ value ] : [];
+}
+
+// procd recreates the cgroup when a service restarts. Only subscribe
+// when a service exception is configured, and re-read the list on events.
+if (RUN_CONFIG == '--watch-services') {
+  const loop = require('uloop');
+  loop.init();
+  const bus = connect();
+  const refresh = loop.timer(-1, () => system('/etc/init.d/hako refresh_firewall >/dev/null 2>&1'));
+  const sub = bus.subscriber((event) => {
+    if (!(event.type in [ 'instance.start', 'service.stop' ]))
+      return;
+    const name = event.data?.service;
+    if (name && name in list(cursor().get(DEVICE, 'router', 'bypass_service')))
+      refresh.set(300);
+  });
+  if (!sub || !sub.subscribe('service'))
+    exit(1);
+  loop.run();
+  loop.done();
+  exit(0);
 }
 
 // "+" also reads hexadecimal marks such as 0x6f62
@@ -107,7 +128,34 @@ const isV6 = (address) => index(address, ':') >= 0;
 // router's own
 const tun = tproxyPort ? null : tun_route(running);
 const ownMark = tproxyPort ? outputMark : (tun?.auto_redirect ? tun_route_params(running)[3] : null);
-const dnsmasqUid = dnsmasq_uid();
+const router = uci.get_all(DEVICE, 'router') ?? {};
+const routerProxy = router.proxy != '0';
+const routerDns = router.dns != '0';
+const uids = bypass_ids(router.bypass_user, router_users());
+const gids = bypass_ids(router.bypass_group, router_groups());
+const services = router.bypass_service ? router_services() : {};
+
+// Only use numeric IDs and service names verified against the cgroup tree.
+// The inode also changes the rendered rules when procd recreates a service.
+function exceptions(action) {
+  let rules = '';
+  if (length(uids))
+    rules += `
+    meta skuid { ${join(', ', uids)} } counter ${action}`;
+  if (length(gids))
+    rules += `
+    meta skgid { ${join(', ', gids)} } counter ${action}`;
+  for (let name in uniq(list(router.bypass_service))) {
+    if (type(services[name]) == 'int')
+      rules += `
+    socket cgroupv2 level 2 "services/${name}" counter ${action} comment "cgroup ${services[name]}"`;
+    else
+      warn(`hako: bypass service unavailable: ${name}\n`);
+  }
+  return rules;
+}
+
+const exempt = exceptions('return');
 
 // IPv6 not taken over: by tproxy without firewall.ipv6, or by a tun without
 // an IPv6 address, as sing-box routes IPv6 only then. The addresses bypassed
@@ -146,6 +194,31 @@ print(`table inet hako {
   }
 `);
 
+// sing-box's TUN output hooks start at mangle + 1. A return from a
+// different base chain cannot bypass them: set the configured bypass mark
+// first. Keep original LAN packets and replies out of this output policy.
+if (tun?.auto_redirect && ownMark) {
+  const skip = `meta mark set ${ownMark} return`;
+  let rules = exceptions(skip);
+  if (!routerDns)
+    rules += `
+    meta l4proto { tcp, udp } th dport 53 counter ${skip}`;
+  if (!routerProxy) {
+    if (routerDns)
+      rules += '\n    meta l4proto { tcp, udp } th dport 53 return';
+    rules += `
+    meta l4proto { tcp, udp, icmp, ipv6-icmp } counter ${skip}`;
+  }
+  if (length(rules))
+    print(`
+  chain router_output {
+    type route hook output priority mangle - 1; policy accept;
+    ct direction reply return
+    meta mark ${ownMark} return${rules}
+  }
+`);
+}
+
 if (tproxyPort)
   print(`
   set bypass {
@@ -163,13 +236,16 @@ if (tproxyPort)
   }
 
   chain prerouting {
-    type filter hook prerouting priority mangle; policy accept;${TPROXY_LO}
+    type filter hook prerouting priority mangle; policy accept;${routerProxy ? TPROXY_LO : ''}
     iifname != @lan return${SKIP}${TPROXY_LAN}
   }
+`);
 
+if (tproxyPort && routerProxy)
+  print(`
   chain output {
     type route hook output priority mangle; policy accept;
-    meta mark ${outputMark} return${SKIP}
+    meta mark ${outputMark} return${exempt}${SKIP}
     meta l4proto { tcp, udp } meta mark set ${fwmark}
   }
 `);
@@ -177,9 +253,8 @@ if (tproxyPort)
 // IPv6 not taken over: IPv6 connections from the LAN and the router are
 // refused, so they fall back to IPv4, which is, instead of going out
 // directly. Left alone are the bypassed addresses, link-local and multicast
-// ones (DHCPv6 and the like), the connections of sing-box and the queries of
-// dnsmasq to its upstream servers. Those of the router are refused only where
-// the ones of sing-box can be told apart
+// ones (DHCPv6 and the like), sing-box and the router bypass list.
+// Local connections are refused only when we can identify sing-box traffic.
 if (refuseIpv6) {
   if (!tproxyPort)
     print(`
@@ -199,13 +274,12 @@ if (refuseIpv6) {
   }
 `);
 
-  if (ownMark)
+  if (ownMark && routerProxy)
     print(`
   chain output_ipv6 {
     type filter hook output priority filter; policy accept;
     meta nfproto != ipv6 return
-    meta mark ${ownMark} return${dnsmasqUid != null ? `
-    meta skuid ${dnsmasqUid} return` : ''}
+    meta mark ${ownMark} return${exempt}${routerDns ? '' : '\n    meta l4proto { tcp, udp } th dport 53 return'}
     fib daddr type { local, multicast } return
     ip6 daddr { fe80::/10, ff00::/8 } return
     ip6 daddr @bypass6 return
@@ -228,16 +302,14 @@ if (dnsPort)
 // of a device points at the proxy: those to dnsmasq on loopback, and with
 // tproxy those to any other server, which a tun hijacks itself. Left out are
 // the queries of sing-box, which carry the mark of its own connections, and
-// those of dnsmasq to its upstream servers: the local DNS server asks
-// dnsmasq, and either would come back to sing-box. Without the mark of
-// sing-box, the router's own queries stay with dnsmasq
+// the router bypass list, including the upstream resolver by default.
+// Without a mark for sing-box, the router's own queries stay with dnsmasq.
 
-if (dnsPort && ownMark)
+if (routerDns && dnsPort && ownMark)
   print(`
   chain nat_output {
     type nat hook output priority -100; policy accept;
-    meta mark ${ownMark} return${dnsmasqUid != null ? `
-    meta skuid ${dnsmasqUid} return` : ''}${tproxyPort ? `
+    meta mark ${ownMark} return${exempt}${tproxyPort ? `
     meta l4proto { tcp, udp } th dport 53 redirect to :${dnsPort}` : `
     ip daddr 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 redirect to :${dnsPort}
     ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 redirect to :${dnsPort}`}
@@ -248,7 +320,7 @@ if (dnsPort && ownMark)
 // their source address, such as the WAN address; sing-box listens on all
 // addresses and answers from that one, which does not match the redirect, so
 // they are sent from loopback
-if (dnsPort && tproxyPort)
+if (routerDns && dnsPort && tproxyPort)
   print(`
   chain nat_postrouting {
     type nat hook postrouting priority srcnat; policy accept;

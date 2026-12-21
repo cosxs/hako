@@ -192,10 +192,6 @@
     }
   ],
   "http_clients": [
-    {
-      "tag": "Default",
-      "detour": "Proxy"
-    }
   ],
   "route": {
     "final": "Proxy",

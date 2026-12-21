@@ -4,9 +4,8 @@
 # stopped, so traffic and DNS are never sent to a port nobody listens on;
 # procd starts this again to respawn sing-box, which sets the rules up again.
 # A tun inbound sets up its own rules, which a crashed sing-box leaves behind;
-# they are removed before sing-box starts and after it exits. With it, a route
-# rule keeps the queries of dnsmasq to its upstream servers out of the tun
-# while this runs.
+# they are removed before sing-box starts and after it exits. With it, routing
+# rules also keep excluded users out of the TUN fallback table.
 
 . /usr/share/hako/common.sh
 

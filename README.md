@@ -9,6 +9,14 @@
 - OpenWrt 25.12
 - sing-box ≥ 1.15.0-beta.3。进入 LuCI「服务 → Hako」后，在「设置」中安装 GitHub 推荐版本，或上传官方 OpenWrt APK。推荐版本和 CI 使用 [common.sh](hako/files/common.sh) 中的 `CORE_MIN_VERSION`，当前为 1.15.0-beta.3。
 
+## 默认分流
+
+新建配置使用 [geosite-cn](https://github.com/SagerNet/sing-geosite) 匹配国内域名，使用 [geoip-cn](https://github.com/SagerNet/sing-geoip) 匹配国内真实 IP。两个规则集都附带初始文件，sing-box 每 24 小时检查更新。更新软件包不会重写已有配置。
+
+- 局域网名称、系统 hosts 和本地反查交给 `local`。公网 A、AAAA 查询直接返回 FakeIP，连接时还原域名。无需为 IP 分流提前查询真实地址。
+- 公网 HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。TXT、MX 等未命中规则的查询由第一台 DNS 服务器 `local` 处理。
+- 规则模式下，匹配国内域名或国内真实 IP 的连接走 `Direct`，其余交给 `Final`。直连和代理节点地址按需使用 `local` 解析。新配置的 `Proxy` 组初始仅含 `Direct`，使用代理前需添加并选用节点。
+
 ## 安装
 
 ```shell
@@ -40,6 +48,8 @@ make package/luci-app-hako/compile
 ## 测试
 
 `tests/run.sh` 用 `tests/cases` 下的 UCI 配置运行 `generate.uc` 和 `migrate.uc`，与各用例的预期结果比对，并用 `sing-box check` 检查生成的配置。在装有 Hako 依赖的设备上，或装有 ucode（含 uci 模块）和 sing-box 的 Linux 上，于仓库根目录运行 `tests/run.sh` 即可；命令路径可用 `UCODE`、`SING_BOX` 环境变量指定。修改生成逻辑后，用 `tests/run.sh --update` 重新生成预期结果，再核对差异。
+
+在 OpenWrt 测试机执行 `sh tests/router-firewall.sh`，可单独检查 TUN 和 TProxy 的本机流量、DNS 开关和绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
 
 ## License
 

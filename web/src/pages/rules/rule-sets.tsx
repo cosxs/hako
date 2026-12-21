@@ -58,7 +58,7 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
             <TableHead className="w-48 pl-4">名称</TableHead>
             <TableHead className="w-20">类型</TableHead>
             <TableHead className="w-20">格式</TableHead>
-            <TableHead>地址或路径</TableHead>
+            <TableHead>地址、路径或匹配条件</TableHead>
             <TableHead className="w-20 pr-4 text-right">引用</TableHead>
           </TableRow>
         </TableHeader>

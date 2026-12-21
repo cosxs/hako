@@ -5,41 +5,29 @@ import { z } from 'zod'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
-import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Textarea } from '@/components/ui/textarea'
 import { effectToast, untilApplied } from '@/lib/hako'
+import { headlessMatches, headlessRulesError } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
 import {
   httpClients,
-  intervalHours,
+  inferRuleSetFormat,
   RULE_SET_FORMATS,
-  RULE_SET_TYPES,
-  ruleSetFormat,
   ruleSets,
-  ruleSetType,
+  ruleSetValues,
   saveRuleSet,
-  type RuleSetType,
+  validRuleSetHours,
   type RuleSetValues,
 } from '@/lib/rules'
 import type { UciSection } from '@/lib/uci'
-import { cn } from '@/lib/utils'
-import { FieldRow, FieldSection } from '@/pages/rules/form'
+import { OptionField, SingBoxDocs } from '@/pages/core/fields'
+import { FieldSection } from '@/pages/rules/form'
+import { NativeRuleList } from '@/pages/rules/rule-matches'
 
-function isJsonArray(text: string) {
-  try {
-    return Array.isArray(JSON.parse(text))
-  } catch {
-    return false
-  }
-}
+const types = { remote: 'remote', local: 'local', inline: 'inline' }
+const width = 'w-full @min-[20rem]:w-[calc(100%-10rem)]'
+const absolutePath = (value: string) => value.startsWith('/') && value.length > 1 && !/[\r\n]/.test(value)
 
-// a rule set, new or changed, as route.rule_set of sing-box has it: a tag the
-// rules name it by, and where its rules are. Laid out as the rule dialogs
 export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Profile; section: UciSection | null; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const others = ruleSets(profile)
@@ -49,7 +37,6 @@ export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Pro
     ['', '默认 HTTP 客户端'],
     ...httpClients(profile).map((client) => [client['.name'], label(client)]),
   ])
-  const text = (value: string | string[] | undefined) => (typeof value === 'string' ? value : '')
 
   const mutation = useMutation({
     mutationFn: (values: RuleSetValues) => untilApplied(() => saveRuleSet(profile, section, values)),
@@ -64,57 +51,59 @@ export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Pro
   const schema = z
     .object({
       tag: z.string(),
-      type: z.string(),
+      type: z.enum(['remote', 'local', 'inline']),
       format: z.string(),
       url: z.string(),
       path: z.string(),
-      rules: z.string(),
-      interval: z.string(),
-      client: z.string(),
+      rules: z.custom<RuleSetValues['rules']>(),
+      initial_path: z.string(),
+      update_interval: z.string(),
+      http_client: z.string(),
     })
     .superRefine((value, context) => {
-      const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
+      const fail = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message })
       const tag = value.tag.trim()
-      if (!tag || others.includes(tag)) fail('tag')
-      if (value.type === 'remote' && !/^https?:\/\/\S+$/.test(value.url.trim())) fail('url')
-      if (value.type === 'remote' && !/^(\d*|(\d+[smhd])+)$/.test(value.interval.trim())) fail('interval')
-      if (value.type === 'local' && !/^\/\S+$/.test(value.path.trim())) fail('path')
-      if (value.type !== 'inline' && !RULE_SET_FORMATS.includes(value.format)) fail('format')
-      if (value.type === 'inline' && !isJsonArray(value.rules)) fail('rules')
+      if (!tag) fail('tag', '请填写规则集标签')
+      else if (others.includes(tag)) fail('tag', '该标签已被使用')
+      if (value.type === 'inline') {
+        const error = headlessRulesError(value.rules)
+        if (error) fail('rules', error)
+        return
+      }
+      const remote = value.type === 'remote'
+      const source = (remote ? value.url : value.path).trim()
+      if (remote) {
+        if (!/^https?:\/\/\S+$/i.test(source) || !URL.canParse(source)) fail('url', '请填写有效的 HTTP 或 HTTPS 地址')
+        const initial = value.initial_path.trim()
+        if (initial && !absolutePath(initial)) fail('initial_path', '请填写初始规则集文件的绝对路径')
+        if (!validRuleSetHours(value.update_interval)) fail('update_interval', '请填写大于 0 的小时数')
+      } else if (!absolutePath(source)) {
+        fail('path', '请填写本地规则集文件的绝对路径')
+      }
+      if (!Object.hasOwn(RULE_SET_FORMATS, value.format)) fail('format', '请选择规则集格式')
+      else if (!value.format && source && !inferRuleSetFormat(source)) {
+        fail('format', '无法从文件扩展名识别格式，请选择 binary 或 source')
+      }
     })
 
   const form = useForm({
-    defaultValues: {
-      tag: text(section?.tag),
-      type: (section ? ruleSetType(section) : 'remote') as string,
-      format: ruleSetFormat(section) || 'binary',
-      url: text(section?.url),
-      path: text(section?.path),
-      rules: text(section?.rules),
-      interval: section ? intervalHours(section.update_interval) : '24',
-      client: text(section?.http_client),
-    },
+    defaultValues: ruleSetValues(section),
     validationLogic: revalidateLogic(),
     validators: { onDynamic: schema },
-    onSubmit: ({ value }) => mutation.mutate({ ...value, type: value.type as RuleSetType }),
+    onSubmit: ({ value }) => mutation.mutate(value),
   })
 
   const type = useStore(form.store, (state) => state.values.type)
   const invalid = (meta: { isTouched: boolean; isValid: boolean }) => meta.isTouched && !meta.isValid
 
-  // a field of the type chosen, in its row
-  const textRow = (name: 'tag' | 'url' | 'path', title: string, mono = true) => (
-    <form.Field name={name}>
+  const option = (name: Exclude<keyof RuleSetValues, 'rules'>, choices?: Record<string, string>) => (
+    <form.Field key={name} name={name}>
       {(field) => (
-        <FieldRow label={title} htmlFor={`rule-set-${name}`} wide>
-          <Input
-            id={`rule-set-${name}`}
-            value={field.state.value}
-            aria-invalid={invalid(field.state.meta)}
-            className={cn('bg-background', mono && 'font-mono text-[13px]')}
-            onChange={(event) => field.handleChange(event.target.value)}
-          />
-        </FieldRow>
+        <OptionField id={`rule-set-${name}`} label={name} width={width} choices={choices} value={field.state.value}
+          unit={name === 'update_interval' ? '小时' : undefined}
+          inputType={name === 'update_interval' ? 'number' : undefined}
+          invalid={invalid(field.state.meta)} error={field.state.meta.errors[0]?.message}
+          onChange={(next) => field.handleChange(String(next))} />
       )}
     </form.Field>
   )
@@ -137,107 +126,36 @@ export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Pro
             <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <FieldSection title="规则集">
-              {textRow('tag', '名称', false)}
-              <form.Field name="type">
-                {(field) => (
-                  <FieldRow label="类型" htmlFor="rule-set-type" wide>
-                    <Tabs value={field.state.value} onValueChange={(next) => field.handleChange(String(next))}>
-                      <TabsList id="rule-set-type" className="w-full bg-input/70">
-                        {(Object.keys(RULE_SET_TYPES) as RuleSetType[]).map((key) => (
-                          <TabsTrigger key={key} value={key} className="px-2.5">
-                            {RULE_SET_TYPES[key]}
-                          </TabsTrigger>
-                        ))}
-                      </TabsList>
-                    </Tabs>
-                  </FieldRow>
-                )}
-              </form.Field>
-              {type === 'remote' && textRow('url', '地址')}
-              {type === 'local' && textRow('path', '路径')}
-              {type === 'inline' && (
-                <form.Field name="rules">
-                  {(field) => (
-                    <Field className="gap-2 py-2.5">
-                      <FieldLabel htmlFor="rule-set-rules" className="font-normal">
-                        规则
-                      </FieldLabel>
-                      <Textarea
-                        id="rule-set-rules"
-                        rows={10}
-                        spellCheck={false}
-                        value={field.state.value}
-                        aria-invalid={invalid(field.state.meta)}
-                        className="max-h-80 min-h-40 bg-background font-mono text-[13px]"
-                        onChange={(event) => field.handleChange(event.target.value)}
-                      />
-                    </Field>
-                  )}
-                </form.Field>
-              )}
-              {type !== 'inline' && (
-                <form.Field name="format">
-                  {(field) => (
-                    <FieldRow label="格式" htmlFor="rule-set-format" wide>
-                      <Tabs value={field.state.value} onValueChange={(next) => field.handleChange(String(next))}>
-                        <TabsList id="rule-set-format" aria-invalid={invalid(field.state.meta)} className="w-full bg-input/70">
-                          {RULE_SET_FORMATS.map((format) => (
-                            <TabsTrigger key={format} value={format} className="px-2.5">
-                              {format}
-                            </TabsTrigger>
-                          ))}
-                        </TabsList>
-                      </Tabs>
-                    </FieldRow>
-                  )}
-                </form.Field>
-              )}
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+            <FieldSection title="规则集" action={<SingBoxDocs page="rule-set" />}>
+              {option('type', types)}
+              {option('tag')}
+              {type !== 'inline' && option('format', RULE_SET_FORMATS)}
+              {type === 'local' && option('path')}
               {type === 'remote' && (
-                <form.Field name="interval">
-                  {(field) => (
-                    <FieldRow label="更新间隔" htmlFor="rule-set-interval" wide>
-                      <InputGroup className="bg-background">
-                        <InputGroupInput
-                          id="rule-set-interval"
-                          value={field.state.value}
-                          aria-invalid={invalid(field.state.meta)}
-                          onChange={(event) => field.handleChange(event.target.value)}
-                        />
-                        <InputGroupAddon align="inline-end">
-                          <InputGroupText>小时</InputGroupText>
-                        </InputGroupAddon>
-                      </InputGroup>
-                    </FieldRow>
-                  )}
-                </form.Field>
-              )}
-              {type === 'remote' && (
-                <form.Field name="client">
-                  {(field) => (
-                    <FieldRow label="下载方式" htmlFor="rule-set-client" wide>
-                      <Select
-                        items={clients}
-                        value={field.state.value in clients ? field.state.value : ''}
-                        onValueChange={(next) => field.handleChange(String(next ?? ''))}
-                      >
-                        <SelectTrigger id="rule-set-client" className="w-full bg-background data-placeholder:text-foreground">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {Object.entries(clients).map(([value, title]) => (
-                            <SelectItem key={value} value={value}>
-                              {title}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </FieldRow>
-                  )}
-                </form.Field>
+                <>
+                  {option('url')}
+                  {option('initial_path')}
+                  {option('http_client', clients)}
+                  {option('update_interval')}
+                </>
               )}
             </FieldSection>
+            {type === 'inline' && (
+              <form.Field name="rules">
+                {(field) => {
+                  const rules = field.state.value
+                  const error = !rules ? headlessRulesError(rules) : invalid(field.state.meta) && field.state.meta.errors[0]?.message
+                  return (
+                    <>
+                      {rules && <NativeRuleList headless profile={profile} matches={headlessMatches}
+                        value={rules} onChange={field.handleChange} invalid={!!error} />}
+                      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+                    </>
+                  )
+                }}
+              </form.Field>
+            )}
           </div>
 
           <DialogFooter className="border-t px-6 py-3.5">
