@@ -202,20 +202,6 @@ config dns_server 'fakeip'         # 在「内核设置 › DNS」的独立 Fake
     option inet4_range '198.18.0.0/15'
     option inet6_range '2001:2::/48' # IPv4 和 IPv6 地址段至少填一项，前缀长度分别不超过 30 和 126
 
-config dns_rule
-    option comment '局域网域名与私有地址反查'
-    list domain_suffix 'lan'
-    list domain_suffix 'home.arpa'
-    list domain_suffix '10.in-addr.arpa'
-    list domain_suffix '168.192.in-addr.arpa'
-    list domain_regex '\.(1[6-9]|2[0-9]|3[01])\.172\.in-addr\.arpa$'
-    option server 'local'
-
-config dns_rule
-    option comment '本地主机与 mDNS'
-    list preferred_by 'local'
-    option server 'local'
-
 # Keep service-binding address hints from bypassing the FakeIP mapping.
 config dns_rule
     option comment '拒绝服务绑定地址提示'
@@ -451,11 +437,6 @@ config route_rule
     option action 'hijack-dns'     # DNS 交给 sing-box 的 DNS 模块
 
 config route_rule
-    option builtin 'private'
-    option ip_is_private '1'
-    option outbound 'direct'
-
-config route_rule
     option builtin 'mode_direct'
     option clash_mode 'Direct'
     option outbound 'direct'
@@ -465,24 +446,11 @@ config route_rule
     option clash_mode 'Global'
     option outbound 'global'
 
-config route_rule                  # 拒绝 DoT/DoQ，防止绕开 DNS 劫持
-    option builtin 'reject_dot'
-    list   port '853'
-    option action 'reject'
-
-config route_rule                  # 拒绝 QUIC（按嗅探到的协议），应用回退到 TCP
-    option builtin 'reject_quic'
-    list   protocol 'quic'
-    option action 'reject'
-    # option comment ''            # Hako：注释，只在规则页显示，不生成
-
 config route_rule                  # 用 FakeIP 还原的域名判断，命中后直连
-    option builtin 'cn_site'
     list   rule_set 'cn_site'
     option outbound 'direct'
 
 config route_rule                  # 匹配已经知道的国内真实 IP
-    option builtin 'cn_ip'
     list   rule_set 'cn_ip'
     option outbound 'direct'
 
@@ -518,7 +486,7 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 | 出站 | 每个启用的 `outbound` 一个出站。策略组的成员就是 `outbounds` 列出的，按列出的顺序（即弹窗里拖动排好的顺序），再加上 `include` 的订阅里原名匹配 `filter` 的节点（见 3.1.1）；每个有节点的订阅生成一个同名的组，列出的订阅就是它（见 3.1.1）；隐藏的组（全局模式的 Global）再自动带上没列出的配置自己的节点（不含订阅节点）、Direct、所有未隐藏的组和各订阅的组。不提供「包含全部节点 / 全部策略组」。防环：列出的组若已直接或经其他组包含本组（隐藏的组算作包含所有未隐藏的组），就丢弃这个引用并警告（页面保存时已拦截，这里是保底，防导入或手改 UCI 造成的循环），例如 Proxy、Final 互相列出时两边都丢弃对方；`sing-box check` 查不出组的循环，要到启动时才报 circular outbound dependency 而无法启动 |
 | 入站 | 启用的 `config inbound`：`tun`，或 `tproxy` 加 `direct`（DNS）；另有可单独启用的 `mixed`（代理端口，`username` / `password` 生成为 `users`）；启用 TProxy 时 `route.default_mark` 取 `firewall.output_mark`。都关闭时不生成入站，sing-box 只提供出站模式和组切换 |
 | 路由规则 | `config route_rule` 按顺序生成；默认动作 `route` 必须有有效的 `outbound`，否则跳过并警告；逻辑规则写作 `type 'logical'`、`mode`（and / or）和一个 `id`；它的子规则是单独的 `config route_subrule`，用 `option rule '<id>'` 指向它，按配置里的顺序生成为 `rules`；子规则只有匹配条件（字段同标准规则，外加 `invert`），或者用 `json` 原样写一条（多个条件、嵌套 logical）；没有条件的子规则跳过并警告，没有子规则的逻辑规则也跳过并警告；`hidden` 只用于界面，不生成；`final` 取 `route.final` 指向的节点或组 |
-| 内置路由规则 | 模板通过 `builtin` 标记内置规则，标记不会输出到 sing-box。旧配置按匿名节的完整内容匹配，每条默认规则最多识别一次。现有规则保持实际顺序，拖动只交换自定义规则的位置。新规则默认排在前五条基础规则之后、端口和协议拒绝及国内直连规则之前。「恢复默认规则」要求二次确认，按软件包的模板替换当前配置的所有路由规则和子规则，包括自定义及停用的规则。缺少引用的出站或规则集时禁止恢复。 |
+| 内置路由规则 | 模板通过 `builtin` 标记内置规则，标记不会输出到 sing-box。旧配置按匿名节的完整内容匹配，每条默认规则最多识别一次。内置表格前四行依次为 `sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global`。表格只读，依次展示匹配条件、参数、动作、出站和注释，不提供操作列。匹配条件保留实际模式名 `Direct` 和 `Global`，规则页的内置直连出站显示为 `DIRECT`，策略组和自定义出站保留原标签。其余规则保留相对顺序。模板将 `geosite-cn` 和 `geoip-cn` 两条直连规则预置到自定义列表，旧配置的 `cn_site`、`cn_ip`、`private`、`reject_dot` 和 `reject_quic` 标记不再用于内置分类。拖动只交换自定义规则的位置。新规则默认排在模式规则之后、尚未改动的国内直连规则之前。「恢复默认规则」要求二次确认，按软件包的模板替换当前配置的所有路由规则和子规则，包括自定义及停用的规则。缺少引用的出站或规则集时禁止恢复。 |
 | 路由动作 | 普通和逻辑规则在 `route_rule` 段保存动作。`route` 为省略 `action` 时的默认动作。`route`、`bypass` 和 `route-options` 共用目标覆盖、网络策略、UDP 与 TLS 参数。`bypass` 的出站可选。`reject` 的 `method` 可选 `default`、`drop`、`reply`，选 `drop` 时不能填写 `no_drop`。`sniff` 支持探测器列表和超时。`hijack-dns` 没有额外参数。`resolve` 的 `server` 为空时按 DNS 规则解析，填写时按服务器引用生成标签，其余参数复用域名解析器表单。 |
 | 规则集 | `config rule_set` → `route.rule_set`，`config http_client` → `http_clients`。生成器按配置顺序输出已启用的 HTTP 客户端。引用不存在时去掉引用并警告。未指定默认客户端时由 sing-box 使用第一项。 |
 | sing-box API | 启用的 `config service` → `services`，类型都是 `api`。没有端口的跳过并警告。 |
@@ -551,12 +519,11 @@ config route_rule                  # 匹配已经知道的国内真实 IP
    - **TUN 也一样**：sing-box 正常退出时会自己撤掉 TUN 的规则，但崩溃或被杀时会留下 `inet sing-box` 表和策略路由，让路由器断网。`run.sh` 在 sing-box 启动前和退出后清理这些残留：路由表、优先级和标记取自运行配置的 TUN 入站（没写的用 sing-box 的默认值），逐条删除能对上的规则（规则优先级起的 4 个优先级里带这些标记、查这张表、`goto` 或 `nop` 的；回退优先级里查这张表的；优先级 1 上 `auto_redirect` 为重定向路由加的、查一张随机编号路由表的那条），不按优先级整个清空，别人的规则不受影响。
    - **IPv6 接管**（接管页的 IPv6 开关）：TProxy 通过 `firewall.ipv6` 控制，TUN 通过 IPv6 地址控制。接管设置独立于 `dns.strategy`。TUN 有了 IPv6 地址，sing-box 自己接管 IPv6 路由和 DNS，规则集 `geoip-cn` 的 IPv6 部分随 `route_exclude_address_set` 生效。TProxy：`firewall.uc` 不再生成拒绝 IPv6 的链，改为 `tproxy ip6` 接管，`bypass6` 集合加上规则集的 IPv6 地址（全局模式除外），并设 `ip -6` 策略路由。FakeIP 用 IPv6 地址段 `2001:2::/48`。RealIP 模式下节点需要能访问 IPv6 目标；FakeIP 模式下由节点解析域名，不受影响。
    - **接口**：启动时按 ubus 状态取局域网接口的设备，接口未就绪时用 network 配置中的 `device`；接口 up 时 hotplug 重新设置规则。
-   - 两种方式下，内网地址直连，其余按路由规则和出站模式处理。
+   - 接管页的绕过地址由 TUN 或 TProxy 处理。默认路由规则不再强制私有地址直连，仍可在自定义规则中添加 `ip_is_private` 匹配条件。
    - **全局代理模式**：国内 IP 也走代理，TUN 不再排除国内 IP（保留地址仍直连）。出站模式在活动页选择，选中即写入 `main.mode` 并重载 Hako，不用保存并应用（不改 `clash_api.default_mode`：sing-box 把它当作一个独立的模式提供，改掉后「规则判定」会从可选模式中消失）。生成器据此决定是否排除。应用时 sing-box 不重启的，`mode.uc` 经 clash API 设置模式，TProxy 的防火墙规则有变化才重设；TUN 进出全局模式时配置改变，sing-box 重启（现有连接断开）。sing-box 把模式存在缓存文件里，启动时优先用缓存的模式，所以 `run.sh` 在每次启动后也设置一次。可选的模式按配置算：默认模式加上规则里出现的 `clash_mode`，Hako 没运行时也能选。
 2. **DNS 与连接分流**。默认模板的 DNS 服务器和路由规则相互独立，软件升级保留已有配置。
-   - 局域网域名、私有地址反查和 `preferred_by: local` 匹配的查询交给本地解析器。
-   - 其他 HTTPS 和 SVCB 类型的 DNS 查询返回 `NOTIMP`，避免使用服务记录中的真实地址提示。普通 A 和 AAAA 查询直接返回 FakeIP，TTL 为 30 秒。TXT、MX 等其余查询使用第一台服务器 `local`，上游由系统 DNS 配置决定。
-   - 连接到 FakeIP 时，sing-box 还原域名。保留嗅探、DNS 劫持、私有地址直连、模式切换和端口及协议拒绝规则。随后按 `geosite-cn` 匹配域名，按 `geoip-cn` 匹配已有的真实 IP。两者命中均直连，未命中交给 `Final`。
+   - HTTPS 和 SVCB 类型的 DNS 查询返回 `NOTIMP`，避免使用服务记录中的真实地址提示。普通 A 和 AAAA 查询直接返回 FakeIP，TTL 为 30 秒。PTR、TXT、MX 等其余查询使用第一台服务器 `local`，上游由系统 DNS 配置决定。
+   - 连接到 FakeIP 时，sing-box 还原域名。保留嗅探、DNS 劫持和模式切换规则。需要拒绝 QUIC 时，用户可添加匹配 `protocol: quic` 的 `reject` 规则。随后按 `geosite-cn` 匹配域名，按 `geoip-cn` 匹配已有的真实 IP。两者命中均直连，未命中交给 `Final`。
    - 无默认 DNS 预查询或路由解析动作。直连请求和代理节点地址需要解析时由 `route.default_domain_resolver` 指定的 `local` 处理。代理能接收域名时，目标域名可交给代理端解析。没有代理节点时 `Proxy` 初始选择 `Direct`。
    - FakeIP 卡片只配置服务器和地址段。需要真实 IP 的例外可在 FakeIP 规则前添加。旧配置仍支持 `evaluate`、`match_response` 和 `respond`。
 3. **路由器自身**。在「设置」页分别控制普通流量和 TCP/UDP 53 端口查询，默认均开启。两项都只作用于本机发起的连接，局域网接管不变。DoH、DoT、DoQ 按普通流量处理。仅启用本机 DNS 接管时，请注意未被接管的本机连接无法直接使用 FakeIP。
@@ -640,7 +607,7 @@ hako/
 | 活动 | 查看状态、网络、延迟、速度、活动连接和最近事件，切换出站模式、启停和重载服务 |
 | 接管 | 设置 TUN、TProxy、绕过地址和系统代理。服务运行时接管流量，DNS 和 FakeIP 在内核设置中管理 |
 | 策略 | 策略组、节点和订阅节点，见下方「策略页」 |
-| 规则 | 规则、规则集和设置使用独立标签。规则列表支持启停、搜索和拖动排序。新增时选择普通规则或逻辑规则，双击行编辑。两类规则共用匹配条件、反向匹配、注释和动作表单。规则表格分列显示动作和目标。选择 `action` 后展示对应的参数，保存时清除不再适用的字段。普通规则每个字段一行，同一字段的多个值在行内编辑，清空条件表示全部匹配。保存时各字段写入同一个 `route_rule`，由 sing-box 按原生规则匹配。逻辑规则用 `and` 或 `or` 组合独立子规则，允许重复字段和子规则反向匹配。路由与 DNS 共用子规则编辑器，普通子规则支持多个条件，逻辑子规则可继续添加普通或逻辑子规则。各层可独立反向匹配，只有最外层设置动作。逐层点击「完成」更新草稿，点击最外层的「保存」才写入配置。匹配来源地址随 `rule_set` 条件保存，注释只保存在 Hako 中。DNS 和路由共用接口地址条件，`interface_address` 按接口名分组，`default_interface_address` 直接填写地址列表。两者均可混合填写 IPv4、IPv6 和 CIDR 前缀。路由和 DNS 共用进程、用户、网关 MAC 及 DNS 服务器地址和搜索域条件。两个 DNS 映射按已启用的 `local` 标签分组。路由的 `client` 每行一个客户端名称，`network` 可选 `tcp`、`udp` 和 `icmp`，DNS 的 `network` 仅支持 `tcp` 和 `udp`。主表只显示自定义路由规则。点击「内置路由规则」查看并编辑当前配置的内置规则。规则集支持远程、本地和内联三种类型。远程和本地的 `format` 默认自动识别，也可选择 `binary` 或 `source`。远程提供 `url`、可选的 `initial_path`、`http_client` 和 `update_interval`（以小时为单位，默认 24，支持小数）。本地提供 `path`。内联在 `type` 和 `tag` 下方展示无头规则表格，可增加、编辑和删除普通规则与逻辑规则。每条普通规则支持多条件，逻辑规则可嵌套 AND / OR，各层均可设置 `invert`。可编辑条件为域名四项、来源和目标 IP 地址段、端口及范围、网络、DNS 查询类型、进程三项与默认接口地址。不提供动作或出站，不引用其他规则集。只有保存规则集时才把完整数组写入 `rules`。DNS 规则和接管页的绕过规则集也引用这里的规则集。设置：按 sing-box 文档顺序列出路由器用得上的 `route` 字段：默认出站 `final`（默认选中 `Final`，选择「第一个出站」时留空）、进程查找 `find_process` 和邻居解析 `find_neighbor`（均默认关闭）、DHCP 租约文件 `dhcp_lease_files`、默认 HTTP 客户端 `default_http_client`（留空时 sing-box 用第一个 HTTP 客户端，空选项据此显示「第一个 HTTP 客户端」；一个都没定义时显示「未定义 HTTP 客户端」，使用远程规则集时需要配置 HTTP 客户端；远程规则集的 `http_client` 和 Hysteria2 realm 的「HTTP 客户端」留空则跟随这里，空选项显示「默认 HTTP 客户端」）、默认域名解析服务器 `default_domain_resolver`（默认 `local`，可选已启用且无绕行的非 FakeIP 服务器）。「配置…」复用拨号字段中 `domain_resolver` 的 `strategy`、`timeout`、`disable_cache`、`disable_optimistic_cache`、`rewrite_ttl` 和 `client_subnet`。仅选择服务器时输出标签，有附加参数时输出包含 `server` 的对象；不列出 `auto_detect_interface`（生成器总是开启）、`default_interface`、多网卡策略（`default_network_strategy`、`default_network_type`、`default_fallback_network_type`、`default_fallback_delay`），以及 Hako 在 TProxy 时自动设置的 `default_mark`（取防火墙的 `output_mark`） |
+| 规则 | 规则、规则集和设置使用独立标签。规则列表支持启停、搜索和拖动排序。新增时选择普通规则或逻辑规则，双击行编辑。两类规则共用匹配条件、反向匹配、注释和动作表单。规则表格分列显示动作和目标。选择 `action` 后展示对应的参数，保存时清除不再适用的字段。普通规则每个字段一行，同一字段的多个值在行内编辑，清空条件表示全部匹配。保存时各字段写入同一个 `route_rule`，由 sing-box 按原生规则匹配。逻辑规则用 `and` 或 `or` 组合独立子规则，允许重复字段和子规则反向匹配。路由与 DNS 共用子规则编辑器，普通子规则支持多个条件，逻辑子规则可继续添加普通或逻辑子规则。各层可独立反向匹配，只有最外层设置动作。逐层点击「完成」更新草稿，点击最外层的「保存」才写入配置。匹配来源地址随 `rule_set` 条件保存，注释只保存在 Hako 中。DNS 和路由共用接口地址条件，`interface_address` 按接口名分组，`default_interface_address` 直接填写地址列表。两者均可混合填写 IPv4、IPv6 和 CIDR 前缀。路由和 DNS 共用进程、用户、网关 MAC 及 DNS 服务器地址和搜索域条件。两个 DNS 映射按已启用的 `local` 标签分组。路由的 `client` 每行一个客户端名称，`network` 可选 `tcp`、`udp` 和 `icmp`，DNS 的 `network` 仅支持 `tcp` 和 `udp`。主表只显示自定义路由规则。点击「内置路由规则」查看四条固定规则。规则集支持远程、本地和内联三种类型。远程和本地的 `format` 默认自动识别，也可选择 `binary` 或 `source`。远程提供 `url`、可选的 `initial_path`、`http_client` 和 `update_interval`（以小时为单位，默认 24，支持小数）。本地提供 `path`。内联在 `type` 和 `tag` 下方展示无头规则表格，可增加、编辑和删除普通规则与逻辑规则。每条普通规则支持多条件，逻辑规则可嵌套 AND / OR，各层均可设置 `invert`。可编辑条件为域名四项、来源和目标 IP 地址段、端口及范围、网络、DNS 查询类型、进程三项与默认接口地址。不提供动作或出站，不引用其他规则集。只有保存规则集时才把完整数组写入 `rules`。DNS 规则和接管页的绕过规则集也引用这里的规则集。设置：按 sing-box 文档顺序列出路由器用得上的 `route` 字段：默认出站 `final`（默认选中 `Final`，选择「第一个出站」时留空）、进程查找 `find_process` 和邻居解析 `find_neighbor`（均默认关闭）、DHCP 租约文件 `dhcp_lease_files`、默认 HTTP 客户端 `default_http_client`（留空时 sing-box 用第一个 HTTP 客户端，空选项据此显示「第一个 HTTP 客户端」；一个都没定义时显示「未定义 HTTP 客户端」，使用远程规则集时需要配置 HTTP 客户端；远程规则集的 `http_client` 和 Hysteria2 realm 的「HTTP 客户端」留空则跟随这里，空选项显示「默认 HTTP 客户端」）、默认域名解析服务器 `default_domain_resolver`（默认 `local`，可选已启用且无绕行的非 FakeIP 服务器）。「配置…」复用拨号字段中 `domain_resolver` 的 `strategy`、`timeout`、`disable_cache`、`disable_optimistic_cache`、`rewrite_ttl` 和 `client_subnet`。仅选择服务器时输出标签，有附加参数时输出包含 `server` 的对象；不列出 `auto_detect_interface`（生成器总是开启）、`default_interface`、多网卡策略（`default_network_strategy`、`default_network_type`、`default_fallback_network_type`、`default_fallback_delay`），以及 Hako 在 TProxy 时自动设置的 `default_mark`（取防火墙的 `output_mark`） |
 | 设备 | 访问控制模式与设备列表 |
 | 内核设置 | 二级标签依次为：日志（禁用、级别、时间戳；禁用时隐藏后两项并保留其值）、DNS（基础设置包括 `final`、`strategy`、`optimistic`、`timeout`、`reverse_mapping`、`client_subnet`。开启 `optimistic` 时显示 `optimistic.timeout`，默认 `3d`，关闭后显示 `disable_cache`、`disable_expire`、`cache_capacity`。DNS 服务器列表（本地 DNS 可编辑 `type`、`tag`、`prefer_go`、`neighbor_domain` 和拨号字段。UDP、TCP 使用相同的表单，提供 `type`、`tag`、`server`、`server_port` 和拨号字段。TLS 和 QUIC 额外提供 TLS 弹窗，默认端口为 `853`。HTTPS 和 HTTP/3 共用 TLS 和拨号字段弹窗，默认端口为 `443`，默认路径为 `/dns-query`，`headers` 与 HTTP 客户端共用输入和校验方式。FakeIP 单独管理）、DNS 规则（自定义规则与内置规则分表展示，自定义列表支持普通规则、逻辑规则、搜索、启停、复制、删除和拖动排序，与路由复用匹配条件编辑器））、NTP（`enabled`、`server`、`server_port`、`interval`，下方「拨号字段」的「配置…」按钮打开通用表单）、HTTP 客户端（顶层 `http_clients` 的列表。只剩一个时禁止删除。基本页设置标签、HTTP 版本、版本回退和请求头。HTTP/2 显示 HTTP/2 字段，HTTP/3 显示 QUIC 字段和共用的 HTTP/2 字段。TLS 和拨号字段页使用通用字段表单。拨号字段中的出站 `detour` 和 DNS 服务器 `domain_resolver` 按标签选择，设置出站后其他拨号字段仍可编辑。客户端供规则页的默认 HTTP 客户端、规则集的下载方式和 Hysteria2 realm 选用）、sing-box API（使用单页表单，直接编辑当前配置中的第一个服务。未配置时默认关闭，预填监听地址 `127.0.0.1:9091`。面板放在 API 基本设置下方，和监听设置一起保存，高级监听设置默认折叠。生成器仍按顺序输出所有已启用且配置了端口的服务）、实验性（再分两个子标签：Clash API（监听地址、密钥、外部面板及其下载地址和下载出站、允许的来源、允许私有网络访问；默认出站模式不在界面上提供）、缓存文件（启用、路径、缓存 ID、保存 FakeIP、保存 DNS 缓存）；都写在 `hako` 里）。只用于生成配置；配置来源为原生 JSON 时不生效 |
 | 配置文件 | 一张表列出全部配置：配置名（点击查看）、使用中标签；操作列只有「使用」（使用中的不显示）和「更多」菜单：查看、删除（使用中的不显示）。「查看」在弹窗里只读显示生成的 JSON（两个空格缩进）。「新建…」弹窗只填配置名，基于内置模板新建。 |

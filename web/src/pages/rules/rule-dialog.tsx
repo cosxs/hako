@@ -107,7 +107,7 @@ export function RuleDialog({
           }}
         >
           <DialogHeader className="border-b px-6 pt-5 pb-3.5">
-            <DialogTitle>{section?.builtin ? '编辑内置路由规则' : `${section ? '编辑' : '新增'}${logical ? '逻辑规则' : '普通规则'}`}</DialogTitle>
+            <DialogTitle>{section ? '编辑' : '新增'}{logical ? '逻辑规则' : '普通规则'}</DialogTitle>
             <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
           </DialogHeader>
 

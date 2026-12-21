@@ -15,22 +15,6 @@ config dns_server 'fakeip'
   option inet4_range '198.18.0.0/15'
   option inet6_range '2001:2::/48'
 
-config dns_rule
-  option builtin 'lan'
-  option comment '局域网域名与私有地址反查'
-  list domain_suffix 'lan'
-  list domain_suffix 'home.arpa'
-  list domain_suffix '10.in-addr.arpa'
-  list domain_suffix '168.192.in-addr.arpa'
-  list domain_regex '\.(1[6-9]|2[0-9]|3[01])\.172\.in-addr\.arpa$'
-  option server 'local'
-
-config dns_rule
-  option builtin 'local'
-  option comment '本地主机与 mDNS'
-  list preferred_by 'local'
-  option server 'local'
-
 # Keep service-binding address hints from bypassing the FakeIP mapping.
 config dns_rule
   option builtin 'service_binding'
@@ -107,11 +91,6 @@ config route_rule
   option action 'hijack-dns'
 
 config route_rule
-  option builtin 'private'
-  option ip_is_private '1'
-  option outbound 'direct'
-
-config route_rule
   option builtin 'mode_direct'
   option clash_mode 'Direct'
   option outbound 'direct'
@@ -122,23 +101,11 @@ config route_rule
   option outbound 'global'
 
 config route_rule
-  option builtin 'reject_dot'
-  list port '853'
-  option action 'reject'
-
-config route_rule
-  option builtin 'reject_quic'
-  list protocol 'quic'
-  option action 'reject'
-
-config route_rule
-  option builtin 'cn_site'
   option comment '国内域名直连'
   list rule_set 'cn_site'
   option outbound 'direct'
 
 config route_rule
-  option builtin 'cn_ip'
   option comment '国内 IP 直连'
   list rule_set 'cn_ip'
   option outbound 'direct'

@@ -117,19 +117,20 @@ config outbound 'global'
   option type 'selector'
   option hidden '1'
 
+# Out of order on purpose: pin marked sniff and DNS rules ahead of private traffic.
 config route_rule
-  option action 'sniff'
+  option ip_is_private '1'
+  option outbound 'direct'
   option hidden '1'
 
 config route_rule
   list protocol 'dns'
   option action 'hijack-dns'
-  option hidden '1'
+  option builtin 'hijack_dns'
 
 config route_rule
-  option ip_is_private '1'
-  option outbound 'direct'
-  option hidden '1'
+  option action 'sniff'
+  option builtin 'sniff'
 
 config route_rule
   option clash_mode 'Direct'

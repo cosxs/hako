@@ -1112,12 +1112,43 @@ const refs = {
   http_client: resolve_http_client, rule_set: resolve_rule_set
 };
 
+// As in the UI, an unmarked rule from an older template must be an exact
+// anonymous match. Never promote a named or scoped custom sniff action.
+function legacy_route_pin(s) {
+  if (!s['.anonymous'] || s.builtin || (s.enabled != null && s.enabled != '1'))
+    return null;
+
+  const fields = filter(keys(s), (key) => substr(key, 0, 1) != '.' && key != 'hidden' && key != 'enabled');
+  if (s.action == 'sniff' && length(fields) == 1)
+    return 'sniff';
+  if (s.action == 'hijack-dns' && length(fields) == 2 && type(s.protocol) == 'array' &&
+      length(s.protocol) == 1 && s.protocol[0] == 'dns')
+    return 'hijack_dns';
+  return null;
+}
+
+function ordered_route_sections(sections) {
+  const first = [];
+  for (let marker in [ 'sniff', 'hijack_dns' ]) {
+    const section = filter(sections, (s) => s.builtin == marker)[0] ??
+      filter(sections, (s) => legacy_route_pin(s) == marker)[0];
+    if (section) {
+      push(first, section);
+      sections = filter(sections, (s) => s['.name'] != section['.name']);
+    }
+  }
+  return [ ...first, ...sections ];
+}
+
 // array elements converted by their field tables; keep() returns why an
 // element is skipped, and named elements get the section name as default tag
 function elements(sectionType, fields, keep, named) {
   const result = [];
 
-  for (let section in enabled_sections(sectionType)) {
+  let sections = enabled_sections(sectionType);
+  if (sectionType == 'route_rule')
+    sections = ordered_route_sections(sections);
+  for (let section in sections) {
     const where = `${sectionType} ${section['.name']}`;
     // The visual DNS editor stores each native rule separately. Older
     // field-based sections still resolve their UCI references as before.

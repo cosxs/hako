@@ -14,10 +14,11 @@ type BuiltinRow = {
   id: string
   enabled: boolean
   summary: string
+  parameter?: string
   action: string
   target: string
   comment: string
-  onEdit: () => void
+  onEdit?: () => void
 }
 
 export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem, pending, onRestore, onClose, children }: {
@@ -29,7 +30,7 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
   pending: boolean
   onRestore: () => void
   onClose: () => void
-  children: ReactNode
+  children?: ReactNode
 }) {
   const [confirm, setConfirm] = useState(false)
   const route = kind === 'route'
@@ -41,18 +42,19 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
       <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[860px]">
         <DialogHeader className="px-6 pt-5 pb-4">
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="sr-only">编辑当前配置中的{title}。</DialogDescription>
+          <DialogDescription className="sr-only">查看当前配置中的{title}。</DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto px-5 pb-5">
           <div className="@container overflow-hidden rounded-xl border shadow-xs">
-            <Table aria-label={title} className="min-w-[370px] table-fixed">
+            <Table aria-label={title} className={route ? 'min-w-[480px] table-fixed' : 'min-w-[370px] table-fixed'}>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-4">匹配条件</TableHead>
-                  <TableHead className="w-30">动作</TableHead>
-                  <TableHead className={route ? 'w-28 @2xl:w-32' : 'w-20 @2xl:w-24'}>{route ? '出站 / 服务器' : '服务器'}</TableHead>
-                  <TableHead className="hidden w-48 @2xl:table-cell">注释</TableHead>
-                  <TableHead className="w-16 text-center">操作</TableHead>
+                  {route && <TableHead className="w-20 @2xl:w-36">参数</TableHead>}
+                  <TableHead className={route ? 'w-30 @2xl:w-36' : 'w-30'}>动作</TableHead>
+                  <TableHead className={route ? 'w-20 @2xl:w-32' : 'w-20 @2xl:w-24'}>{route ? '出站' : '服务器'}</TableHead>
+                  <TableHead className={route ? 'w-24 @2xl:w-40' : 'hidden w-48 @2xl:table-cell'}>注释</TableHead>
+                  {!route && <TableHead className="w-16 text-center">操作</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -61,21 +63,24 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
                     {count == null ? `无法读取当前${name}` : `暂无${title}`}
                   </TableCell></TableRow>
                 )}
-                {builtin.map(({ id, summary, action, target, comment, enabled, onEdit }) => (
+                {builtin.map(({ id, summary, parameter, action, target, comment, enabled, onEdit }) => (
                   <TableRow key={id} className={enabled ? undefined : 'text-muted-foreground'}>
                     <TableCell className="pl-4">
                       <div title={summary} className="truncate font-mono text-[13px]">{summary}</div>
-                      {comment && <div className="mt-1 truncate text-xs text-muted-foreground @2xl:hidden">{comment}</div>}
+                      {!route && comment && <div className="mt-1 truncate text-xs text-muted-foreground @2xl:hidden">{comment}</div>}
                     </TableCell>
+                    {route && <TableCell title={parameter} className="truncate font-mono text-[13px]">{parameter || '—'}</TableCell>}
                     <TableCell className="font-mono text-[13px]">{action}</TableCell>
                     <TableCell title={target} className="truncate font-mono text-[13px]">{target || '—'}</TableCell>
-                    <TableCell title={comment} className="hidden truncate text-muted-foreground @2xl:table-cell">{comment}</TableCell>
-                    <TableCell className="text-center">
-                      <Button type="button" variant="ghost" size="icon-sm" disabled={pending}
-                        aria-label={`编辑${title} ${comment || summary}`} onClick={onEdit}>
-                        <PencilIcon className="text-muted-foreground" />
-                      </Button>
-                    </TableCell>
+                    <TableCell title={comment} className={route ? 'truncate py-3.5 pr-4 text-muted-foreground' : 'hidden truncate text-muted-foreground @2xl:table-cell'}>{comment}</TableCell>
+                    {!route && (
+                      <TableCell className="text-center">
+                        <Button type="button" variant="ghost" size="icon-sm" disabled={pending}
+                          aria-label={`编辑${title} ${comment || summary}`} onClick={onEdit}>
+                          <PencilIcon className="text-muted-foreground" />
+                        </Button>
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>
@@ -97,7 +102,7 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
               <AlertDialogDescription>
                 将用默认模板中的 {defaultCount} 条规则替换当前配置的全部{name}{count != null && `（共 ${count} 条）`}，包括自定义和已停用的规则。此操作无法撤销。
               </AlertDialogDescription>
-              <p className="text-sm text-muted-foreground">{route ? '路由基础设置、规则集、出站和 DNS 规则保持不变。' : 'DNS 服务器、基础设置、FakeIP 地址段和路由规则保持不变。'}</p>
+              <p className="text-sm text-muted-foreground">{route ? '国内域名和国内 IP 直连规则也会恢复到自定义列表。路由基础设置、规则集、出站和 DNS 规则保持不变。' : 'DNS 服务器、基础设置、FakeIP 地址段和路由规则保持不变。'}</p>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={pending}>取消</AlertDialogCancel>

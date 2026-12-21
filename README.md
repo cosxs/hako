@@ -13,8 +13,8 @@
 
 新建配置使用 [geosite-cn](https://github.com/SagerNet/sing-geosite) 匹配国内域名，使用 [geoip-cn](https://github.com/SagerNet/sing-geoip) 匹配国内真实 IP。两个规则集都附带初始文件，sing-box 每 24 小时检查更新。更新软件包不会重写已有配置。
 
-- 局域网名称、系统 hosts 和本地反查交给 `local`。公网 A、AAAA 查询直接返回 FakeIP，连接时还原域名。无需为 IP 分流提前查询真实地址。
-- 公网 HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。TXT、MX 等未命中规则的查询由第一台 DNS 服务器 `local` 处理。
+- 默认 A、AAAA 查询直接返回 FakeIP，连接时还原域名。无需为 IP 分流提前查询真实地址。
+- HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。PTR、TXT、MX 等未命中规则的查询由第一台 DNS 服务器 `local` 处理。
 - 规则模式下，匹配国内域名或国内真实 IP 的连接走 `Direct`，其余交给 `Final`。直连和代理节点地址按需使用 `local` 解析。新配置的 `Proxy` 组初始仅含 `Direct`，使用代理前需添加并选用节点。
 
 ## 安装

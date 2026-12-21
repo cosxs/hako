@@ -34,7 +34,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `disable_cache`、`disable_expire`、`cache_capacity` | 已实现 | 关闭 `optimistic` 后显示。开启时保存会清除这三项。 |
 | DNS 服务器：`udp`、`tcp`、`tls`、`quic`、`https`、`h3`、`local`、`fakeip` | 已实现 | 内核设置 › DNS。七种可编辑类型和 NTP 共用拨号字段弹窗。`local` 支持 `prefer_go` 和 `neighbor_domain`。UDP 和 TCP 的默认端口为 `53`，TLS 和 QUIC 为 `853`，HTTPS 和 HTTP/3 为 `443`，后两者的默认路径为 `/dns-query`，请求头复用 HTTP 客户端的列表输入。四种加密类型均提供 TLS 弹窗，隐藏顶层 `enabled`。`fakeip` 仅在独立卡片中管理，可配置 `tag`、`inet4_range` 和 `inet6_range`。IPv4 前缀长度最多为 30，IPv6 最多为 126，至少配置一个地址段。 |
 | DNS 服务器：`dhcp`、`hosts`、`resolved`、`tailscale` 等其他类型 | 未实现 | 生成器会跳过并给出警告 |
-| 默认 DNS 分流 | 已实现 | 本地名称交给 `local`，公网 HTTPS 和 SVCB 返回 `NOTIMP`，公网 A 和 AAAA 直接返回 FakeIP。模板不预设 `evaluate` 和路由 `resolve`。 |
+| 默认 DNS 分流 | 已实现 | HTTPS 和 SVCB 返回 `NOTIMP`，A 和 AAAA 返回 FakeIP，其他查询由 `dns.final` 决定。模板不预设 `evaluate` 和路由 `resolve`。 |
 | DNS 规则 | 已实现 | 内核设置 › DNS。主表仅展示自定义规则，支持普通规则和逻辑规则、复制、搜索、启停及拖动排序。条件编辑器与路由共用，可按指定接口或默认接口的地址匹配。`dns_server_address` 和 `dns_search_domain` 按已启用的本地 DNS 服务器标签分组。支持六种 DNS 动作，检查服务器、规则集和预查询响应依赖。`rcode` 和 `response_rcode` 支持名称和十进制数值。`preferred_by` 仅列出已启用的 `local` 服务器。未提供控件的导入字段原样保留。 |
 | 内置 DNS 规则 | 已实现 | 独立表格按当前配置顺序展示内置规则。右侧编辑按钮复用 DNS 规则表单，保存后保留内置标记和位置。「恢复默认规则」经二次确认后按模板替换全部 DNS 规则，保留服务器、DNS 基础设置和 FakeIP 地址段。 |
 
@@ -89,7 +89,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `auto_detect_interface` | 已实现 | 生成器总是开启，不在界面上 |
 | `default_mark` | 已实现 | TProxy 时由 Hako 设置为 `firewall.output_mark` |
 | `default_interface`、`default_network_strategy` 等多网卡策略 | 不做 | 设计文档里不列出 |
-| 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。内置表格按当前配置顺序展示 9 条模板规则，逐条编辑。新建自定义规则默认排在模式规则之后、拒绝与国内直连规则之前。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
+| 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作、出站和注释。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新建自定义规则默认排在模式规则之后、尚未改动的国内直连规则之前。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
 | 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑，同一字段的多个值在同一行编辑。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。暂未提供路由 `preferred_by`、Wi-Fi 和移动平台专用条件。 |
 | 路由规则：逻辑规则 `and` / `or` | 已实现 | 与 DNS 共用子规则编辑器。普通子规则可组合多个匹配字段，逻辑子规则可逐层嵌套，每层可反向匹配。动作由最外层规则设置。支持编辑原有字段和 JSON 子规则，保存前检查嵌套的规则集及 DNS 服务器引用。 |
 | 路由动作 | 已实现 | 普通规则和逻辑规则共用独立的 `action` 选择框。选择 `route` 时必须指定出站，`bypass` 可不指定。两者与 `route-options` 共用地址、端口、网络、UDP、TLS 参数。`route-options` 至少需要一项生效的参数。 |

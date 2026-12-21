@@ -20,24 +20,6 @@
     ],
     "rules": [
       {
-        "domain_suffix": [
-          "lan",
-          "home.arpa",
-          "10.in-addr.arpa",
-          "168.192.in-addr.arpa"
-        ],
-        "domain_regex": [
-          "\\.(1[6-9]|2[0-9]|3[01])\\.172\\.in-addr\\.arpa$"
-        ],
-        "server": "local"
-      },
-      {
-        "preferred_by": [
-          "local"
-        ],
-        "server": "local"
-      },
-      {
         "query_type": [
           "HTTPS",
           "SVCB"
@@ -152,28 +134,12 @@
         "action": "hijack-dns"
       },
       {
-        "ip_is_private": true,
-        "outbound": "Direct"
-      },
-      {
         "clash_mode": "Direct",
         "outbound": "Direct"
       },
       {
         "clash_mode": "Global",
         "outbound": "Global"
-      },
-      {
-        "port": [
-          853
-        ],
-        "action": "reject"
-      },
-      {
-        "protocol": [
-          "quic"
-        ],
-        "action": "reject"
       },
       {
         "rule_set": [

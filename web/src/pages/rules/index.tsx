@@ -10,7 +10,7 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import { profileQuery, subscriptionsQuery } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { loadRouteDefaults, replaceRouteRules, routeDefaultsProblem, splitRouteRules } from '@/lib/route-rule-data'
-import { routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
+import { fixedRouteRule, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
 import type { UciSection } from '@/lib/uci'
 import { cn } from '@/lib/utils'
 import { BuiltinRulesDialog } from '@/pages/rules/builtin-rules-dialog'
@@ -110,10 +110,6 @@ export function RulesPage() {
       cells: [text.type, text.value, routeAction(section), target || '—', String(section.comment ?? '')],
     }
   })
-  const editor = profile && opened && (
-    <RuleDialog {...opened} profile={profile} subscriptions={subscriptions} insertBefore={insertBefore}
-      onOpenChange={(open) => !open && setOpened(null)} />
-  )
 
   return (
     <div className="flex flex-col gap-5">
@@ -180,16 +176,16 @@ export function RulesPage() {
         />
       )}
 
-      {defaultsOpen && profile && defaults.data ? (
+      {defaultsOpen && profile && defaults.data && (
         <BuiltinRulesDialog
           kind="route"
           builtin={builtin.map((section) => {
             const { type, value } = ruleText(profile, section)
+            const fixed = fixedRouteRule(section)
             return {
-              id: section['.name'], enabled: section.enabled !== '0', comment: String(section.comment ?? ''),
-              summary: [type, value].filter(Boolean).join(' '), action: routeAction(section),
+              id: section['.name'], enabled: section.enabled !== '0', comment: String(section.comment || fixed?.comment || ''),
+              summary: type, parameter: value, action: routeAction(section),
               target: routeActionTarget(profile, subscriptions, section),
-              onEdit: () => setOpened({ kind: ruleKind(section), section }),
             }
           })}
           count={routeRules(profile).length}
@@ -198,10 +194,12 @@ export function RulesPage() {
           pending={restore.isPending}
           onClose={() => setDefaultsOpen(false)}
           onRestore={() => restore.mutate()}
-        >
-          {editor}
-        </BuiltinRulesDialog>
-      ) : editor}
+        />
+      )}
+      {profile && opened && (
+        <RuleDialog {...opened} profile={profile} subscriptions={subscriptions} insertBefore={insertBefore}
+          onOpenChange={(open) => !open && setOpened(null)} />
+      )}
       {profile && (
         <DeleteRuleDialog
           profile={profile}

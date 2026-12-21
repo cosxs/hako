@@ -3,7 +3,7 @@ import { hashKey } from '@tanstack/react-query'
 import { resolveSection } from '@/lib/dns-rule-data'
 import { deleteSections, list, shiftedNames } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
-import { routeRules } from '@/lib/rules'
+import { fixedRouteRules, routeBuiltin, routeRules } from '@/lib/rules'
 import { call } from '@/lib/ubus'
 import { addSection, applying, getConfig, type UciSection } from '@/lib/uci'
 
@@ -14,7 +14,8 @@ export async function loadRouteDefaults(): Promise<RouteDefaults> {
   const { sections } = await call<{ sections?: UciSection[] }>('luci.hako', 'route_rule_defaults')
   if (!Array.isArray(sections)) throw new Error('无法读取 Hako 默认模板')
   const rules = sections.filter((item) => item['.type'] === 'route_rule')
-  if (!rules.length || rules.some((rule) => !rule.builtin) || new Set(rules.map((rule) => rule.builtin)).size !== rules.length) {
+  const markers = rules.map(routeBuiltin).filter(Boolean)
+  if (!markers.length || new Set(markers).size !== markers.length) {
     throw new Error('默认模板的内置路由规则标记缺失或重复')
   }
   return { sections, rules }
@@ -36,15 +37,12 @@ function legacyKey(section: UciSection) {
   return hashKey([fields])
 }
 
-// Run the initial sniff, DNS, private-address and mode rules first. A new
-// custom rule can then override the default rejects and regional routing.
-const trailing = new Set(['reject_dot', 'reject_quic', 'cn_site', 'cn_ip'])
-
 export function splitRouteRules(profile: Profile, defaults: RouteDefaults) {
   const all = routeRules(profile)
   const matched = new Map<UciSection, string>()
   for (const preset of defaults.rules) {
-    const marker = String(preset.builtin)
+    const marker = routeBuiltin(preset)
+    if (!marker) continue
     const key = legacyKey(preset)
     const section = all.find((s) => s.builtin === marker)
       ?? all.find((s) => !s.builtin && s['.anonymous'] && !matched.has(s) && legacyKey(s) === key)
@@ -57,8 +55,14 @@ export function splitRouteRules(profile: Profile, defaults: RouteDefaults) {
     if (marker) builtin.push(section.builtin ? section : Object.assign({}, section, { builtin: marker }))
     else custom.push(section)
   }
-  const insertBefore = builtin.find((s) => trailing.has(String(s.builtin)))?.['.name']
-  return { builtin, custom, insertBefore }
+  // Only identified template rules are fixed. Custom rules can use the
+  // same action or match a Clash mode without losing their edit controls.
+  const fixed = fixedRouteRules.flatMap(({ marker }) => builtin.filter((s) => s.builtin === marker))
+  // Add new rules before the template's unmodified regional direct rules.
+  // Named user rules stay in their chosen order even if their content matches.
+  const regional = new Set(defaults.rules.filter((s) => !s.builtin).map(legacyKey))
+  const insertBefore = custom.find((s) => s['.anonymous'] && regional.has(legacyKey(s)))?.['.name']
+  return { builtin: [...fixed, ...builtin.filter((s) => !fixed.includes(s))], custom, insertBefore }
 }
 
 // Resolve references in the target profile, never copy the template's
@@ -76,6 +80,7 @@ function defaultSections(profile: Profile, defaults: RouteDefaults, renamed = ne
   }
   return defaults.sections.filter((s) => s['.type'] === 'route_rule' || s['.type'] === 'route_subrule').map((section) => {
     const values = options(section)
+    if (section['.type'] === 'route_rule' && !routeBuiltin(section)) delete values.builtin
     if (values.outbound) values.outbound = resolve('outbound', String(values.outbound))
     if (values.server) values.server = resolve('dns_server', String(values.server))
     if (values.rule_set) values.rule_set = list(values.rule_set).map((ref) => resolve('rule_set', ref))

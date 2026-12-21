@@ -24,6 +24,29 @@ export function routeRules(profile: Profile) {
   return profile.sections.filter((section) => section['.type'] === 'route_rule')
 }
 
+// Existing profiles may still have these retired markers. Keep those rules editable.
+const retiredRouteMarkers = new Set(['cn_site', 'cn_ip', 'private', 'reject_dot', 'reject_quic'])
+
+export function routeBuiltin(section: UciSection | null) {
+  const marker = section?.builtin
+  return typeof marker === 'string' && !retiredRouteMarkers.has(marker) ? marker : ''
+}
+
+export const fixedRouteRules = [
+  { marker: 'sniff', comment: '协议探测' },
+  { marker: 'hijack_dns', comment: 'DNS 劫持' },
+  { marker: 'mode_direct', comment: '直接连接' },
+  { marker: 'mode_global', comment: '全局代理' },
+]
+
+export function fixedRouteRule(section: UciSection) {
+  return fixedRouteRules.find((rule) => rule.marker === routeBuiltin(section))
+}
+
+function requireEditableRule(section: UciSection | null) {
+  if (section && fixedRouteRule(section)) throw new Error('固定的内置路由规则不可修改')
+}
+
 export function subrulesOf(profile: Profile, rule: UciSection) {
   return rule.id ? profile.sections.filter((section) => section['.type'] === 'route_subrule' && section.rule === rule.id) : []
 }
@@ -51,8 +74,11 @@ export function outboundChoice(profile: Profile, subscriptions: Subscription[], 
   return findOutbound(profile, ref)?.['.name'] ?? findSubscription(subscriptions, ref)?.name ?? ref
 }
 
+// DIRECT is a display alias for the built-in direct outbound only. Preserve
+// the actual tags of policy groups and user-named outbounds.
 function outboundLabel(section: UciSection) {
-  return section.type === 'direct' && section.hidden === '1' ? label(section).toUpperCase() : label(section)
+  const tag = label(section)
+  return section.type === 'direct' && section.hidden === '1' && tag === 'Direct' ? 'DIRECT' : tag
 }
 
 export function outboundText(profile: Profile, subscriptions: Subscription[], choice: string) {
@@ -172,7 +198,7 @@ function orderedSections(profile: Profile, slots: Set<string>, names: string[]) 
 
 async function writeRouteRule(profile: Profile, section: UciSection | null, options: ConditionOptions, before?: string) {
   if (section) {
-    if (section.builtin) options.builtin = section.builtin
+    if (section.builtin) options.builtin = routeBuiltin(section)
     await writeSection(profile.config, section, 'route_rule', options)
     return
   }
@@ -188,6 +214,7 @@ async function writeRouteRule(profile: Profile, section: UciSection | null, opti
 }
 
 export async function saveStandardRule(profile: Profile, section: UciSection | null, values: RouteRuleValues, before?: string) {
+  requireEditableRule(section)
   const { config } = profile
   checkRouteConditions(profile, values.conditions)
   const action = routeActionOptions(values.action)
@@ -220,6 +247,7 @@ function newId(profile: Profile) {
 
 // a logical rule saved, its conditions written again in their order
 export async function saveLogicalRule(profile: Profile, section: UciSection | null, values: RouteRuleValues, before?: string) {
+  requireEditableRule(section)
   const { config } = profile
   checkRouteConditions(profile, values.conditions, true)
   const action = routeActionOptions(values.action)
@@ -244,6 +272,7 @@ export async function saveLogicalRule(profile: Profile, section: UciSection | nu
 
 // a rule deleted with its conditions
 export async function deleteRule(profile: Profile, section: UciSection) {
+  requireEditableRule(section)
   await applying(profile.config, async () => {
     await deleteSections(profile, [section, ...subrulesOf(profile, section)], await deviceInbounds())
   })
@@ -425,6 +454,7 @@ export async function deleteRuleSet(profile: Profile, section: UciSection) {
 }
 
 export async function setRuleEnabled(profile: Profile, section: UciSection, enabled: boolean) {
+  requireEditableRule(section)
   await applying(profile.config, async () => {
     if (enabled) await deleteOptions(profile.config, section['.name'], ['enabled'])
     else await setOptions(profile.config, section['.name'], { enabled: '0' })
@@ -433,6 +463,7 @@ export async function setRuleEnabled(profile: Profile, section: UciSection, enab
 
 // the rules in a new order, in the places they had among the sections
 export async function reorderRules(profile: Profile, custom: UciSection[], names: string[]) {
+  custom.forEach(requireEditableRule)
   const slots = new Set(custom.map((section) => section['.name']))
   if (names.length !== slots.size || new Set(names).size !== slots.size || names.some((id) => !slots.has(id))) {
     throw new Error('路由规则列表已变化，请重新排序')
