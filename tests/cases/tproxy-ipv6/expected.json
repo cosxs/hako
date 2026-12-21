@@ -102,12 +102,6 @@
       "udp_mapping": "address_and_port_dependent",
       "udp_filtering": "address_dependent",
       "udp_nat_max": 4096
-    },
-    {
-      "type": "direct",
-      "tag": "dns-in",
-      "listen": "::",
-      "listen_port": 1053
     }
   ],
   "outbounds": [
@@ -139,7 +133,6 @@
     "find_process": true,
     "find_neighbor": true,
     "auto_detect_interface": true,
-    "default_mark": 28515,
     "rules": [
       {
         "action": "sniff"

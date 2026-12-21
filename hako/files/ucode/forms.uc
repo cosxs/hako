@@ -89,6 +89,11 @@ const ROUTE_FIELDS = {
 
 const INBOUND_FIELDS = {
   tag: 'string', type: 'string', listen: 'string', listen_port: 'number', network: 'string',
+  bind_interface: 'string', routing_mark: 'mark', reuse_addr: 'bool', netns: 'string',
+  tcp_fast_open: 'bool', tcp_multi_path: 'bool', disable_tcp_keep_alive: 'bool',
+  tcp_keep_alive: 'string', tcp_keep_alive_interval: 'string', udp_fragment: 'bool',
+  // Listen detour names an inbound, unlike the dial field of an outbound.
+  detour: 'string',
   interface_name: 'string', address: 'list', mtu: 'number',
   auto_route: 'bool', auto_redirect: 'bool', stack: 'string', dns_mode: 'string',
   exclude_mptcp: 'flag', strict_route: 'flag', multi_queue: 'flag',
@@ -224,6 +229,12 @@ function convert(section, fields, where, refs) {
 
     case 'number':
       result[key] = number(value);
+      break;
+
+    case 'mark':
+      if (!match(value, /^(0x[0-9a-f]+|[0-9]+)$/i) || +value > 0xffffffff)
+        die('routing_mark 必须是 32 位无符号整数');
+      result[key] = match(value, /^0x/i) ? value : int(value, 10);
       break;
 
     case 'size':

@@ -1,8 +1,6 @@
 #!/bin/sh
-# Run sing-box for procd. With a tproxy or a dns inbound the firewall rules
-# are set up once sing-box runs and removed as soon as it exits, crashed or
-# stopped, so traffic and DNS are never sent to a port nobody listens on;
-# procd starts this again to respawn sing-box, which sets the rules up again.
+# Only an auto-routed TUN needs Hako's gateway DNS and local exceptions.
+# Custom listeners are started by sing-box without any host routing changes.
 # A tun inbound sets up its own rules, which a crashed sing-box leaves behind;
 # they are removed before sing-box starts and after it exits. With it, routing
 # rules also keep excluded users out of the TUN fallback table.
@@ -10,7 +8,7 @@
 . /usr/share/hako/common.sh
 
 pid=
-port=
+listeners=$(inspect firewall_listeners) || exit 1
 tz=
 tun_route=
 
@@ -61,20 +59,10 @@ tz=$(core_localtime)
 env ${tz:+TZ=$tz} "$CORE" run -c "$RUN_CONFIG" -D "$RUN_DIR" --disable-color >> "$CORE_LOG" 2>&1 &
 pid=$!
 
-if uses_firewall; then
-  # let sing-box listen before traffic and queries are sent to it
-  if uses_tproxy; then
-    port=$(tproxy_port)
-  else
-    port=$(dns_inbound)
-    port=${port#* }
-  fi
-  # a raw JSON config may leave the port out: nothing to wait for
-  if [ -n "$port" ]; then
-    wait_for_listen "$port" "$pid"
-    if [ $? = 2 ]; then
-      log "sing-box does not listen on port $port yet, going on"
-    fi
+if [ -n "$tun_route" ]; then
+  if [ -n "$listeners" ] && ! wait_for_listen "$listeners" "$pid"; then
+    log "sing-box listener timeout ($listeners), skipping firewall"
+    stop
   fi
   if kill -0 "$pid" 2> /dev/null; then
     firewall_up

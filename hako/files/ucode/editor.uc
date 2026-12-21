@@ -10,8 +10,7 @@ const EDITABLE = [ ...DEVICE, 'dns', 'dns_server', 'dns_rule', 'route', 'route_r
 const UCI_KEYS = {
   logs: [ 'auto_clean', 'retention_days' ],
   latency: [ 'url', 'timeout' ],
-  router: [ 'proxy', 'dns', 'bypass_user', 'bypass_group', 'bypass_service' ],
-  firewall: [ 'ipv6', 'interface', 'bypass_address', 'bypass_address6' ]
+  router: [ 'proxy', 'dns', 'bypass_user', 'bypass_group', 'bypass_service' ]
 };
 
 function snapshot(uci, name, doc, site) {

@@ -1,20 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 
+import { ListenFields } from '@/components/listen-fields'
 import { ListInput } from '@/components/list-input'
 import { MacAddressPicker } from '@/components/mac-address-picker'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { UdpNatFields } from '@/components/udp-nat-fields'
 import { devicesQuery } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import { inboundErrors, inboundValues, ruleSetChoices, tunAddressErrors, type Device, type Inbound, type InboundValues } from '@/lib/takeover'
+import { inboundErrors, inboundValues, ruleSetChoices, TPROXY_NETWORKS, tunAddressErrors, type Device, type Inbound, type InboundValues } from '@/lib/takeover'
 import { udpNatErrors } from '@/lib/udp-nat'
-import { cn } from '@/lib/utils'
 import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { FieldSection } from '@/pages/rules/form'
 
@@ -23,41 +23,6 @@ const ADDRESS_FIELDS = {
   tunRouteAddress: 'route_address',
   routeExcludeAddress: 'route_exclude_address',
 } as const
-
-// several of the items chosen; none chosen shows as such
-function MultiSelect({
-  id,
-  items,
-  value,
-  invalid,
-  disabled,
-  onChange,
-}: {
-  id: string
-  items: Record<string, string>
-  value: string[]
-  invalid?: boolean
-  disabled?: boolean
-  onChange: (value: string[]) => void
-}) {
-  const all = { ...items, ...Object.fromEntries(value.filter((item) => !(item in items)).map((item) => [item, item])) }
-  return (
-    <Select multiple disabled={disabled} items={all} value={value} onValueChange={(next) => onChange(next as string[])}>
-      <SelectTrigger id={id} aria-invalid={invalid} className="w-full bg-background font-mono text-[13px]">
-        <SelectValue className={cn('min-w-0 truncate', !value.length && 'text-muted-foreground')}>
-          {(chosen: string[]) => (chosen.length ? chosen.map((item) => all[item] ?? item).join(', ') : '无')}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent className="max-h-80">
-        {Object.entries(all).map(([item, text]) => (
-          <SelectItem key={item} value={item} className="font-mono text-[13px]">
-            {text}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  )
-}
 
 function InboundField({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   return (
@@ -70,11 +35,12 @@ function InboundField({ id, label, children }: { id: string; label: string; chil
   )
 }
 
-type Tab = 'general' | 'routes' | 'devices' | 'udp'
-const tabNames: Record<Tab, string> = { general: '基本', routes: '路由地址', devices: '接口与设备', udp: 'UDP NAT' }
+type Tab = 'general' | 'listen' | 'routes' | 'devices' | 'udp'
+const tabNames: Record<Tab, string> = { general: '基本', listen: '监听字段', routes: '路由地址', devices: '接口与设备', udp: 'UDP NAT' }
 const width = 'w-full @min-[28rem]:w-[calc(100%-13.5rem)] @min-[34rem]:w-3/5'
 
 function fieldTab(name: string): Tab {
+  if (name === 'listener') return 'listen'
   if (name === 'udpNat') return 'udp'
   if (name === 'tunRouteAddress' || name === 'routeExcludeAddress') return 'routes'
   if (name.startsWith('tunInclude') || name.startsWith('tunExclude') && name !== 'tunExcludeMptcp') return 'devices'
@@ -89,16 +55,16 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
   onSave: (target: Inbound | null, values: InboundValues) => void
   onClose: () => void
 }) {
-  const type = section?.type ?? 'mixed'
+  const [value, setValue] = useState(() => inboundValues(device, section))
+  const type = value.type
   const tun = type === 'tun'
   const mixed = type === 'mixed'
-  const [value, setValue] = useState(() => inboundValues(device, section))
   const [tab, setTab] = useState<Tab>('general')
   const [submitted, setSubmitted] = useState(false)
   const [blurred, setBlurred] = useState<string[]>([])
   const devices = useQuery({ ...devicesQuery, enabled: tab === 'devices' })
   const errors = submitted ? inboundErrors(device, section, value) : {}
-  const tabs: Tab[] = tun ? ['general', 'routes', 'devices', 'udp'] : ['general', 'routes', 'udp']
+  const tabs: Tab[] = tun ? ['general', 'routes', 'devices', 'udp'] : ['general', 'listen', 'udp']
   const names = { tun: 'TUN', tproxy: 'TProxy', mixed: 'Mixed' }
   const change = <K extends keyof InboundValues>(key: K, next: InboundValues[K]) =>
     setValue((current) => ({ ...current, [key]: next }))
@@ -108,18 +74,18 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
     setSubmitted(true)
     const first = Object.keys(inboundErrors(device, section, value))[0]
     if (first) {
-      setTab(fieldTab(first))
+      setTab(mixed ? 'general' : fieldTab(first))
       return
     }
     onSave(section, value)
   }
 
-  const text = (key: 'tunName' | 'tunMtu' | 'tag' | 'listen' | 'listenPort' | 'username' | 'password', name: string) => (
+  const text = (key: 'tunName' | 'tunMtu' | 'tag' | 'username' | 'password', name: string) => (
     <OptionField id={`takeover-${key}`} width={width} label={name} value={value[key]}
       invalid={!!errors[key]} error={errors[key]} inputType={key === 'password' ? 'password' : 'text'}
       onChange={(next) => change(key, String(next))} />
   )
-  const toggle = (key: 'tunExcludeMptcp' | 'tunStrictRoute' | 'tunMultiQueue' | 'ipv6', name: string) => (
+  const toggle = (key: 'tunExcludeMptcp' | 'tunStrictRoute' | 'tunMultiQueue', name: string) => (
     <OptionField id={`takeover-${key}`} width={width} label={name} value={value[key]}
       invalid={false} onChange={(next) => change(key, next === true)} />
   )
@@ -135,12 +101,12 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
       </InboundField>
     )
   }
-  const multi = (key: 'tunRouteSets' | 'tunBypassSets' | 'lan', name: string) => {
+  const multi = (key: 'tunRouteSets' | 'tunBypassSets', name: string) => {
     const id = `takeover-${key}`
     return (
       <InboundField id={id} label={name}>
         <MultiSelect id={id} value={value[key]} onChange={(next) => change(key, next)} invalid={!!errors[key]}
-          items={key === 'lan' ? Object.fromEntries(device.interfaces.map((item) => [item, item])) : ruleSetChoices(profile)} />
+          items={ruleSetChoices(profile)} />
         {errors[key] && <p role="alert" className="mt-1 text-xs text-destructive">{errors[key]}</p>}
       </InboundField>
     )
@@ -188,6 +154,15 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
           <div key={tab} className="min-h-0 overflow-y-auto px-5 py-4">
             {tab === 'general' && (
               <FieldSection title={names[type]} action={<SingBoxDocs page={`inbound/${type}`} />}>
+                {!section && (
+                  <OptionField id="takeover-type" label="type" width={width} value={type}
+                    choices={{ mixed: 'Mixed', tproxy: 'TProxy' }} invalid={false}
+                    onChange={(next) => {
+                      setValue(inboundValues(device, null, next === 'tproxy' ? 'tproxy' : 'mixed'))
+                      setSubmitted(false)
+                    }} />
+                )}
+                {!tun && text('tag', 'tag')}
                 {tun ? (
                   <>
                     {text('tunName', 'interface_name')}
@@ -199,27 +174,33 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
                   </>
                 ) : mixed ? (
                   <>
-                    {text('tag', 'tag')}
-                    {text('listen', 'listen')}
-                    {text('listenPort', 'listen_port')}
+                    <ListenFields value={value.listener} advanced="hidden" inputWidth={width}
+                      errors={errors.listener} onChange={(next) => change('listener', next)} />
                     {text('username', 'username')}
                     {value.username.trim() && text('password', 'password')}
                   </>
                 ) : (
                   <>
-                    {text('listenPort', 'listen_port')}
-                    {toggle('ipv6', '接管 IPv6')}
-                    {multi('lan', '局域网接口')}
+                    <OptionField id="takeover-network" label="network" width={width} value={value.network}
+                      choices={TPROXY_NETWORKS} invalid={!!errors.network} error={errors.network}
+                      onChange={(next) => change('network', String(next))} />
+                    <p className="py-2.5 text-xs text-muted-foreground">TProxy 仅监听端口。请自行配置 OpenWrt 防火墙和策略路由。</p>
                   </>
                 )}
               </FieldSection>
             )}
+            {tab === 'listen' && (
+              <FieldSection title="监听字段" action={<SingBoxDocs page="shared/listen" />}>
+                <ListenFields value={value.listener} advanced="visible" inputWidth={width}
+                  errors={errors.listener} onChange={(next) => change('listener', next)} />
+              </FieldSection>
+            )}
             {tab === 'routes' && (
               <FieldSection title="路由地址">
-                {tun && addresses('tunRouteAddress')}
-                {tun && multi('tunRouteSets', 'route_address_set')}
+                {addresses('tunRouteAddress')}
+                {multi('tunRouteSets', 'route_address_set')}
                 {addresses('routeExcludeAddress')}
-                {tun && multi('tunBypassSets', 'route_exclude_address_set')}
+                {multi('tunBypassSets', 'route_exclude_address_set')}
               </FieldSection>
             )}
             {tab === 'devices' && (

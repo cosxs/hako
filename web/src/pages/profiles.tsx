@@ -328,7 +328,7 @@ function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEntry; ki
   }, [runtime, device, data])
   const missingDNS = original && !(Array.isArray(original.route?.rules) ? original.route.rules : []).some((r: { action?: string }) => r.action === 'hijack-dns')
   const extraInbounds = (Array.isArray(original?.inbounds) ? original.inbounds : []).filter((v: { type: string; tag?: string }) =>
-    !['tun', 'tproxy'].includes(v.type) && v.tag !== 'dns-in')
+    v.type !== 'tun' && v.tag !== 'dns-in')
   const stageInbounds = useMutation({
     mutationFn: async () => {
       const { profile: name } = await client.fetchQuery(profilesQuery)

@@ -5,7 +5,7 @@
 import { cursor } from 'uci';
 import { readfile, writefile } from 'fs';
 import { current_profile, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
-import { router_users, bypass_ids, tun_mac_filter } from 'hako.config';
+import { router_users, bypass_ids, tun_mac_filter, tun_route } from 'hako.config';
 import { array, GROUPS, DEVICE_FILE, profile_file, load_document, read_items, assemble } from 'hako.native';
 
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
@@ -13,6 +13,7 @@ uci.load('hako');
 const profile = current_profile(uci);
 const config = load_document(profile_file(profile));
 const device = load_document(DEVICE_FILE);
+const hasDnsListener = length(filter(device.inbounds ?? [], (v) => v.tag == 'dns-in'));
 function active(owner, doc) {
   return filter(read_items(uci, owner, doc), (item) => item.extra.enabled != '0');
 }
@@ -35,23 +36,21 @@ if (length(device.services)) push(services, ...device.services);
 if (length(services) || config.services != null) config.services = services;
 
 const users = bypass_ids(uci.get('hako', 'router', 'bypass_user'), router_users());
-let tun = false, tproxy = false;
 for (let inbound in config.inbounds) {
-  if (inbound.type == 'tun') {
-    tun = true;
-    if (length(inbound.include_interface) && length(inbound.exclude_interface))
-      die('include_interface 和 exclude_interface 不能同时使用');
-    const mac = tun_mac_filter(inbound);
-    if (mac) inbound[mac.key] = mac.addresses;
-    if (inbound.auto_route && length(users))
-      inbound.exclude_uid = uniq([ ...array(inbound.exclude_uid), ...users ]);
-  }
-  if (inbound.type == 'tproxy') {
-    tproxy = true;
-    config.route.default_mark = +uci.get('hako', 'firewall', 'output_mark');
-  }
+  if (inbound.type != 'tun') continue;
+  if (length(inbound.include_interface) && length(inbound.exclude_interface))
+    die('include_interface 和 exclude_interface 不能同时使用');
+  const mac = tun_mac_filter(inbound);
+  if (mac) inbound[mac.key] = mac.addresses;
+  if (inbound.auto_route && length(users))
+    inbound.exclude_uid = uniq([ ...array(inbound.exclude_uid), ...users ]);
 }
-if (tun && tproxy) die('TUN 和 TProxy 只能启用一个');
+
+// The gateway and loopback DNS redirects need a local destination. Only
+// materialize it in the running TUN configuration, never in a user's file.
+const tun = tun_route(config);
+if (tun && tun.dns_mode != 'disabled' && !hasDnsListener)
+  push(config.inbounds, { type: 'direct', tag: 'dns-in', listen: '::', listen_port: 1053 });
 
 function bool(value) {
   return value in [ '1', 'true', 'yes', 'on' ];

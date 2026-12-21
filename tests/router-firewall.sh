@@ -9,6 +9,18 @@ trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/.uci" "$tmp/lib"
 ln -s "$src" "$tmp/lib/hako"
 cp "$root/hako/files/hako.conf" "$tmp/hako"
+cat > "$tmp/network" <<'EOF'
+config interface 'lan'
+  option device 'br-lan'
+config interface 'vpn'
+  option device 'vpn-extra'
+EOF
+cat > "$tmp/firewall" <<'EOF'
+config zone
+  option name 'lan'
+  list network 'lan'
+  list network 'vpn'
+EOF
 export HAKO_ROOT="$tmp/data" HAKO_TEMPLATE_DIR="$root/hako/files/template"
 export HAKO_CONFDIR="$tmp" HAKO_SAVEDIR="$tmp/.uci" HAKO_PASSWD="$root/tests/passwd" HAKO_GROUP="$tmp/group"
 echo 'test:x:751:' > "$tmp/group"
@@ -29,10 +41,6 @@ tun() {
     }
   ' "$@"
 }
-mode() {
-  config set "hako.@extension[0].enabled=$1"
-  config set "hako.@extension[1].enabled=$2"
-}
 render() {
   config commit hako
   ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > "$tmp/config.json"
@@ -42,7 +50,7 @@ render() {
 require_rule() { grep -Fq "$1" "$tmp/rules" || { echo "missing: $1"; exit 1; }; }
 reject_rule() { if grep -Fq "$1" "$tmp/rules"; then echo "unexpected: $1"; exit 1; fi; }
 excluded=$(tun read route_exclude_address)
-test "$excluded" = "$(config get hako.firewall.bypass_address) $(config get hako.firewall.bypass_address6)"
+test -z "$(config -q get hako.firewall || :)"
 test "$(echo "$excluded" | wc -w)" -eq 11
 test -z "$(tun read route_exclude_address_set || :)"
 config add_list hako.router.bypass_group=test
@@ -50,51 +58,53 @@ config add_list hako.router.bypass_user=1234
 if [ -d /sys/fs/cgroup/services/dnsmasq ]; then
   config add_list hako.router.bypass_service=dnsmasq
 fi
-for mode in tun tproxy; do
-  if [ "$mode" = tproxy ]; then
-    mode 0 1
-  fi
-  for traffic in 0 1; do
-    for dns in 0 1; do
-      config set hako.router.proxy="$traffic"
-      config set hako.router.dns="$dns"
-      render
-      require_rule 'iifname @lan'
-      require_rule 'th dport 53 redirect to :1053'
-      if [ "$dns" = 1 ]; then require_rule 'chain nat_output'; else reject_rule 'chain nat_output'; fi
-      if [ "$mode" = tun ] || [ "$traffic" = 1 ] || [ "$dns" = 1 ]; then
-        require_rule 'meta skuid { 453, 1234 }'
-        require_rule 'meta skgid { 751 }'
-        if [ -d /sys/fs/cgroup/services/dnsmasq ]; then require_rule 'socket cgroupv2 level 2 "services/dnsmasq"'; fi
-      fi
-      if [ "$mode" = tproxy ]; then
-        require_rule 'chain prerouting'
-        if [ "$traffic" = 1 ]; then require_rule 'chain output {'; else reject_rule 'chain output {'; fi
-      else
-        require_rule 'hook output priority mangle - 1'
-        if [ "$dns" = 0 ]; then require_rule 'th dport 53 counter meta mark set 0x2024'; else reject_rule 'th dport 53 counter meta mark set 0x2024'; fi
-        if [ "$traffic" = 0 ]; then
-          require_rule 'ipv6-icmp } counter meta mark set 0x2024'
-          if [ "$dns" = 1 ]; then require_rule 'th dport 53 return'; fi
-        else
-          reject_rule 'ipv6-icmp } counter meta mark set 0x2024'
-        fi
-        test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" tun_exclude_uids | xargs)" = "453 1234"
-      fi
-      echo "ok $mode proxy=$traffic dns=$dns"
-    done
+for traffic in 0 1; do
+  for dns in 0 1; do
+    config set hako.router.proxy="$traffic"
+    config set hako.router.dns="$dns"
+    render
+    require_rule 'iifname @lan'
+    reject_rule 'vpn-extra'
+    require_rule 'th dport 53 redirect to :1053'
+    if [ "$dns" = 1 ]; then require_rule 'chain nat_output'; else reject_rule 'chain nat_output'; fi
+    require_rule 'meta skuid { 453, 1234 }'
+    require_rule 'meta skgid { 751 }'
+    if [ -d /sys/fs/cgroup/services/dnsmasq ]; then require_rule 'socket cgroupv2 level 2 "services/dnsmasq"'; fi
+    require_rule 'hook output priority mangle - 1'
+    if [ "$dns" = 0 ]; then require_rule 'th dport 53 counter meta mark set 0x2024'; else reject_rule 'th dport 53 counter meta mark set 0x2024'; fi
+    if [ "$traffic" = 0 ]; then
+      require_rule 'ipv6-icmp } counter meta mark set 0x2024'
+      if [ "$dns" = 1 ]; then require_rule 'th dport 53 return'; fi
+    else
+      reject_rule 'ipv6-icmp } counter meta mark set 0x2024'
+    fi
+    test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" tun_exclude_uids | xargs)" = "453 1234"
+    test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" firewall_listeners)" = "tcp:1053 udp:1053"
+    echo "ok tun proxy=$traffic dns=$dns"
   done
 done
+
+# Legacy firewall settings are backed up once, never imported into TUN.
+config set hako.main.config_version=9
+config set hako.firewall=hako
+config set hako.firewall.mark=0x6f62
+config add_list hako.firewall.bypass_address=192.0.2.0/24
+config commit hako
+cp "$tmp/hako" "$tmp/legacy"
+cp "$HAKO_ROOT/sing-box.json" "$tmp/device-before.json"
+ucode -L "$tmp/lib/*.uc" "$src/native-migrate.uc"
+cmp "$tmp/legacy" "$HAKO_ROOT/backup-v9/hako"
+cmp "$tmp/device-before.json" "$HAKO_ROOT/sing-box.json"
+test -z "$(config -q get hako.firewall || :)"
+echo 'ok retired TProxy settings'
 config delete hako.router.bypass_user
 config delete hako.router.bypass_group
 config -q delete hako.router.bypass_service || :
-config set hako.firewall.ipv6=0
 render
 reject_rule 'meta skuid'
 reject_rule 'meta skgid'
 reject_rule 'socket cgroupv2'
-require_rule 'chain output_ipv6'
-mode 1 0
+reject_rule 'chain output_ipv6'
 tun add exclude_uid "321"
 render
 test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" tun_exclude_uids)" = 321
@@ -115,20 +125,23 @@ cat > "$tmp/firewall" <<'EOF'
 config zone
   option name 'lan'
   list network 'testlan'
+  list network 'testguest'
+config zone
+  option name 'vpn'
+  option input 'ACCEPT'
   list network 'testvpn'
 config zone
   option name 'wan'
   list network 'testuplink'
 EOF
-config delete hako.firewall.interface
-config add_list hako.firewall.interface=testlan
-config add_list hako.firewall.interface=testguest
 config set hako.router.proxy=1
 config set hako.router.dns=1
 tun delete address
 tun add address "172.19.0.1/30"
 render
 require_rule 'elements = { "br-test", "br-guest" }'
+require_rule 'ip6 daddr != @tun_excluded6 reject'
+require_rule 'ip6 daddr @tun_excluded6 return'
 require_rule 'chain output_ipv6'
 require_rule 'chain nat_output'
 
@@ -168,17 +181,9 @@ render
 reject_rule 'chain dstnat'
 reject_rule 'chain forward_ipv6'
 
-mode 0 1
-render
-require_rule 'elements = { "br-test", "br-guest" }'
-require_rule 'chain nat_output'
-require_rule 'chain forward_ipv6'
-require_rule 'chain output_ipv6'
-echo "ok TUN device selection, local switches, IPv6 and TProxy isolation"
+echo 'ok TUN device selection, local switches and IPv6'
 
-# Both LAN protections follow the same source MAC filter, independently
-# of local output. Keep the selected devices when switching to TProxy.
-mode 1 0
+# Both LAN protections follow the same source MAC filter.
 tun delete exclude_interface
 tun add include_interface "br-test"
 tun add include_interface "lo"
@@ -208,10 +213,6 @@ tun delete include_mac_address
 render
 require_rule 'elements = { 02:11:22:33:44:cc }'
 check_mac 'ether saddr @tun_macs return'
-mode 0 1
-render
-reject_rule 'tun_macs'
-mode 1 0
 tun add exclude_mac_address "invalid"
 config commit hako
 if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
@@ -222,4 +223,4 @@ grep -Fq 'invalid MAC address' "$tmp/conflict"
 tun delete exclude_mac_address
 render
 reject_rule 'tun_macs'
-echo "ok TUN MAC scope, validation, local output and TProxy isolation"
+echo "ok TUN MAC scope, validation and local output"

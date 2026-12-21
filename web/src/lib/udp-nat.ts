@@ -38,13 +38,18 @@ export function udpNatErrors(value: UdpNatValues) {
 }
 
 // Empty options remove previous overrides when the user restores defaults.
-export function udpNatOptions(value: UdpNatValues) {
+export function udpNatOptions(value: UdpNatValues, previous?: UdpNatValues) {
   const timeout = value.udp_timeout.trim()
   const max = value.udp_nat_max.trim()
-  return {
+  const options = {
     udp_timeout: !timeout || Number(timeout) === DEFAULT_TIMEOUT ? '' : `${timeout}s`,
     udp_mapping: value.udp_mapping === DEFAULT_BEHAVIOR ? '' : value.udp_mapping,
     udp_filtering: value.udp_filtering === DEFAULT_BEHAVIOR ? '' : value.udp_filtering,
     udp_nat_max: Number(max) === 0 ? '' : max.replace(/^0+/, ''),
   }
+  // Preserve native units and explicitly configured defaults on other tabs.
+  if (!previous) return options
+  return Object.fromEntries((Object.keys(options) as (keyof UdpNatValues)[])
+    .filter(key => value[key] !== previous[key])
+    .map(key => [key, options[key]]))
 }

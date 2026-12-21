@@ -8,6 +8,7 @@ import { current_profile, valid_name, subscription_file, SUBSCRIPTION_DIR } from
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
   load_document, read_items, save_extras, seed, set_profile, fingerprint } from 'hako.native';
 import { change } from 'hako.editor';
+import { tun_route } from 'hako.config';
 
 const action = ARGV[0], name = ARGV[1], id = ARGV[2], work = ARGV[3];
 const app = getenv('HAKO_APP') || '/usr/share/hako';
@@ -55,7 +56,7 @@ function preflight() {
       system(`/usr/bin/sing-box check -c ${path} -D ${running} >${work}/error 2>&1`))
     die(trim(replace(readfile(work + '/error') ?? '', regexp('\x1b\\[[0-9;]*m', 'g'), '')) || '内核检查失败');
   const candidate = load_document(path);
-  if (length(filter(candidate.inbounds ?? [], (v) => v.type == 'tproxy' || v.tag == 'dns-in'))) {
+  if (tun_route(candidate)) {
     for (let pkg in [ 'network', 'firewall' ])
       if (stat(conf + '/' + pkg)) replace_file(work + '/' + pkg, readfile(conf + '/' + pkg));
     if (system(`${env} ucode ${app}/ucode/firewall.uc ${path} > ${work}/next.nft 2>${work}/error`) ||
@@ -169,11 +170,11 @@ function main() {
     for (let item in local) {
       if (item.kind != 'inbound') continue;
       const previous = filter(current, (v) => v.kind == 'inbound' && v.value.type == item.value.type);
-      if (item.value.type in [ 'tun', 'tproxy' ] && length(previous) == 1) {
+      if (item.value.type == 'tun' && length(previous) == 1) {
         item.id = item.value.type;
         item.extra = previous[0].extra;
       }
-      if (item.value.tag == 'dns-in') item.id = 'dns_in';
+      if (item.value.type == 'tun' && !length(previous)) item.id = 'tun';
     }
     save_extras(uci, '@device', local);
     outputs[DEVICE_FILE] = siteText;

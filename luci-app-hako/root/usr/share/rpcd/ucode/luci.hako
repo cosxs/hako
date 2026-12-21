@@ -5,7 +5,7 @@ import { connect } from 'ubus';
 import * as socket from 'socket';
 import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
-import { dns_inbound, tproxy_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
+import { dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
 import { valid_name, subscription_file } from 'hako.profile';
 import { PROFILES, TEMPLATES, DEVICE_FILE, profile_file, load_document, seed, GROUPS, fingerprint } from 'hako.native';
 import { forms } from 'hako.forms';
@@ -271,7 +271,7 @@ function private_ipv4(address) {
 }
 
 // the mark of the connections of sing-box itself, which the firewall and the
-// routes of the tun leave alone: route.default_mark with tproxy, the output
+// routes of the tun leave alone: an explicit route.default_mark or the output
 // mark of auto_redirect with a tun
 function own_mark(config) {
   if (config?.route?.default_mark > 0)
@@ -572,7 +572,7 @@ const methods = {
       const config = load_json(RUN_CONFIG);
       const api = clash_api(config);
       // Router switches and group/service exceptions can change only nftables.
-      const firewall = dns_inbound(config) || tproxy_inbound(config);
+      const firewall = tun_route(config);
       const rules = firewall ? command_output(`ucode /usr/share/hako/ucode/firewall.uc ${RUN_CONFIG} 2>/dev/null`) : null;
 
       return {

@@ -177,10 +177,7 @@ function seed(uci, owner, doc) {
       item.id = lc(v.tag);
       if (item.id in [ 'direct', 'global' ]) item.extra.hidden = '1';
     }
-    if (k == 'inbound') {
-      item.id = v.tag == 'dns-in' ? 'dns_in' : v.type;
-      if (item.id in [ 'tproxy', 'mixed' ]) item.extra.enabled = '0';
-    }
+    if (k == 'inbound' && v.type == 'tun') item.id = 'tun';
   }
   save_extras(uci, owner, items);
   return items;

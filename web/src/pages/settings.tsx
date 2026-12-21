@@ -18,7 +18,7 @@ import { SingBoxSection } from '@/pages/sing-box'
 
 const URL_PATTERN = /^https?:\/\/\S+$/
 
-// The settings of Hako itself: sing-box, the router and latency tests.
+// Hako settings shared by all profiles.
 export function SettingsPage() {
   const settingsResult = useQuery(settingsQuery)
   const error = settingsResult.error?.message
@@ -94,7 +94,7 @@ function SettingsForm({ settings: { routerExcluded, ...settings } }: { settings:
   const queryClient = useQueryClient()
 
   const save = useMutation({
-    mutationFn: (values: Settings) => untilApplied(() => saveSettings(values)),
+    mutationFn: (values: Settings) => untilApplied(() => saveSettings(values, settings)),
     onSuccess: ({ effect }) => {
       effectToast('已保存设置', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -150,7 +150,7 @@ function SettingsForm({ settings: { routerExcluded, ...settings } }: { settings:
           {(field) => <SwitchRow id="settings-router-dns" label="接管 DNS" disabled={routerExcluded} checked={!routerExcluded && field.state.value} onCheckedChange={field.handleChange} />}
         </form.Field>
         {routerExcluded && (
-          <p className="py-2.5 text-xs text-muted-foreground">TUN 接管范围未包含本机（lo），重新包含后将恢复原设置。</p>
+          <p className="py-2.5 text-xs text-muted-foreground">当前 TUN 未接管本机流量。恢复接管后将沿用原设置。</p>
         )}
         {bypass('bypassUsers', '用户', accounts(options?.users))}
         {bypass('bypassGroups', '用户组', accounts(options?.groups))}

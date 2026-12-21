@@ -3,19 +3,21 @@ import { z } from 'zod'
 // All listeners expose the same sing-box fields, regardless of service type.
 export function listenValues(fields: Record<string, unknown>) {
   const text = (name: string) => String(fields[name] ?? '')
+  // API fields come from JSON; inbound rows use the form adapter's 1/0 flags.
+  const enabled = (name: string) => fields[name] === true || fields[name] === '1'
   return {
     listen: text('listen') || '127.0.0.1',
     listen_port: text('listen_port'),
     bind_interface: text('bind_interface'),
     routing_mark: text('routing_mark'),
-    reuse_addr: fields.reuse_addr === true,
+    reuse_addr: enabled('reuse_addr'),
     netns: text('netns'),
-    tcp_fast_open: fields.tcp_fast_open === true,
-    tcp_multi_path: fields.tcp_multi_path === true,
-    disable_tcp_keep_alive: fields.disable_tcp_keep_alive === true,
+    tcp_fast_open: enabled('tcp_fast_open'),
+    tcp_multi_path: enabled('tcp_multi_path'),
+    disable_tcp_keep_alive: enabled('disable_tcp_keep_alive'),
     tcp_keep_alive: text('tcp_keep_alive'),
     tcp_keep_alive_interval: text('tcp_keep_alive_interval'),
-    udp_fragment: fields.udp_fragment === true,
+    udp_fragment: enabled('udp_fragment'),
     udp_timeout: text('udp_timeout'),
     detour: text('detour'),
   }

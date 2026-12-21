@@ -14,7 +14,7 @@ define Package/hako
   CATEGORY:=Network
   TITLE:=A minimal sing-box client for OpenWrt
   URL:=https://github.com/cosxs/hako
-  DEPENDS:=firewall4 +ip-full +kmod-tun +kmod-nft-tproxy +kmod-nft-socket +kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop
+  DEPENDS:=firewall4 +ip-full +kmod-tun +kmod-nft-socket +kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop
   PKGARCH:=all
 endef
 

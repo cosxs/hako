@@ -57,13 +57,13 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 ### 1.6 入站 [`inbounds`](https://sing-box.sagernet.org/zh/configuration/inbound/)
 
-**部分实现。** 「接管」与「策略」共用卡片和菜单。上方展示内置 TUN、TProxy 和由 Hako 管理的只读入站，下方管理自定义 Mixed 入站。
+**部分实现。** 「接管」与「策略」共用卡片和菜单。内置入站只有 TUN，可以添加自定义 Mixed 和 TProxy。
 
 | 入站 | 状态 | 说明 |
 | --- | --- | --- |
 | `tun` | 已实现 | 接管方式 TUN：`auto_route` + `auto_redirect`，接口名、地址、MTU、绕过的地址和规则集 |
-| `tproxy` | 已实现 | 接管方式 TProxy，防火墙规则由 Hako 设置（见 2.3） |
-| `direct`（`dns-in`） | 已实现 | DNS 入站，防火墙把局域网的 DNS 查询（包括发给路由器的）重定向到它 |
+| `tproxy` | 已实现 | 「监听字段」单独成页，复用 sing-box API 的监听组件。监听地址、端口、接口、路由标记、命名空间、TCP 参数、UDP 分段和入站转发保存到本机 JSON。`udp_timeout` 仅在「UDP NAT」中编辑。 |
+| `direct`（`dns-in`） | 已实现 | TUN 运行时的内部 DNS 监听，处理网关及本机回环 DNS 请求。 |
 | `mixed` | 已实现 | 支持多个代理端口，分别配置标签、监听地址、端口和认证信息。活动页快捷开关控制第一条 Mixed。 |
 | `redirect` 和其他入站 | 不做 | M1 不做 redirect 接管 |
 
@@ -87,7 +87,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `final`、`find_process`、`find_neighbor`、`dhcp_lease_files`、`default_http_client` | 已实现 | 规则 › 设置。模板默认选择 `Final`，选择「第一个出站」时省略 `final`。`find_process` 和 `find_neighbor` 默认关闭。 |
 | `default_domain_resolver` | 已实现 | 模板默认选择 `local`。服务器下拉框旁的「配置…」复用拨号字段中的 `domain_resolver` 表单。仅选服务器时输出标签，设置附加参数时输出对象。 |
 | `auto_detect_interface` | 已实现 | 生成器总是开启，不在界面上 |
-| `default_mark` | 已实现 | TProxy 时由 Hako 设置为 `firewall.output_mark` |
+| `default_mark` | 已实现 | 原生 JSON 中的值由用户指定。添加 TProxy 不会生成此字段。 |
 | `default_interface`、`default_network_strategy` 等多网卡策略 | 不做 | 设计文档里不列出 |
 | 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作、出站和注释。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新建自定义规则默认排在模式规则之后、尚未改动的国内直连规则之前。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
 | 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑，同一字段的多个值在同一行编辑。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。暂未提供路由 `preferred_by`、Wi-Fi 和移动平台专用条件。 |
@@ -148,11 +148,11 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 内核安装 | 已实现 | 在设置页从 GitHub 安装与 CI 一致的推荐版本，下载后校验 SHA256。也可上传官方 APK，页面显示安装输出 |
 | 查看生成的配置 | 已实现 | 选中配置后点「运行配置…」查看合并结果和生成器的警告。 |
 | 出站模式 | 已实现 | 规则判定 / 全局代理 / 直接连接，在策略页切换 |
-| 透明代理（TUN / TProxy） | 已实现 | 在内置入站卡片菜单中切换接管方式。两者共用绕过地址。TUN 可设接口、地址、MTU 和规则集，TProxy 可设端口、接管 IPv6 和局域网接口。DNS 入站卡片展示只读监听地址，默认端口 1053。 |
-| TProxy 防火墙 | 已实现 | `firewall.uc` 生成 nftables 规则和策略路由；只绕过保留地址，规则集交给 sing-box 匹配 |
+| 透明代理（TUN） | 已实现 | 默认使用 TUN 自动路由和重定向。内置入站支持编辑与启停。 |
+| TProxy 自动接管 | 不做 | 可添加独立的 TProxy 监听。用户自行配置 nftables 和策略路由。 |
 | DNS 接管 | 已实现 | LAN 的普通 DNS 由 sing-box 处理。本机 TCP/UDP 53 端口的接管可单独关闭。 |
-| 路由器自身 | 已实现 | 设置页分别控制本机流量和 DNS。TUN（auto_route + auto_redirect）与 TProxy 共用用户、用户组、服务绕过名单。默认绕过 dnsmasq 用户，服务按 procd cgroup v2 匹配。 |
-| IPv6 接管 | 已实现 | 默认双栈：设备模板的 TUN 带 `fdfe:dcba:9876::1/126`，`firewall.ipv6` 为 1。TUN 地址里有 IPv6 地址即接管 IPv6，TProxy 看「接管 IPv6」开关；不接管时防火墙拒绝局域网和路由器本机发往外网的 IPv6 连接（放过绕过地址、链路本地和组播、sing-box 自己和本机绕过名单中的连接），设备立即退回 IPv4，不会绕过 sing-box。和 DNS 解析策略互不影响 |
+| 路由器自身 | 已实现 | TUN 下分别控制本机流量和 DNS，支持绕过用户、用户组和服务。默认绕过 dnsmasq 用户。 |
+| IPv6 接管 | 已实现 | TUN 默认双栈，按入站地址决定接管范围。IPv6 防泄露尊重原生排除网段。 |
 | 访问控制（按设备 IP 或 MAC 设黑名单或白名单） | 部分实现 | TUN 支持按源 MAC 地址包含或排除设备，联动网关 DNS 和 IPv6 防泄露规则。支持搜索已发现的设备及手动添加 MAC 地址。按来源 IP 限制接管和 TProxy 设备过滤暂未实现。 |
 | 订阅 | 已实现 | 每个策略组用 policy_path 引入订阅，支持手动更新和每小时检查定时更新 |
 | 配置文件（多份配置） | 已实现 | 配置文件页新建、切换、删除、重命名、导出、导入 |
@@ -168,7 +168,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | --- | --- | --- |
 | 登录 | 已实现 | 沿用 LuCI 的登录：LuCI「服务 › Hako」把 LuCI 的会话交给界面再打开它；没有会话或会话失效时回 LuCI 登录，登录后回到原来的页面；没有退出 |
 | 活动 | 部分实现 | 参照 Surge：最近事件、代理端口开关；网络、配置、出站模式、外部 IP；延迟（当前节点、网关、DNS）；上传和下载速度及曲线（页面打开后的）；活动连接、设备、路由器自身、DHCP 设备；运行状态和启停、出站模式切换；sing-box 不能启动时提示并链接到设置。缺按天和按月的流量统计、直连和代理分开计、按设备、域名、策略排行（需要常驻采集进程） |
-| 接管 | 已实现 | 点击或右键点击卡片打开操作菜单。启用 TUN 或 TProxy 会停用另一项，两者分别设置 UDP NAT。Mixed 支持新增、编辑、启停和删除。DNS 入站只读。 |
+| 接管 | 已实现 | 内置 TUN 和自定义监听独立启停。Mixed 与 TProxy 支持新增、编辑和删除。 |
 | 策略 | 已实现 | 节点、策略组（含订阅）、延迟测试、出站模式切换 |
 | 规则 | 已实现 | 规则、规则集、设置三个标签 |
 | 内核设置 | 部分实现 | 日志、DNS、NTP、HTTP 客户端、sing-box API、实验性六个标签；缺口见第 1 节 |

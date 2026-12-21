@@ -2,7 +2,7 @@
   "luci-app-hako": {
     "description": "Grant access to Hako",
     "read": {
-      "uci": [ "hako", "network" ],
+      "uci": [ "hako" ],
       "ubus": {
         "luci.hako": [ "status", "router_options", "outbounds", "applied", "core_latest", "core_install_status", "log_read", "profiles", "config_read", "profile_view", "profile_export", "dns_rule_defaults", "route_rule_defaults", "group_state", "overview", "latency", "external_ip", "events" ]
       }

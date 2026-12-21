@@ -29,6 +29,59 @@ grep -q '18s' "$file"
 if grep -q '18s' "$HAKO_ROOT/profiles/other.json"; then exit 1; fi
 manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"mtu":"1420"}}]}'
 grep -q '1420' "$HAKO_ROOT/sing-box.json"
+ucode -e '
+  const doc=json(require("fs").readfile(getenv("HAKO_ROOT") + "/sing-box.json"));
+  if (length(doc.inbounds) != 1 || doc.inbounds[0].type != "tun") die("factory listeners");
+'
+manage edit default profile '{"ops":[{"action":"add","kind":"inbound","id":"custom_1","values":{"type":"tproxy","tag":"tproxy-in","enabled":"0","listen":"::","listen_port":"7893"}}]}'
+for network in tcp udp ''; do
+  manage edit default profile "{\"ops\":[{\"action\":\"set\",\"id\":\"custom_1\",\"values\":{\"network\":\"$network\"}}]}"
+  ucode -e '
+    const fs = require("fs"), doc = json(fs.readfile(ARGV[0]));
+    const proxy = filter(doc.inbounds, (i) => i.type == "tproxy")[0];
+    if (ARGV[1] ? proxy.network !== ARGV[1] : exists(proxy, "network")) die("unexpected network");
+  ' "$HAKO_ROOT/sing-box.json" "$network"
+  if grep -q 'tproxy-in' "$wd/config.json"; then exit 1; fi
+done
+echo 'ok   TProxy network stored on device, omitted for both, no mode switch'
+# Listener and UDP NAT share the TProxy object but edit disjoint fields.
+manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"network":"udp","udp_timeout":"6m"}}]}'
+manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"listen":"127.0.0.1","listen_port":"17993","bind_interface":"lo","routing_mark":"0x23","reuse_addr":"1","netns":"test","tcp_fast_open":"1","tcp_multi_path":"1","disable_tcp_keep_alive":"1","tcp_keep_alive":"30s","tcp_keep_alive_interval":"10s","udp_fragment":"1","detour":"mixed-in"}}]}'
+ucode -e '
+  const fs = require("fs");
+  const doc = json(fs.readfile(getenv("HAKO_ROOT") + "/sing-box.json"));
+  const t = filter(doc.inbounds, (i) => i.type == "tproxy")[0];
+  if (t.listen !== "127.0.0.1" || t.listen_port !== 17993 || t.bind_interface !== "lo" ||
+      t.routing_mark !== "0x23" || t.netns !== "test" || t.detour !== "mixed-in" ||
+      t.tcp_keep_alive !== "30s" || t.tcp_keep_alive_interval !== "10s" ||
+      t.network !== "udp" || t.udp_timeout !== "6m") die("listener fields");
+  for (let k in ["reuse_addr","tcp_fast_open","tcp_multi_path","disable_tcp_keep_alive","udp_fragment"])
+    if (t[k] !== true) die(k);
+'
+manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"listen":"::","listen_port":"7893","bind_interface":"","routing_mark":"35","reuse_addr":"","netns":"","tcp_fast_open":"","tcp_multi_path":"","disable_tcp_keep_alive":"","tcp_keep_alive":"","tcp_keep_alive_interval":"","udp_fragment":"","detour":""}}]}'
+ucode -e '
+  const doc = json(require("fs").readfile(getenv("HAKO_ROOT") + "/sing-box.json"));
+  const t = filter(doc.inbounds, (i) => i.type == "tproxy")[0];
+  if (t.routing_mark !== 35 || t.udp_timeout !== "6m" || t.network !== "udp" ||
+      length(keys(t)) != 7) die("clearing listener overrides");
+'
+manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"network":"","routing_mark":"","udp_timeout":""}}]}'
+echo 'ok   TProxy listener types, clearing, network and UDP NAT isolation'
+manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"enabled":"1"}}]}'
+grep -q 'tproxy-in' "$wd/config.json"
+grep -q 'tun-in' "$wd/config.json"
+grep -q 'dns-in' "$wd/config.json"
+test -f "$wd/next.nft"
+if grep -q 'tproxy' "$wd/next.nft"; then exit 1; fi
+manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"enabled":"0"}}]}'
+grep -q 'tproxy-in' "$wd/config.json"
+if grep -Eq 'dns-in|tun-in|default_mark' "$wd/config.json"; then exit 1; fi
+test ! -e "$wd/next.nft"
+test -z "$(ucode "$HAKO_APP/ucode/inspect.uc" "$wd/config.json" firewall_listeners)"
+manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"enabled":"1"}},{"action":"delete","id":"custom_1"}]}'
+test -f "$wd/next.nft"
+if grep -q 'tproxy-in' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
+echo 'ok   custom TProxy has no automatic takeover or impact on TUN'
 manage copy copied profile '{"source":"default","title":"本地副本"}'
 cmp "$file" "$HAKO_ROOT/profiles/copied.json"
 manage use copied profile '{}'

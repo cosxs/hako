@@ -33,9 +33,9 @@
 | 节点 | 手动添加、编辑、删除。支持 Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell（v4/v5、v6）、SSH、SOCKS、HTTP；全部 12 种协议共用节点编辑器和拨号字段表单；Hysteria v1、ShadowTLS（只是给其他节点包一层 TLS 的前置，不单独使用；订阅里的 ShadowTLS 节点照常保留，订阅策略不会把它加入）、WireGuard（sing-box 1.11 起只能作为 endpoint）、Tor（需另装 tor）、bridge（三层转发）不做；订阅里的 WireGuard 等 endpoint 节点照常使用 |
 | 策略组 | 手动选择或自动测速。支持手动排序、展开其他组、包含本地代理、引入订阅、正则筛选和隐藏策略组。 |
 | 出站模式 | 规则判定 / 全局代理 / 直接连接，运行时切换；全局模式下已接管的连接按 Global 规则分流，保留用户的绕过设置 |
-| 透明代理 | 一个总开关，接管局域网和路由器自身的流量。接管方式二选一：TUN（sing-box 的 `auto_route` + `auto_redirect`，规则由 sing-box 设置）或 TProxy（Hako 设置 nft 规则和策略路由）；局域网设备和路由器自身的 DNS 由 sing-box 应答，本地域名交还 dnsmasq，dnsmasq 的配置不改动；默认只接管 IPv4，可开启 IPv6 接管 |
+| 透明代理 | 只内置 TUN，默认开启 auto_route 和 auto_redirect。自定义 TProxy 由用户管理转发规则。 |
 | 访问控制 | 按设备（IP 或 MAC）设置黑名单或白名单 |
-| 绕过与分流 | 局域网和保留地址绕过。公网地址查询先返回 FakeIP，连接时按域名匹配 `geosite-cn`，已知的真实地址按 `geoip-cn` 匹配。规则模式下两者命中均直连，其余走 Final。 |
+| 绕过与分流 | TUN 使用原生排除网段。TProxy 由用户在路由规则中指定哪些网段直连。公网地址查询先返回 FakeIP，连接时按域名匹配 `geosite-cn`，已知的真实地址按 `geoip-cn` 匹配。规则模式下两者命中均直连，其余走 Final。 |
 | 订阅 | 每个策略组可填写一个订阅地址，支持手动和定时更新，以及通过其他策略组复用节点。 |
 | 配置文件 | 创建、导入、本地与远程配置、复制、编辑、导出、查看运行配置和切换。使用中不可删除。 |
 | 日志 | 日志设置在页面上方：自动清理（默认开启）、保留天数（默认 7 天）、内核日志级别；下方插件日志和内核日志分两个标签，只显示当天的日志并自动刷新，「清空」只清空显示、不删除文件；后台按天保存，每天零点轮转 |
@@ -48,7 +48,7 @@
 
 ### 3.1 配置
 
-存储版本 9 采用两份原生 JSON 和一份插件设置。文件目录与导入导出说明见 [README](../README.md#配置文件)。
+存储版本 10 采用两份原生 JSON 和一份插件设置。文件目录与导入导出说明见 [README](../README.md#配置文件)。
 
 | 来源 | 管理范围 |
 | --- | --- |
@@ -478,7 +478,7 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 1. 读取用户的原始配置，按 UCI 中的停用状态过滤条目，保持其余数组顺序。
 2. 展开 3.1.1 的策略组成员和订阅节点。订阅中的路由、DNS 与入站不会引入本机。
 3. 本机日志与入站整体覆盖。API 服务按类型替换，其他服务保留。只覆盖 experimental 下的 clash_api 和 cache_file，以及 route.auto_detect_interface。其余部分保留原生配置。
-4. TUN 模式下将本机绕过用户解析为 UID 并与显式排除项去重。TProxy 模式使用设备的出口标记。
+4. TUN 自动路由时将本机绕过用户解析为 UID 并与显式排除项去重。保留原始文件中的 route.default_mark。
 5. 在私有目录检查合并结果，已安装内核时执行 sing-box check，接管规则用 nft -c 检查。通过后替换文件并重载当前配置。重载异常时恢复原文件并重新加载。
 
 ### 3.3.1 日志
@@ -495,12 +495,14 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 
 1. **连接**：
    - **TUN**：`auto_route` + `auto_redirect` 接管局域网设备和路由器自身的流量，规则由 sing-box 设置。默认仅配置 `route_exclude_address` 中的 11 个地址段，`route_exclude_address_set` 留空。默认配置通过路由规则将 `geosite-cn` 和 `geoip-cn` 匹配的连接送往 Direct。
-   - **TProxy**：Hako 用 `firewall.uc` 生成 `inet hako` 表：局域网接口进来的 TCP/UDP 打上 `mark` 交给 TProxy 端口；路由器自身的流量在 output 打标记后经策略路由（`local default dev lo`）回到本机再交给 TProxy；sing-box 自己的连接带 `output_mark`，不被接管；保留地址在 nft 集合中直接绕过。规则集不在防火墙层绕过（sing-box 不管 TProxy 的防火墙，远程规则集也只在 sing-box 的缓存里）：国内 IP 进入 sing-box 后由路由规则直连。DNS：局域网和已开启本机 DNS 接管的 53 端口查询重定向到 `dns-in`，本机绕过名单中的请求除外；路由器自己的查询重定向到回环地址后源地址仍是 WAN 地址，sing-box 监听全部地址、会从该地址应答，与重定向对不上，所以在 postrouting 把它们的源地址改为 `127.0.0.1` / `::1`。fw4 重启不受影响。是否设置、TProxy 和 DNS 端口、sing-box 自己的标记都取自 sing-box 正在运行的配置：新配置没通过检查、继续运行旧配置时，规则与旧配置一致。
+   - **TProxy 监听字段**与 sing-box API 复用同一组件。接管页单独展示「监听字段」，`detour` 填写入站标签。`routing_mark` 支持十进制整数及十六进制字符串。`udp_timeout` 只在「UDP NAT」中以秒编辑。
+   - **自定义 TProxy** 的 `network` 可选择全部、TCP 或 UDP。新建入站默认停用。Hako 不安装 TProxy 转发规则、策略路由或指定出口标记。启用 TProxy 不会关闭 TUN。
+   - TUN 开启自动路由时，Hako 在运行配置中提供内部 DNS 入站 `dns-in`（默认端口 1053），用 `inet hako` 补充网关和本机回环 DNS 的接管、路由器自身流量控制及 IPv6 保护。
    - **随 sing-box 存亡**：procd 运行的是 `run.sh`，它在 sing-box 启动后设置规则，sing-box 一退出（崩溃或停止）立即删除，procd 重启 sing-box 时再设置。sing-box 反复崩溃、procd 放弃重启时，规则已经删除，流量直连，不会断网。
    - **TUN 也一样**：sing-box 正常退出时会自己撤掉 TUN 的规则，但崩溃或被杀时会留下 `inet sing-box` 表和策略路由，让路由器断网。`run.sh` 在 sing-box 启动前和退出后清理这些残留：路由表、优先级和标记取自运行配置的 TUN 入站（没写的用 sing-box 的默认值），逐条删除能对上的规则（规则优先级起的 4 个优先级里带这些标记、查这张表、`goto` 或 `nop` 的；回退优先级里查这张表的；优先级 1 上 `auto_redirect` 为重定向路由加的、查一张随机编号路由表的那条），不按优先级整个清空，别人的规则不受影响。
-   - **IPv6 接管**（接管页的 IPv6 开关）：TProxy 通过 `firewall.ipv6` 控制，TUN 通过 IPv6 地址控制。接管设置独立于 `dns.strategy`。TUN 配有 IPv6 地址时，sing-box 接管 IPv6 路由和 DNS，手动选择的绕过规则集对其中的 IPv6 地址段也生效。TProxy 通过 `tproxy ip6` 和 `ip -6` 策略路由接管 IPv6，`bypass6` 集合取自 `firewall.bypass_address6`。FakeIP 用 IPv6 地址段 `2001:2::/48`。RealIP 模式下节点需要能访问 IPv6 目标；FakeIP 模式下由节点解析域名，不受影响。
-   - **接口范围**由实际运行的 TUN 入站决定。`include_interface` 和 `exclude_interface` 互斥，均留空时 Hako 的网关 DNS 转发和 IPv6 防泄露规则沿用 `firewall.interface`。排除模式从现有范围去掉选中的设备。包含模式只使用选中的受信任设备，包括已配置的局域网和 OpenWrt 的 LAN 区域或允许输入的区域，过滤 WAN、默认出口和 `lo`。接口变化时通过 hotplug 刷新。TProxy 继续使用自己的局域网接口设置。
-   - 接管页用一个 `route_exclude_address` 列表编辑 IPv4 和 IPv6 地址段。保存时将完整列表写入 TUN，并按地址族分别写入 TProxy 的 `bypass_address` 和 `bypass_address6`。默认路由规则不再强制私有地址直连，仍可在自定义规则中添加 `ip_is_private` 匹配条件。
+   - **IPv6 接管**由 TUN 的 IPv6 地址决定，独立于 DNS 解析策略。只有 IPv4 地址时，Hako 对接管范围内的 IPv6 流量执行防泄露，并保留 TUN 排除网段。
+   - **接口范围**优先沿用 netifd 的 lan 接口，没有该接口时读取 lan 防火墙区域。TUN 的 `include_interface` 和 `exclude_interface` 互斥，显式包含时可添加其他受信任设备，排除 WAN 及默认路由出口。DNS 和 IPv6 保护随接口、MAC 及网络热插拔联动。
+   - TUN 的 `route_exclude_address` 由入站配置管理。可按需添加 `ip_cidr` 或 `ip_is_private` 路由规则。
    - **全局代理模式**下，默认的 `clash_mode Global` 规则优先于国内域名和 IP 直连规则。用户手动设置的 TUN 绕过地址和规则集在所有模式下生效。切换模式时，Hako 写入 `main.mode` 并通过 Clash API 应用选择，保留 `clash_api.default_mode`。只切换模式不会改变 TUN 配置。启动后 `run.sh` 会重新应用已选模式。
 2. **DNS 与连接分流**。默认模板的 DNS 服务器和路由规则相互独立，软件升级保留已有配置。
    - HTTPS 和 SVCB 类型的 DNS 查询返回 `NOTIMP`，避免使用服务记录中的真实地址提示。普通 A 和 AAAA 查询直接返回 FakeIP，TTL 为 30 秒。PTR、TXT、MX 等其余查询使用第一台服务器 `local`，上游由系统 DNS 配置决定。
@@ -509,14 +511,14 @@ config route_rule                  # 匹配已经知道的国内真实 IP
    - FakeIP 卡片只配置服务器和地址段。需要真实 IP 的例外可在 FakeIP 规则前添加。旧配置仍支持 `evaluate`、`match_response` 和 `respond`。
 3. **路由器自身**。在「设置」页分别控制普通流量和 TCP/UDP 53 端口查询，默认均开启。两项都只作用于本机发起的连接，局域网接管不变。DoH、DoT、DoQ 按普通流量处理。仅启用本机 DNS 接管时，请注意未被接管的本机连接无法直接使用 FakeIP。
    - 用户、用户组、服务三份名单取并集。用户和组按套接字的 UID、GID 匹配，服务按 `services/<服务名>` 的 cgroup v2 匹配。配置了服务时才监听 procd 通知，在服务启动或停止后刷新规则。
-   - TUN 使用 `auto_route` 和 `auto_redirect`。Hako 在 sing-box 的 output 链之前给应绕过的本机包设置 TUN 输出标记，绕过用户同时并入 `exclude_uid`，并在回退路由前为这些 UID 添加保护规则。TProxy 在本机输出及 DNS 重定向链中放过名单中的连接。
-   - TUN 包含列表非空且未选 `lo`，或排除列表中选了 `lo` 时，本机流量与 DNS 接管暂停。两个开关显示关闭并禁用，保存其他设置保留原值。重新允许 `lo` 或切换至 TProxy 后恢复原设置。
+   - TUN 使用 `auto_route` 和 `auto_redirect`。Hako 在 sing-box 的 output 链之前给应绕过的本机包设置 TUN 输出标记，绕过用户同时并入 `exclude_uid`，并在回退路由前为这些 UID 添加保护规则。
+   - TUN 包含列表非空且未选 `lo`，或排除列表中选了 `lo` 时，本机流量与 DNS 接管暂停。两个开关显示关闭并禁用，保存其他设置保留原值。重新启用 TUN 并允许 `lo` 后恢复原设置。
    - 默认绕过用户 `dnsmasq`，保留系统 DNS 上游配置，避免 `local` 的查询回到 sing-box。换用其他解析器时请相应调整名单。版本 7 的迁移只在首次创建 `router` 配置段时填入默认值，用户清空后不会自动恢复。
 4. **停止后**：sing-box 撤掉 TUN、路由规则和 nft 表，Hako 撤掉自己的 nft 表，国内网络立即恢复。
 
 ### 3.3.3 升级
 
-`migrate.uc` 负责版本 1 至 8 的历史迁移，随后 `native-migrate.uc` 将旧包转换为 JSON。旧配置先备份，成功写入全部文件并提交版本后再清理旧包。新安装只复制缺失的默认文件。后续升级保留用户数据。
+`migrate.uc` 负责版本 1 至 8 的历史迁移，随后 `native-migrate.uc` 将旧包转换为 JSON。旧配置先备份，成功写入全部文件并提交版本后再清理旧包。新安装只复制缺失的默认文件。后续升级保留用户数据。 存储版本 10 将旧版已经启用或定制过的 TProxy 和 Mixed 保留为自定义入站，清理旧版内置占位项与防火墙设置。旧 TProxy 安装需自行配置转发规则。
 
 ### 3.3.4 订阅更新
 
@@ -541,7 +543,7 @@ rpcd ucode 插件（luci.hako）：状态、内核安装、可选的出站模式
    ├─ sing-box check
    ├─ mode.uc（重载时 sing-box 不重启）← 经 clash API 设置出站模式
    └─ run.sh → sing-box run           ← TUN 接管的规则由 sing-box 设置
-        ├─ firewall.uc（运行的配置有 TProxy 入站时）→ nft -f -   ← 独立的 inet hako 表与策略路由，随 sing-box 退出而删除
+        ├─ firewall.uc（仅 TUN 自动路由）→ 网关 DNS、本机开关和 IPv6 保护
         └─ mode.uc                     ← sing-box 启动后设置出站模式
 ```
 
@@ -557,9 +559,9 @@ hako/
 │       ├── hako.conf           # /etc/config/hako 默认值（设备设置）
 │       ├── template/           # default.json 和 sing-box.json
 │       ├── hako.init
-│       ├── hako.hotplug        # 接口 up 时刷新 TProxy 规则
+│       ├── hako.hotplug        # 接口变化时刷新 TUN 配套规则
 │       ├── hako.uci-defaults   # 旧版本迁移和新安装初始化
-│       ├── run.sh              # procd 运行它，它运行 sing-box 并管理 TProxy 规则
+│       ├── run.sh              # procd 运行它，它运行 sing-box 并管理 TUN 配套规则
 │       ├── common.sh
 │       ├── core-install.sh
 │       ├── subscription.sh     # 下载、检查并替换订阅的内容（subscriptions/<配置标识>/<策略组标识>.json）；cron 每小时执行 due
@@ -583,7 +585,7 @@ hako/
 | 页面 | 内容 |
 | --- | --- |
 | 活动 | 查看状态、网络、延迟、速度、活动连接和最近事件，切换出站模式、启停和重载服务 |
-| 接管 | 与策略页共用卡片。上方为内置入站，TUN 固定在首位，与 TProxy 互斥。`dns-in` 等自动管理的入站带锁只读。下方为自定义入站及添加入口。卡片显示协议、标签、启用状态和接口名或监听地址，点击或右键打开操作菜单。 |
+| 接管 | 上方只有内置 TUN。下方可以创建自定义 Mixed、TProxy 并独立管理标签、启停和删除。 |
 | 策略 | 节点和策略组，见下方「策略页」 |
 | 规则 | 规则、规则集和设置使用独立标签。规则列表支持启停、搜索和拖动排序。新增时选择普通规则或逻辑规则，双击行编辑。两类规则共用匹配条件、反向匹配、注释和动作表单。规则表格分列显示动作和目标。选择 `action` 后展示对应的参数，保存时清除不再适用的字段。普通规则每个字段一行，同一字段的多个值在行内编辑，清空条件表示全部匹配。保存时各字段写入同一个 `route_rule`，由 sing-box 按原生规则匹配。逻辑规则用 `and` 或 `or` 组合独立子规则，允许重复字段和子规则反向匹配。路由与 DNS 共用子规则编辑器，普通子规则支持多个条件，逻辑子规则可继续添加普通或逻辑子规则。各层可独立反向匹配，只有最外层设置动作。逐层点击「完成」更新草稿，点击最外层的「保存」才写入配置。匹配来源地址随 `rule_set` 条件保存，注释只保存在 Hako 中。DNS 和路由共用接口地址条件，`interface_address` 按接口名分组，`default_interface_address` 直接填写地址列表。两者均可混合填写 IPv4、IPv6 和 CIDR 前缀。路由和 DNS 共用进程、用户、网关 MAC 及 DNS 服务器地址和搜索域条件。两个 DNS 映射按已启用的 `local` 标签分组。路由的 `client` 每行一个客户端名称，`network` 可选 `tcp`、`udp` 和 `icmp`，DNS 的 `network` 仅支持 `tcp` 和 `udp`。主表只显示自定义路由规则。点击「内置路由规则」查看四条固定规则。规则集支持远程、本地和内联三种类型。远程和本地的 `format` 默认自动识别，也可选择 `binary` 或 `source`。远程提供 `url`、可选的 `initial_path`、`http_client` 和 `update_interval`（以小时为单位，默认 24，支持小数）。本地提供 `path`。内联在 `type` 和 `tag` 下方展示无头规则表格，可增加、编辑和删除普通规则与逻辑规则。每条普通规则支持多条件，逻辑规则可嵌套 AND / OR，各层均可设置 `invert`。可编辑条件为域名四项、来源和目标 IP 地址段、端口及范围、网络、DNS 查询类型、进程三项与默认接口地址。不提供动作或出站，不引用其他规则集。只有保存规则集时才把完整数组写入 `rules`。DNS 规则和接管页的绕过规则集也引用这里的规则集。设置：按 sing-box 文档顺序列出路由器用得上的 `route` 字段：默认出站 `final`（默认选中 `Final`，选择「第一个出站」时留空）、进程查找 `find_process` 和邻居解析 `find_neighbor`（均默认关闭）、DHCP 租约文件 `dhcp_lease_files`、默认 HTTP 客户端 `default_http_client`（留空时 sing-box 用第一个 HTTP 客户端，空选项据此显示「第一个 HTTP 客户端」；一个都没定义时显示「未定义 HTTP 客户端」，使用远程规则集时需要配置 HTTP 客户端；远程规则集的 `http_client` 和 Hysteria2 realm 的「HTTP 客户端」留空则跟随这里，空选项显示「默认 HTTP 客户端」）、默认域名解析服务器 `default_domain_resolver`（默认 `local`，可选已启用且无绕行的非 FakeIP 服务器）。「配置…」复用拨号字段中 `domain_resolver` 的 `strategy`、`timeout`、`disable_cache`、`disable_optimistic_cache`、`rewrite_ttl` 和 `client_subnet`。仅选择服务器时输出标签，有附加参数时输出包含 `server` 的对象；不列出 `auto_detect_interface`（生成器总是开启）、`default_interface`、多网卡策略（`default_network_strategy`、`default_network_type`、`default_fallback_network_type`、`default_fallback_delay`），以及 Hako 在 TProxy 时自动设置的 `default_mark`（取防火墙的 `output_mark`） |
 | 设备 | 访问控制模式与设备列表 |
@@ -633,7 +635,7 @@ LuCI「服务 → Hako」打开独立的 React 界面。桌面端使用侧边栏
 ## 4. 环境要求
 
 - OpenWrt 25.12（fw4，apk）
-- 依赖：`kmod-tun`、`kmod-nft-queue`（`auto_redirect` 的预匹配用到 nfqueue）、`kmod-nft-tproxy`（TProxy）、`kmod-nft-socket` 和 `ucode-mod-uloop`（服务绕过）、`kmod-inet-diag`、`ca-bundle`、`ip-full`、`ucode-mod-socket`（经 clash API 设置出站模式，界面也用）
+- 依赖：`kmod-tun`、`kmod-nft-queue`（`auto_redirect` 的预匹配用到 nfqueue）、`kmod-nft-socket` 和 `ucode-mod-uloop`（服务绕过）、`kmod-inet-diag`、`ca-bundle`、`ip-full`、`ucode-mod-socket`（经 clash API 设置出站模式，界面也用）
 - sing-box ≥ 1.15.0-beta.3。内核单独安装。系统里已有符合版本的 `/usr/bin/sing-box`（官方包或固件自带）时直接使用，不需要另装；否则由用户在「设置」页从 GitHub 安装与 CI 一致的推荐版本，或上传官方发布页的 `sing-box_*_openwrt_<架构>.apk`。官方构建安装后约占 90 MB 存储。
 - sing-box 包自带的服务（`/etc/init.d/sing-box`）：Hako 自己运行 sing-box。自带服务只是装着、不运行时（未运行，且没有同时开启开机自启和 `sing-box.main.enabled`），Hako 直接使用；自带服务正在运行或会开机运行时，Hako 不启动，活动页提示冲突并提供「由 Hako 接管」，点击后才停止并禁用自带服务、启用并启动 Hako。从 Hako 安装内核属于手动操作，新装包的自带服务会直接禁用。卸载 Hako 后不会自动恢复。
 

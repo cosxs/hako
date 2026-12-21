@@ -1,31 +1,19 @@
 import { queryOptions } from '@tanstack/react-query'
 import { z } from 'zod'
 
+import { listenErrors, listenOptions, listenValues, type ListenErrors, type ListenValues } from '@/lib/listen'
 import { macList, normalizeMac } from '@/lib/mac-addresses'
 import { label, type Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
 import { applying, deleteSection, flag, getConfig, setOptions, writeSection, type ConfigSection } from '@/lib/config'
 import { udpNatErrors, udpNatOptions, udpNatValues } from '@/lib/udp-nat'
 
-// the takeover: settings of the device in the hako package (the tun, tproxy,
-// dns and mixed inbounds, and the firewall of tproxy). The DNS strategy,
-// FakeIP and the DNS servers are those of each profile, under Core settings ›
-// DNS
-
-export type Device = {
-  sections: ConfigSection[]
-  // the interfaces of the network package the LAN may be made of
-  interfaces: string[]
-}
+// The device owns its inbounds. Only TUN manages transparent routing.
+export type Device = { sections: ConfigSection[] }
 
 export const deviceQuery = queryOptions({
   queryKey: ['hako', 'device'],
-  queryFn: async (): Promise<Device> => {
-    const sections = await getConfig('hako')
-    const network = await getConfig('network').catch(() => [])
-    const interfaces = network.filter((section) => section['.type'] === 'interface' && section['.name'] !== 'loopback').map((section) => section['.name'])
-    return { sections, interfaces }
-  },
+  queryFn: async (): Promise<Device> => ({ sections: await getConfig('hako') }),
 })
 
 function text(value: string | string[] | undefined) {
@@ -44,25 +32,28 @@ const isV6 = (address: string) => address.includes(':')
 
 export type InboundType = 'tun' | 'tproxy' | 'mixed'
 export type Inbound = ConfigSection & { type: InboundType }
+export const TPROXY_NETWORKS = { '': '全部', tcp: 'TCP', udp: 'UDP' }
 
-// Hako-managed listeners such as dns-in stay visible and read-only.
+// The native file also accepts a list. Leave network out for both protocols.
+function tproxyNetwork(value: ConfigSection[string] | undefined) {
+  const protocols = [...new Set(list(value))]
+  if (protocols.length === 2 && protocols.includes('tcp') && protocols.includes('udp')) return ''
+  return protocols.join(', ')
+}
+
 export function editableInbound(section: ConfigSection): section is Inbound {
-  if (section['.type'] !== 'inbound' || flag(section.hidden) || section['.name'] === 'dns_in') return false
-  return section.type === 'mixed' || ((section.type === 'tun' || section.type === 'tproxy') && section['.name'] === section.type)
+  if (section['.type'] !== 'inbound' || flag(section.hidden)) return false
+  return section.type === 'mixed' || section.type === 'tproxy' || (section.type === 'tun' && section['.name'] === 'tun')
 }
 
 export function inboundGroups(device: Device) {
-  const rows = device.sections.filter((s) => s['.type'] === 'inbound')
-  const custom = (s: ConfigSection): s is Inbound => editableInbound(s) && s.type === 'mixed'
-  const rank = (s: ConfigSection) => s['.name'] === 'tun' ? 0 : s['.name'] === 'tproxy' ? 1 : 2
-  return {
-    builtin: rows.filter((s) => !custom(s)).sort((a, b) => rank(a) - rank(b)),
-    custom: rows.filter(custom),
-  }
+  const rows = device.sections.filter(s => s['.type'] === 'inbound')
+  const builtin = rows.filter(s => s.type === 'tun' && s['.name'] === 'tun')
+  return { builtin, custom: rows.filter(s => !builtin.includes(s)) }
 }
 
 export function primaryMixed(device: Device) {
-  return inboundGroups(device).custom[0]
+  return inboundGroups(device).custom.find((s): s is Inbound => editableInbound(s) && s.type === 'mixed')
 }
 
 export const inboundEnabled = (section: ConfigSection) => section.enabled !== '0'
@@ -70,39 +61,52 @@ export const inboundEnabled = (section: ConfigSection) => section.enabled !== '0
 // sing-tun skips its output hooks if the interface selection leaves out lo.
 export function routerExcluded(sections: ConfigSection[]) {
   const tun = sectionNamed(sections, 'tun')
-  if (!tun || tun.enabled === '0' || flag(sectionNamed(sections, 'tproxy')?.enabled)) return false
+  if (!tun || !inboundEnabled(tun) || !flag(tun.auto_route)) return true
   const included = list(tun.include_interface)
   return (included.length > 0 && !included.includes('lo')) || list(tun.exclude_interface).includes('lo')
 }
 
-function bypassAddresses(device: Device) {
-  const firewall = sectionNamed(device.sections, 'firewall')
-  return flag(sectionNamed(device.sections, 'tproxy')?.enabled)
-    ? [...list(firewall?.bypass_address), ...list(firewall?.bypass_address6)]
-    : list(sectionNamed(device.sections, 'tun')?.route_exclude_address)
+function inboundListener(section: Inbound | null, port = text(section?.listen_port)) {
+  return listenValues({
+    ...(section?.type === 'tproxy' ? section : {}),
+    listen: text(section?.listen) || '::',
+    listen_port: port,
+    // UDP NAT owns this setting, including legacy integer-second values.
+    udp_timeout: '',
+  })
 }
 
-export function inboundValues(device: Device, section: Inbound | null) {
-  const at = (name: string) => sectionNamed(device.sections, name)
-  const tun = at('tun')
-  const firewall = at('firewall')
+function listenerChanges(section: Inbound | null, listener: ListenValues) {
+  const prev = inboundListener(section)
+  const options = listenOptions(listener)
+  const changes: Record<string, string> = {}
+  for (const key of Object.keys(listener) as (keyof ListenValues)[]) {
+    if (key === 'udp_timeout' || (section && listener[key] === prev[key])) continue
+    changes[key] = options[key] === true ? '1' : String(options[key] ?? '')
+  }
+  return changes
+}
+
+export function inboundValues(device: Device, section: Inbound | null, create: 'mixed' | 'tproxy' = 'mixed') {
+  const type = section?.type ?? create
+  const tun = sectionNamed(device.sections, 'tun')
   const other = device.sections.filter((s) => s['.type'] === 'inbound')
-  let tag = section ? label(section) : 'mixed-in'
+  let tag = section ? label(section) : `${type}-in`
   let listenPort = text(section?.listen_port)
   if (!section) {
-    for (let i = 2; other.some((s) => label(s) === tag); i++) tag = `mixed-in-${i}`
-    let port = 7890
+    for (let i = 2; other.some((s) => label(s) === tag); i++) tag = `${type}-in-${i}`
+    let port = type === 'tproxy' ? 7893 : 7890
     while (other.some((s) => Number(s.listen_port) === port)) port++
     listenPort = String(port)
   }
   return {
+    type,
     tag,
-    listen: text(section?.listen) || '::',
-    listenPort,
+    listener: inboundListener(section, listenPort),
+    network: tproxyNetwork(section?.network),
     username: text(section?.username),
     password: text(section?.password),
     udpNat: udpNatValues(section),
-    ipv6: firewall?.ipv6 === '1',
     tunName: text(tun?.interface_name),
     tunAddress: list(tun?.address),
     tunMtu: text(tun?.mtu),
@@ -116,8 +120,7 @@ export function inboundValues(device: Device, section: Inbound | null) {
     tunExcludeInterface: list(tun?.exclude_interface),
     tunIncludeMac: macList(list(tun?.include_mac_address)),
     tunExcludeMac: macList(list(tun?.exclude_mac_address)),
-    lan: list(firewall?.interface),
-    routeExcludeAddress: bypassAddresses(device),
+    routeExcludeAddress: list(tun?.route_exclude_address),
   }
 }
 
@@ -131,8 +134,6 @@ const cidr6 = z.cidrv6().regex(/\/\d+$/)
 
 // the items of a list as saved: trimmed, the empty ones dropped
 const items = (values: string[]) => values.map((value) => value.trim()).filter(Boolean)
-
-export const validPort = (input: string) => /^\d+$/.test(input.trim()) && Number(input) >= 1 && Number(input) <= 65535
 
 // Interface IPs must be unique. Routes are optional and the same IP can
 // appear with different prefix lengths.
@@ -160,7 +161,7 @@ export function tunAddressErrors(values: string[], field: 'address' | 'route_add
 }
 
 export type InboundValues = ReturnType<typeof inboundValues>
-export type InboundErrors = Partial<Record<keyof InboundValues, string>>
+export type InboundErrors = Partial<Record<Exclude<keyof InboundValues, 'listener'>, string>> & { listener?: ListenErrors }
 
 const listenIp = z.union([z.ipv4(), z.ipv6()])
 
@@ -174,24 +175,23 @@ function overlapping(a: string, b: string) {
 }
 
 export function inboundErrors(device: Device, section: Inbound | null, value: InboundValues): InboundErrors {
-  const type = section?.type ?? 'mixed'
+  const type = value.type
   const errors: InboundErrors = {}
   const others = device.sections.filter((s) => s['.type'] === 'inbound' && s['.name'] !== section?.['.name'])
-  if (type === 'mixed') {
+  if (type !== 'tun') {
     const tag = value.tag.trim()
     if (!tag || /[\r\n]/.test(tag)) errors.tag = '请填写入站标签'
-    else if (others.some((s) => label(s) === tag)) errors.tag = '入站标签已被使用'
-    if (value.username.trim() && !value.password) errors.password = '请填写密码'
-  }
-  if (type !== 'tun') {
-    const listen = value.listen.trim()
-    if (type === 'mixed' && !listenIp.safeParse(listen).success) errors.listen = '请填写 IPv4 或 IPv6 地址'
-    if (!validPort(value.listenPort)) errors.listenPort = '端口范围为 1–65535'
-    else if (!errors.listen) {
-      const conflict = others.find((s) => Number(s.listen_port) === Number(value.listenPort)
-        && (s.enabled !== '0' || !section) && overlapping(listen, text(s.listen) || '::'))
-      if (conflict) errors.listenPort = `监听端口与 ${label(conflict)} 冲突`
+    else if (tag === 'dns-in' || others.some((s) => label(s) === tag)) errors.tag = '入站标签已被使用'
+    if (type === 'mixed' && value.username.trim() && !value.password) errors.password = '请填写密码'
+    const listener = listenErrors(value.listener) ?? {}
+    if (!listener.listen && !listener.listen_port) {
+      const conflict = others.find((s) => Number(s.listen_port) === Number(value.listener.listen_port)
+        && (s.enabled !== '0' || !section) && overlapping(value.listener.listen.trim(), text(s.listen) || '::'))
+      if (Number(value.listener.listen_port) === 1053 && sectionNamed(device.sections, 'tun'))
+        listener.listen_port = '监听端口与 TUN 的 DNS 监听冲突'
+      else if (conflict) listener.listen_port = `监听端口与 ${label(conflict)} 冲突`
     }
+    if (Object.keys(listener).length) errors.listener = listener
   }
   if (type === 'tun') {
     const name = value.tunName.trim()
@@ -205,28 +205,27 @@ export function inboundErrors(device: Device, section: Inbound | null, value: In
       errors.tunExcludeMac = '请清空其中一个 MAC 地址列表'
     for (const key of ['tunIncludeMac', 'tunExcludeMac'] as const)
       if (value[key].some((item) => !normalizeMac(item))) errors[key] = '请移除无效的 MAC 地址'
-  }
-  if (type === 'tproxy' && !value.lan.length) errors.lan = '请选择局域网接口'
-  if (type !== 'mixed') {
     for (const [key, field] of [['tunAddress', 'address'], ['tunRouteAddress', 'route_address'], ['routeExcludeAddress', 'route_exclude_address']] as const) {
-      if (type !== 'tun' && key !== 'routeExcludeAddress') continue
       const error = Object.values(tunAddressErrors(value[key], field))[0]
       if (error) errors[key] = error
     }
-    if (Object.keys(udpNatErrors(value.udpNat)).length) errors.udpNat = '请检查 UDP NAT 字段'
   }
+  if (type === 'tproxy' && !Object.hasOwn(TPROXY_NETWORKS, value.network)) errors.network = '请选择全部、TCP 或 UDP'
+  if (type !== 'mixed' && Object.keys(udpNatErrors(value.udpNat)).length) errors.udpNat = '请检查 UDP NAT 字段'
   return errors
 }
 
 function validate(device: Device, section: Inbound | null, values: InboundValues) {
   const error = Object.values(inboundErrors(device, section, values))[0]
-  if (error) throw new Error(error)
+  if (error) throw new Error(typeof error === 'string' ? error : Object.values(error)[0])
 }
 
 // Inbounds are shared by all profiles. A rename or deletion must not leave
 // a DNS or routing condition pointing at a missing tag.
 async function ensureUnused(section: Inbound) {
   const tag = label(section)
+  const ref = (await getConfig('hako')).find(s => s['.type'] === 'inbound' && s.detour === tag)
+  if (ref) throw new Error(`入站 ${label(ref)} 的 detour 仍在使用 ${tag}`)
   const { profiles } = await call<{ profiles: { name: string; title: string }[] }>('luci.hako', 'profiles')
   const { names, readDnsRows, ruleTree } = await import('@/lib/dns-rule-data')
   const refers = (rule: Record<string, unknown>) => ruleTree(rule).some((part) => names(part.inbound).includes(tag))
@@ -239,78 +238,59 @@ async function ensureUnused(section: Inbound) {
   }
 }
 
-// Save only this inbound. Editing a disabled TUN or TProxy never switches modes.
+// New custom listeners start disabled. Enabling one never changes TUN.
 export async function saveInbound(device: Device, section: Inbound | null, values: InboundValues) {
   if (section && !editableInbound(section)) throw new Error('该入站由 Hako 管理')
   validate(device, section, values)
-  if (!section || section.type === 'mixed') {
+  if (values.type !== 'tun') {
     if (section && label(section) !== values.tag.trim()) await ensureUnused(section)
-    const name = sectionNamed(device.sections, 'mixed') ? `mixed_${Date.now()}` : 'mixed'
-    return applying('hako', () => writeSection('hako', section, 'inbound', {
-      ...(!section && { type: 'mixed', enabled: '0' }),
-      tag: values.tag.trim(),
-      listen: values.listen.trim(),
-      listen_port: values.listenPort.trim(),
+    const type = values.type
+    const fields: Record<string, string> = type === 'tproxy' ? {
+      ...listenerChanges(section, values.listener),
+      network: values.network,
+      ...udpNatOptions(values.udpNat, udpNatValues(section)),
+    } : {
+      listen: values.listener.listen.trim(),
+      listen_port: values.listener.listen_port.trim(),
       username: values.username.trim(),
       password: values.username.trim() ? values.password : '',
-    }, name))
+    }
+    return applying('hako', () => writeSection('hako', section, 'inbound', {
+      ...(!section && { type, enabled: '0' }),
+      tag: values.tag.trim(),
+      ...fields,
+    }, `${type}_${Date.now()}`))
   }
-
-  const at = (name: string) => sectionNamed(device.sections, name)
+  if (!section) throw new Error('请编辑内置 TUN')
   const excluded = items(values.routeExcludeAddress)
-  const changed = JSON.stringify(excluded) !== JSON.stringify(bypassAddresses(device))
-  const tun = section.type === 'tun'
-  await applying('hako', async () => {
-    if (tun || changed) await writeSection('hako', at('tun'), 'inbound', {
-      ...(changed && { route_exclude_address: excluded }),
-      ...(tun && {
-        interface_name: values.tunName.trim(),
-        address: items(values.tunAddress),
-        mtu: values.tunMtu.trim(),
-        exclude_mptcp: values.tunExcludeMptcp ? '1' : '',
-        strict_route: values.tunStrictRoute ? '1' : '',
-        multi_queue: values.tunMultiQueue ? '1' : '',
-        route_address: items(values.tunRouteAddress),
-        route_address_set: values.tunRouteSets,
-        route_exclude_address_set: values.tunBypassSets,
-        include_interface: values.tunIncludeInterface,
-        exclude_interface: values.tunExcludeInterface,
-        include_mac_address: macList(values.tunIncludeMac),
-        exclude_mac_address: macList(values.tunExcludeMac),
-        ...udpNatOptions(values.udpNat),
-      }),
-    })
-    if (!tun) await writeSection('hako', section, 'inbound', {
-      listen_port: values.listenPort.trim(),
-      ...udpNatOptions(values.udpNat),
-    })
-    if (!tun || changed) await writeSection('hako', at('firewall'), 'hako', {
-      ...(!tun && { ipv6: values.ipv6 ? '1' : '0', interface: values.lan }),
-      ...(changed && {
-        bypass_address: excluded.filter((address) => !isV6(address)),
-        bypass_address6: excluded.filter(isV6),
-      }),
-    })
-  })
+  const changed = JSON.stringify(excluded) !== JSON.stringify(list(section.route_exclude_address))
+  return applying('hako', () => writeSection('hako', section, 'inbound', {
+    ...(changed && { route_exclude_address: excluded }),
+    interface_name: values.tunName.trim(),
+    address: items(values.tunAddress),
+    mtu: values.tunMtu.trim(),
+    exclude_mptcp: values.tunExcludeMptcp ? '1' : '',
+    strict_route: values.tunStrictRoute ? '1' : '',
+    multi_queue: values.tunMultiQueue ? '1' : '',
+    route_address: items(values.tunRouteAddress),
+    route_address_set: values.tunRouteSets,
+    route_exclude_address_set: values.tunBypassSets,
+    include_interface: values.tunIncludeInterface,
+    exclude_interface: values.tunExcludeInterface,
+    include_mac_address: macList(values.tunIncludeMac),
+    exclude_mac_address: macList(values.tunExcludeMac),
+    ...udpNatOptions(values.udpNat),
+  }))
 }
 
 export async function setInboundEnabled(device: Device, section: Inbound, on: boolean) {
   if (!editableInbound(section)) throw new Error('该入站由 Hako 管理')
   if (on) validate(device, section, inboundValues(device, section))
-  if (!on && section.type !== 'mixed') throw new Error('请启用另一种接管方式')
-  await applying('hako', async () => {
-    if (section.type !== 'mixed') {
-      const other = section.type === 'tun' ? 'tproxy' : 'tun'
-      if (sectionNamed(device.sections, other)) await setOptions('hako', other, { enabled: '0' })
-      const dns = sectionNamed(device.sections, 'dns_in')
-      if (dns?.enabled === '0') await setOptions('hako', 'dns_in', { enabled: '1' })
-    }
-    await setOptions('hako', section['.name'], { enabled: on ? '1' : '0' })
-  })
+  await applying('hako', () => setOptions('hako', section['.name'], { enabled: on ? '1' : '0' }))
 }
 
 export async function deleteInbound(section: Inbound) {
-  if (!editableInbound(section) || section.type !== 'mixed') throw new Error('内置入站不可删除')
+  if (!editableInbound(section) || section.type === 'tun') throw new Error('内置入站不可删除')
   await ensureUnused(section)
   await applying('hako', () => deleteSection('hako', section['.name']))
 }

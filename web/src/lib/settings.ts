@@ -56,24 +56,25 @@ export const settingsQuery = queryOptions({
   },
 })
 
-export async function saveSettings(values: Settings) {
+export async function saveSettings(values: Settings, initial: Settings) {
   const timeout = values.testTimeout.trim()
+  const changed = (key: keyof Settings) => JSON.stringify(values[key]) !== JSON.stringify(initial[key])
   const sections = await getConfig('hako')
   const at = (name: string) => sections.find((section) => section['.name'] === name) ?? null
   await applying('hako', async () => {
-    await writeSection('hako', at('router'), 'hako', {
-      // Leave saved preferences untouched when the TUN scope excludes lo.
-      ...(!routerExcluded(sections) && {
-        proxy: values.routerProxy ? '1' : '0',
-        dns: values.routerDns ? '1' : '0',
-      }),
-      bypass_user: values.bypassUsers,
-      bypass_group: values.bypassGroups,
-      bypass_service: values.bypassServices,
-    }, 'router')
-    await writeSection('hako', at('latency'), 'hako', {
-      url: values.testUrl.trim(),
-      timeout: /^\d+$/.test(timeout) ? (Number(timeout) > 0 ? `${timeout}s` : '') : timeout,
-    }, 'latency')
+    const router = {
+      ...(!routerExcluded(sections) && changed('routerProxy') && { proxy: values.routerProxy ? '1' : '0' }),
+      ...(!routerExcluded(sections) && changed('routerDns') && { dns: values.routerDns ? '1' : '0' }),
+      ...(changed('bypassUsers') && { bypass_user: values.bypassUsers }),
+      ...(changed('bypassGroups') && { bypass_group: values.bypassGroups }),
+      ...(changed('bypassServices') && { bypass_service: values.bypassServices }),
+    }
+    if (Object.keys(router).length) await writeSection('hako', at('router'), 'hako', router, 'router')
+    if (changed('testUrl') || changed('testTimeout')) {
+      await writeSection('hako', at('latency'), 'hako', {
+        url: values.testUrl.trim(),
+        timeout: /^\d+$/.test(timeout) ? (Number(timeout) > 0 ? `${timeout}s` : '') : timeout,
+      }, 'latency')
+    }
   })
 }

@@ -17,6 +17,12 @@
 - HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。PTR、TXT、MX 等未命中规则的查询由第一台 DNS 服务器 `local` 处理。
 - 规则模式下，匹配国内域名或国内真实 IP 的连接走 `Direct`，其余交给 `Final`。直连和代理节点地址按需使用 `local` 解析。新配置的 `Proxy` 组初始仅含 `Direct`，使用代理前需添加并选用节点。
 
+## 接管
+
+默认只内置 TUN。启用 TUN 自动路由时，Hako 在运行配置中为网关和本机 DNS 加入内部监听 `dns-in`。局域网范围优先使用 OpenWrt 的 `lan` 接口，缺少该接口时从同名防火墙区域获取。可在 TUN 中进一步设置接口和 MAC 地址范围。
+
+「自定义入站 → 添加入站」支持 Mixed 和 TProxy。新建的监听默认停用，启用后不改变 TUN 的状态。TProxy 只提供原生监听，需要用户自行配置防火墙、策略路由和相应内核模块。仅打开 TProxy 不会自动接管流量。
+
 ## 配置文件
 
 在「配置文件」页按 **+** 从默认模板新建、导入本地 JSON 或添加远程配置。远程配置只读，可以复制为本地配置再编辑。「编辑配置」与各页表单共用原始 JSON。「运行配置」显示叠加本机设置和订阅之后的结果，两种视图都能导出。导出文件可能含节点凭据和 API 密钥，分享前请脱敏。
@@ -32,6 +38,8 @@
 切换配置时本机设置优先。远程完整配置和策略组订阅用途不同，后者只提供节点。只应使用可信来源。原始配置不含运行时展开的订阅节点，依赖订阅的组可能不能单独运行。导出运行配置可获得展开后的快照，引用的本地规则集和证书仍需在目标机器上提供。
 
 升级到存储版本 9 时，Hako 先在 `/etc/hako/backup-v8/` 备份旧 UCI，再迁移各份配置。以升级时当前配置的日志和 API 设置为本机设置。首次安装使用 [默认配置](hako/files/template/default.json) 和 [本机模板](hako/files/template/sing-box.json)。
+
+存储版本 10 移除 TProxy 自动接管和旧防火墙设置。版本 9 的 UCI 和本机 JSON 备份在 `/etc/hako/backup-v9/`。已启用或改过参数的旧 TProxy、Mixed 保留为自定义入站。**之前使用 TProxy 自动接管的设备，升级前请先切换到 TUN，或准备好自己的转发规则。**
 
 ## 安装
 
@@ -65,7 +73,7 @@ make package/luci-app-hako/compile
 
 `tests/run.sh` 用 `tests/cases` 下的旧 UCI 样例在临时目录迁移到原生 JSON，运行 `generate.uc`，与各用例的预期结果比对，并用 `sing-box check` 检查生成的配置。在装有 Hako 依赖的设备上，或装有 ucode（含 uci 模块）和 sing-box 的 Linux 上，于仓库根目录运行 `tests/run.sh` 即可；命令路径可用 `UCODE`、`SING_BOX` 环境变量指定。修改生成逻辑后，用 `tests/run.sh --update` 重新生成预期结果，再核对差异。
 
-在 OpenWrt 测试机执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名。`sh tests/router-firewall.sh`，可单独检查 TUN 和 TProxy 的本机流量、DNS 开关和绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
+在 OpenWrt 测试机执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名。`sh tests/router-firewall.sh`，可单独检查 TUN 的本机流量、DNS 开关、接口和 MAC 范围及绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
 
 ## License
 

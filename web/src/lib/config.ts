@@ -18,10 +18,6 @@ export function flag(value: string | string[] | undefined) {
 }
 
 export async function getConfig(config: string): Promise<ConfigSection[]> {
-  if (config === 'network') {
-    const result = await call<{ values: Record<string, ConfigSection> }>('uci', 'get', { config })
-    return Object.values(result.values).sort((a, b) => a['.index'] - b['.index'])
-  }
   const reply = await call<{ sections?: ConfigSection[]; error?: string }>('luci.hako', 'config_read', { config })
   if (!reply.sections) throw new Error(reply.error || '无法读取配置')
   return reply.sections

@@ -155,31 +155,30 @@ inspect() {
   ucode "$INSPECT" "$RUN_CONFIG" "$1" 2> /dev/null
 }
 
-# dns_inbound: the listen address and port of the dns inbound (the direct one
-# tagged dns-in) of the config sing-box runs, separated by a space
-dns_inbound() {
-  inspect dns_inbound
+# Check all required protocol:port pairs in a single netstat snapshot.
+# tcp6/udp6 and IPv4 listeners share the same protocol names here.
+listeners_ready() {
+  netstat -lntu 2>/dev/null | awk -v expected="$1" '
+    BEGIN { n = split(expected, want, " ") }
+    $1 ~ /^(tcp|udp)6?$/ {
+      sub(/^.*:/, "", $4)
+      listening[substr($1, 1, 3) ":" $4] = 1
+    }
+    END {
+      for (i = 1; i <= n; i++)
+        if (!(want[i] in listening)) exit 1
+    }'
 }
 
-# tproxy_port: the listen port of the (first) tproxy inbound of the config
-# sing-box runs
-tproxy_port() {
-  inspect tproxy_port
-}
-
-# wait_for_listen <port> <pid>: wait up to about 10 seconds, a tenth of a
-# second apart, until a TCP port is listened on; fails at once when process <pid>
-# exits (1), or when the time is up (2)
+# wait_for_listen <protocol:port list> <pid>
 wait_for_listen() {
   local i=0
-
   while [ "$i" -lt 100 ]; do
-    kill -0 "$2" 2> /dev/null || return 1
-    netstat -lnt 2> /dev/null | awk -v p="$1" '$4 ~ ":" p "$" { found = 1 } END { exit !found }' && return 0
+    kill -0 "$2" 2>/dev/null || return 1
+    listeners_ready "$1" && return 0
     ucode -e 'sleep(100)'
     i=$((i + 1))
   done
-
   return 2
 }
 
@@ -217,12 +216,6 @@ dnsmasq_down() {
 
   /etc/init.d/dnsmasq restart > /dev/null 2>&1
   log "dnsmasq uses its upstream servers again"
-}
-
-# uses_tproxy: whether the config sing-box runs has a tproxy inbound, which
-# needs the firewall Hako sets up (tun sets up its own)
-uses_tproxy() {
-  inspect uses_tproxy
 }
 
 # uses_tun_route: whether the config sing-box runs has a tun inbound that
@@ -303,18 +296,10 @@ resolver_rule_down() {
   rm -f "$RESOLVER_RULE_STATE"
 }
 
-# uses_firewall: whether the config sing-box runs needs the firewall of Hako,
-# for a tproxy or a dns inbound
-uses_firewall() {
-  uses_tproxy || [ -n "$(dns_inbound)" ]
-}
-
-# firewall_up: the rules of firewall.uc, which send DNS from the LAN to the
-# dns inbound and traffic to the tproxy inbound, and for tproxy a route that
-# delivers marked packets to the local host; what was set up is kept in a
-# state file so it can be removed after the config changed
+# Only manage Hako's own TUN companion table, never the rules or policy
+# routes that forward packets to a user-created transparent listener.
 firewall_up() {
-  local mark table priority rules="$RUN_DIR/firewall.nft.$$"
+  local rules="$RUN_DIR/firewall.nft.$$"
 
   # Replace our table in a single transaction. A failed service lookup or
   # invalid rule must not remove the previous LAN and router protections.
@@ -325,48 +310,13 @@ firewall_up() {
     return 1
   fi
   mv "$rules" "$RUN_DIR/firewall.nft"
-  firewall_routes_down
-
-  if ! uses_tproxy; then
-    : > "$FIREWALL_STATE"
-    log "firewall set up"
-    return 0
-  fi
-
-  mark=$(uci -q get hako.firewall.mark)
-  table=$(uci -q get hako.firewall.route_table)
-  priority=$(uci -q get hako.firewall.rule_priority)
-
-  ip -4 rule add pref "$priority" fwmark "$mark" table "$table"
-  ip -4 route add local default dev lo table "$table"
-  if [ "$(uci -q get hako.firewall.ipv6)" = 1 ]; then
-    ip -6 rule add pref "$priority" fwmark "$mark" table "$table"
-    ip -6 route add local default dev lo table "$table"
-  fi
-  echo "$priority $table" > "$FIREWALL_STATE"
-  log "firewall set up, with tproxy"
-}
-
-firewall_routes_down() {
-  local priority table
-
-  if [ -f "$FIREWALL_STATE" ]; then
-    read -r priority table < "$FIREWALL_STATE"
-    if [ -n "$priority" ]; then
-      ip -4 rule del pref "$priority" 2> /dev/null
-      ip -4 route flush table "$table" 2> /dev/null
-      ip -6 rule del pref "$priority" 2> /dev/null
-      ip -6 route flush table "$table" 2> /dev/null
-    fi
-    rm -f "$FIREWALL_STATE"
-  fi
-
-  return 0
+  : > "$FIREWALL_STATE"
+  log "firewall set up"
 }
 
 firewall_down() {
+  [ -f "$FIREWALL_STATE" ] || return 0
   nft delete table inet hako 2> /dev/null
-  rm -f "$RUN_DIR/firewall.nft"
-  [ ! -f "$FIREWALL_STATE" ] || log "firewall removed"
-  firewall_routes_down
+  rm -f "$RUN_DIR/firewall.nft" "$FIREWALL_STATE"
+  log "firewall removed"
 }

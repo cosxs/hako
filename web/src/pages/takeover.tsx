@@ -35,7 +35,7 @@ function InboundStatus({ enabled, stopped, pending, managed }: {
 }) {
   if (pending) return <Spinner className="size-3.5" />
   const state = !enabled ? '已停用' : stopped ? '服务未运行' : '已启用'
-  const description = managed ? `${state}，由 Hako 自动管理` : state
+  const description = managed ? `${state}，通过本机配置管理` : state
   return (
     <span className="inline-flex shrink-0 items-center gap-1.5" title={description}>
       {managed && <LockKeyholeIcon className="size-3.5" aria-hidden="true" />}
@@ -95,11 +95,6 @@ export function TakeoverPage() {
     const enabled = inboundEnabled(section)
     const editable = editableInbound(section)
     const pending = busy && mutation.variables?.section?.['.name'] === section['.name']
-    // A transparent inbound is replaced by enabling its counterpart. Mixed
-    // listeners are independent and can be stopped individually.
-    const switchTo = enabled && section.type !== 'mixed'
-      ? builtin.find((other) => other.type !== section.type && editableInbound(other))
-      : section
     return (
       <Tile
         key={section['.name']}
@@ -111,15 +106,11 @@ export function TakeoverPage() {
         {editable && (
           <>
             <DropdownMenuItem disabled={busy} onClick={() => setEditor({ section })}>编辑入站…</DropdownMenuItem>
-            {switchTo && editableInbound(switchTo) && (
-              <DropdownMenuItem
-                disabled={busy}
-                onClick={() => mutation.mutate({ action: 'toggle', section: switchTo, on: switchTo !== section || !enabled })}
-              >
-                {switchTo !== section ? `切换至 ${names[switchTo.type]}` : enabled ? '停用入站' : '启用入站'}
-              </DropdownMenuItem>
-            )}
-            {section.type === 'mixed' && (
+            <DropdownMenuItem disabled={busy}
+              onClick={() => mutation.mutate({ action: 'toggle', section, on: !enabled })}>
+              {enabled ? '停用入站' : '启用入站'}
+            </DropdownMenuItem>
+            {section.type !== 'tun' && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => setDeleting(section)}>删除入站…</DropdownMenuItem>

@@ -83,7 +83,7 @@ start_service() {
 
 	local services
 	config_get services router bypass_service
-	if [ -n "$services" ]; then
+	if [ -n "$services" ] && uses_tun_route; then
 		procd_open_instance service_bypass
 		procd_set_param command /usr/bin/ucode "$FIREWALL" --watch-services
 		procd_set_param respawn
@@ -109,21 +109,12 @@ takeover_core() {
 	core_service_off
 }
 
-uses_tun_include() {
-	ucode "$INSPECT" "$RUN_CONFIG" uses_tun_include
-}
-
-# An explicit TUN include list may name a trusted device outside the LAN list.
+# Interface and zone changes can affect which TUN clients reach the gateway.
 refresh_firewall() {
-	[ -f "$FIREWALL_STATE" ] || return 0
-
-	if [ -n "$1" ] && ! uci -q get hako.firewall.interface | grep -qw "$1"; then
-		uses_tun_include || return 0
-		if ucode "$FIREWALL" "$RUN_CONFIG" 2>/dev/null | cmp -s - "$RUN_DIR/firewall.nft"; then
-			return 0
-		fi
+	[ -f "$FIREWALL_STATE" ] && uses_tun_route || return 0
+	if [ -n "$1" ] && ucode "$FIREWALL" "$RUN_CONFIG" 2>/dev/null | cmp -s - "$RUN_DIR/firewall.nft"; then
+		return 0
 	fi
-
 	firewall_up
 }
 
@@ -172,7 +163,7 @@ service_stopped() {
 service_triggers() {
 	PROCD_RELOAD_DELAY=100
 	procd_add_reload_trigger hako
-	if uses_tun_include; then
+	if uses_tun_route; then
 		procd_add_reload_trigger firewall
 	fi
 }

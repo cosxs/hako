@@ -7,7 +7,7 @@ import { lsdir, readfile, stat, unlink } from 'fs';
 import { valid_name, current_profile } from 'hako.profile';
 import { refs_for, form_item } from 'hako.forms';
 import { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, profile_file, ensure_dir, replace_file,
-  load_document, save_extras, assemble, seed, set_profile, array } from 'hako.native';
+  load_document, read_items, save_extras, assemble, seed, set_profile, array } from 'hako.native';
 
 const base = getenv('HAKO_CONFDIR') || '/etc/config';
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
@@ -117,6 +117,34 @@ if (!stat(profile_file(active))) {
   set_profile(uci, active, '默认配置');
   seed(uci, active, doc);
   replace_file(profile_file(active), sprintf('%.J\n', doc));
+}
+// v10: retire the built-in TProxy gateway. Drop only untouched, disabled
+// placeholders. An enabled or customized listener becomes a user inbound.
+if (+(uci.get('hako', 'main', 'config_version') || 1) < 10) {
+  const dir = ROOT + '/backup-v9';
+  if (!upgrade) {
+    ensure_dir(dir);
+    for (let name, path in { hako: base + '/hako', 'sing-box.json': DEVICE_FILE })
+      if (!stat(dir + '/' + name)) replace_file(dir + '/' + name, readfile(path));
+  }
+  const device = load_document(DEVICE_FILE);
+  const rows = read_items(uci, '@device', device);
+  const kept = filter(rows, (item) => {
+    const v = item.value;
+    if (item.kind != 'inbound' || v.listen != '::' || length(keys(v)) != 4) return true;
+    if (item.id == 'dns_in' && v.type == 'direct' && v.tag == 'dns-in' && v.listen_port == 1053)
+      return item.extra.enabled == '0';
+    if (item.extra.enabled != '0') return true;
+    if (item.id == 'tproxy' && v.type == 'tproxy' && v.tag == 'tproxy-in' && v.listen_port == 7893) return false;
+    if (item.id == 'mixed' && v.type == 'mixed' && v.tag == 'mixed-in' && v.listen_port == 7890) return false;
+    return true;
+  });
+  if (length(kept) != length(rows)) {
+    save_extras(uci, '@device', kept);
+    replace_file(DEVICE_FILE, sprintf('%.J\n', assemble(device, kept, true)));
+  }
+  if (uci.get('hako', 'firewall') != null) uci.delete('hako', 'firewall');
+  uci.set('hako', 'main', 'config_version', '10');
 }
 if (!uci.commit('hako')) die('Hako 设置保存失败');
 if (upgrade)
