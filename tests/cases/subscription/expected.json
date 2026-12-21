@@ -227,7 +227,6 @@
         "B · Direct",
         "Japan",
         "Broken filter",
-        "机场 A",
         "机场 B"
       ]
     },
@@ -247,10 +246,19 @@
         "B · JP 02",
         "B · US 03"
       ]
+    },
+    {
+      "type": "selector",
+      "tag": "Japan Copy",
+      "outbounds": [
+        "Direct",
+        "机场 A · JP 02",
+        "B · JP 02"
+      ],
+      "default": "机场 A · JP 02"
     }
   ],
-  "http_clients": [
-  ],
+  "http_clients": [],
   "route": {
     "final": "Proxy",
     "default_domain_resolver": "alidns",

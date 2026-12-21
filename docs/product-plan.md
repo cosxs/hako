@@ -30,13 +30,13 @@
 | 运行 | procd 托管 sing-box，崩溃后自动拉起；启动前执行 `sing-box check`，不通过就不启动；重载失败时保留旧配置继续运行 |
 | 内核 | 从 GitHub 安装推荐版本，或上传官方 APK。要求 sing-box ≥ 1.15.0-beta.3 |
 | 生成器 | 从 UCI 生成 sing-box 配置，写入 `/var/run/hako/config.json`；界面可查看生成结果 |
-| 节点 | 手动添加、编辑、删除。支持 Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell（v4/v5、v6）、SSH、SOCKS、HTTP；每个节点可在弹窗的「拨号字段」页用 JSON 填写 sing-box 拨号字段，前置节点（`detour`）也写在这里；Hysteria v1、ShadowTLS（只是给其他节点包一层 TLS 的前置，不单独使用；订阅里的 ShadowTLS 节点照常保留，订阅策略不会把它加入）、WireGuard（sing-box 1.11 起只能作为 endpoint）、Tor（需另装 tor）、bridge（三层转发）不做；订阅里的 WireGuard 等 endpoint 节点照常使用 |
-| 策略组 | 手动选择或自动测速；成员逐个添加节点和组，可拖动排序，不提供“全部节点”“全部策略组”；手动选择可设默认出站，自动测速可设闲置超时，两者都可设切换时中断现有连接；运行时可切换当前选择，并可对组内全部成员测延迟 |
+| 节点 | 手动添加、编辑、删除。支持 Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell（v4/v5、v6）、SSH、SOCKS、HTTP；全部 12 种协议共用节点编辑器和拨号字段表单；Hysteria v1、ShadowTLS（只是给其他节点包一层 TLS 的前置，不单独使用；订阅里的 ShadowTLS 节点照常保留，订阅策略不会把它加入）、WireGuard（sing-box 1.11 起只能作为 endpoint）、Tor（需另装 tor）、bridge（三层转发）不做；订阅里的 WireGuard 等 endpoint 节点照常使用 |
+| 策略组 | 手动选择或自动测速。支持手动排序、展开其他组、包含本地代理、引入订阅、正则筛选和隐藏策略组。 |
 | 出站模式 | 规则判定 / 全局代理 / 直接连接，运行时切换；全局代理时国内 IP 也走代理 |
 | 透明代理 | 一个总开关，接管局域网和路由器自身的流量。接管方式二选一：TUN（sing-box 的 `auto_route` + `auto_redirect`，规则由 sing-box 设置）或 TProxy（Hako 设置 nft 规则和策略路由）；局域网设备和路由器自身的 DNS 由 sing-box 应答，本地域名交还 dnsmasq，dnsmasq 的配置不改动；默认只接管 IPv4，可开启 IPv6 接管 |
 | 访问控制 | 按设备（IP 或 MAC）设置黑名单或白名单 |
 | 绕过与分流 | 局域网和保留地址绕过。公网地址查询先返回 FakeIP，连接时按域名匹配 `geosite-cn`，已知的真实地址按 `geoip-cn` 匹配。规则模式下两者命中均直连，其余走 Final。 |
-| 订阅 | 在策略页的「订阅节点」添加，一份配置可以有多个订阅，和手动节点并列；订阅只提供节点，一个订阅一行，「详情」弹窗只读列出它的节点、可测延迟；每个订阅也是一个策略（手动选择或自动测速），策略组和规则都能选它；所有配置的订阅都定时更新（见 3.1.1） |
+| 订阅 | 每个策略组可填写一个订阅地址，支持手动和定时更新，以及通过其他策略组复用节点。 |
 | 配置文件 | 配置都基于内置模板新建（见 3.1），设置页编辑当前配置 |
 | 日志 | 日志设置在页面上方：自动清理（默认开启）、保留天数（默认 7 天）、内核日志级别；下方插件日志和内核日志分两个标签，只显示当天的日志并自动刷新，「清空」只清空显示、不删除文件；后台按天保存，每天零点轮转 |
 
@@ -66,47 +66,22 @@
 
 运行的配置由当前配置和设备设置生成（`generate.uc`），写入 `/var/run/hako/config.json`，经 `sing-box check` 后运行。
 
-#### 3.1.1 订阅
+#### 3.1.1 策略组的成员和订阅
 
-> 之前的「订阅配置」（新建配置时来源选「远程订阅」，整份配置的节点来自一个订阅，记在 `config profile 'profile'` 的 `url` 等）已经取消，配置不再分本地和订阅两种；升级时由迁移步骤转成带一个订阅的普通配置（见 3.3.3）。
+每个 `selector` 或 `urltest` 都能配置一个 `policy_path`。多个组复用同一个订阅时，在一个组里配置地址，其他组通过 `include_other_group` 引入它的成员。提供订阅的组可以设为隐藏，在「显示隐藏组」中管理。路由规则和拨号字段直接引用策略组。
 
-订阅是配置的一个节点来源，也是一个策略：和策略组一样可以被策略组和规则选用，参考 Surge 的外部策略（policy-path）：
+成员按下列顺序合并，重名时保留第一次出现的位置。
 
-- **一份配置多个订阅**：每个订阅是配置包里的一个 `config subscription`（见 3.2）。section 名在添加时自动生成（`sub_` 加毫秒时间戳），之后不变；`tag` 是订阅名，在订阅之间唯一，也不能和出站的 `tag` 重名。
-- **节点名前缀**：订阅的节点都以「前缀 · 原名」命名（`prefix`，不写时用订阅名），如 `机场 A · 香港 01`，所以不同订阅的节点不会重名；订阅节点之间的 `detour` 随之改名。前缀在订阅之间唯一（不写前缀的按订阅名算）。
-- **只提供节点**：订阅返回完整的 sing-box JSON，下载到 `/etc/hako/subscriptions/<配置标识>/<订阅 section 名>.json`，生成时只取其中 `outbounds` 和 `endpoints` 里的节点（`direct`、`block`、`dns`、`selector`、`urltest` 以外的类型）；策略组、规则、DNS 等全部用配置包自己的，所以不会和设备设置冲突。
-- **订阅即策略**：每个订阅生成一个和订阅同名的组，成员是它的全部节点（按订阅里的顺序，不含 ShadowTLS 节点），订阅更新后自动跟着变。组的类型可选手动选择（默认，`group_type` 不写）或自动测速（`group_type 'urltest'`，测速地址取设置页的测速配置）；手动选择时在策略页的订阅表格里切换当前出站。
-- **立即生效**：订阅的添加、编辑、删除和更新经 rpcd 直接写入并提交配置包，不经「保存并应用」，与配置文件页的操作一致；这份配置正在使用且服务在运行时重载。
-  - 添加时先下载一次，失败就不保存。
-  - 编辑时改了订阅地址或 User-Agent 也先重新下载，失败则不保存修改，原来的内容不动；只改名称或更新间隔时直接保存。
-  - 删除时一并删除下载的内容，以及各策略组里对这个订阅的整体引用（对其中单个节点的引用留着，由生成器丢弃并警告）。
-- **都定时更新**：所有配置的订阅都按各自的更新间隔更新，不论配置是否在使用（见 3.3.4）。
+1. `outbounds` 中手动排列的出站。引用其他策略组会保留该组的选择或测速行为。
+2. `include_other_group` 引入其他组已经解析的成员，支持递归。组内显式列出的子组保留为一个成员。
+3. `include_all_proxies` 启用后引入本地代理节点，排除直连、策略组、ShadowTLS 和订阅节点。
+4. `policy_path` 下载的 sing-box JSON 中可用的节点。
 
-策略组和规则这样使用订阅：
+`policy_regex_filter` 只筛选第 2 到 4 项，忽略大小写。来自订阅的节点按原名匹配。仅内置的 `global` 组自动收集本地代理、直连和可见组，普通组的 `hidden` 控制日常显示。
 
-- **订阅策略**：策略组的出站标签、路由规则的出站、默认出站里选这个订阅（存订阅的 section 名，如 `list outbounds 'sub_1792230866123'`），生成为对它的组的引用。策略组的下拉框只列订阅这一项，不列它的单个节点，具体用哪个节点在订阅策略里切换。比如一个策略组列出两个订阅，就能在两家机场之间切换；参考 Surge 的 policy-path 和 mihomo 的 `use`。
-- **单个节点**：以前选过的单个订阅节点（按带前缀的节点名，如 `list outbounds '机场 A · 香港 01'`）仍然有效，页面上不再提供；订阅更新后节点名变了，这个引用就失效，生成时丢弃并警告。
+订阅只提取 `outbounds` 和 `endpoints` 中的节点，跳过 direct、block、dns、selector 和 urltest。ShadowTLS 可被其他节点引用，不单独加入成员。填写 `external_policy_name_prefix` 后节点名为「前缀 · 原名」，否则保留原名。同一订阅内的 `detour` 随此前缀更新，无法解析的 `domain_resolver` 回落到当前配置的默认解析器。不同来源的节点标签冲突会阻止保存，需调整前缀。
 
-全局模式的 Global 不包含订阅的节点，但和包含其他策略组一样包含各订阅策略，排在策略组之后。订阅的组名和配置里的出站或订阅节点重名时不生成，对它的引用丢弃并警告。
-
-策略组还可以**包含订阅节点**（参考 Surge 的 `include-other-group` 和 `policy-regex-filter`）：
-
-- **包含**：`list include '<订阅 section 名>'`，只能选订阅。生成时把这些订阅的节点（不含 ShadowTLS）直接作为本组的成员，排在出站标签列出的成员之后，按 `include` 的顺序，重复的去掉。比如一个自动测速组包含「机场 A」「机场 B」，就是在两家机场的全部节点里选最快的；和把两个订阅策略列进出站标签不同，那样只能在两个订阅各自当前选的节点之间选。
-- **节点筛选**：`option filter '<正则>'`，只作用于包含进来的订阅节点，出站标签里列出的成员不受影响。按节点的原名匹配（不带前缀，前缀不会误匹配），不区分大小写，比如 `hong kong|japan` 只取香港和日本的节点；不写就取全部。正则无效时，包含进来的节点一个都不取，并给出警告，以免本该只走某地的组用上了别的节点。
-- 订阅没有节点或已关闭时跳过并警告；订阅里只有节点，包含不会让组之间形成循环。
-
-生成时（`generate.uc`）：
-
-- 按订阅在配置里的顺序取节点，名字加上订阅的前缀；加上前缀后仍与配置包里出站重名的、与前面订阅的节点重名的（前缀本身唯一，只在前缀和原名拼起来恰好相同时才会发生）跳过，并警告是哪个订阅的哪个节点。
-- 没下载过的订阅没有节点，给出警告；没有节点或 `enabled '0'` 的订阅不生成组，对它的引用丢弃并警告。
-- 出站引用按这个顺序查找：出站（section 名或 tag）、订阅（section 名或 tag）、订阅里的节点名。
-- 订阅节点的 `detour` 只保留指向同一订阅里其他节点的，并改成那个节点加前缀后的名字；`domain_resolver` 指向配置里没有的 DNS 服务器（多半是订阅自己的）时去掉，改用路由的默认解析服务器。
-
-实现分步进行，每步都能单独发布：
-
-1. **配置包**：设备设置和配置内容拆开，`generate.uc` 读当前配置包；`config_version` 重置为 1；配置文件页按设计稿重写（列表、「使用」和「更多」菜单、新建、查看弹窗）；各设置页改为编辑当前配置包。
-2. **订阅**（已被第 3 步取代）：新建配置时可选「远程订阅」，订阅只提供节点，可自定义 User-Agent；策略页的订阅节点只读、可测延迟。
-3. **订阅移到策略页**（见 3.1.1）：数据模型与迁移（`config_version` 2）、生成器、`subscription.sh` 与 rpcd、策略页的「订阅节点」、配置文件页去掉订阅类型，一次发布。
+版本 8 将旧订阅原地转换为同名的普通策略组，保留 section 名、缓存、节点前缀和更新间隔。旧的 `include` 和 `filter` 分别迁移为 `include_other_group` 和 `policy_regex_filter`。
 
 > **技术验证结论**（OpenWrt 25.12 容器，sing-box 1.14.3）：`tun` 入站的 `auto_route` + `auto_redirect` 能接管局域网设备和路由器自身的流量。TCP 经 nftables 重定向，UDP 经策略路由进入 TUN；sing-box 自建 `inet sing-box` 表，与 fw4 互不影响，重启防火墙不丢接管，停止后清理干净。节点不可用时流量不会泄露为直连。TProxy 由 Hako 自建 `inet hako` 表和策略路由，同样逐项验证通过。
 
@@ -114,7 +89,7 @@
 
 原则：**所有配置都来自 UCI**，生成器里不写任何具体的值，只负责翻译和必要的计算。
 
-下面的 section 按 3.1 分在两个包里：类型为 `hako`（`main`、`logs`、`latency`、`router`、`firewall`）、`inbound`、`experimental` 的属于设备设置，在 `hako`；其余（`profile`、`subscription`、`log`、`dns`、`dns_server`、`dns_rule`、`ntp`、`route`、`rule_set`、`http_client`、`outbound`、`route_rule`、`route_subrule`）属于配置，在当前配置的包里。软件包附带的默认值也分两份：`hako.conf` 是设备设置，`template/hako_template` 是新建配置时复制的模板（装到 `/usr/share/hako/template/`，这个目录本身可以当 UCI 目录读）。设备设置引用的规则集（如 `route_exclude_address_set`、`firewall.bypass_rule_set` 的 `cn_ip`）在当前配置里查找。界面上，接管、设置和日志页编辑 `hako`；策略、规则和内核设置页编辑当前配置的包，内核设置的「实验性」（Clash API、缓存文件）和接管页的 DNS 模式、FakeIP 地址段例外，分别写到另一个包。ACL 用 `hako_*` 放行所有配置包。
+下面的 section 按 3.1 分在两个包里：类型为 `hako`（`main`、`logs`、`latency`、`router`、`firewall`）、`inbound`、`experimental` 的属于设备设置，在 `hako`；其余（`profile`、`log`、`dns`、`dns_server`、`dns_rule`、`ntp`、`route`、`rule_set`、`http_client`、`outbound`、`route_rule`、`route_subrule`）属于配置，在当前配置的包里。软件包附带的默认值也分两份：`hako.conf` 是设备设置，`template/hako_template` 是新建配置时复制的模板（装到 `/usr/share/hako/template/`，这个目录本身可以当 UCI 目录读）。设备设置引用的规则集（如 `route_exclude_address_set`、`firewall.bypass_rule_set` 的 `cn_ip`）在当前配置里查找。界面上，接管、设置和日志页编辑 `hako`；策略、规则和内核设置页编辑当前配置的包，内核设置的「实验性」（Clash API、缓存文件）和接管页的 DNS 模式、FakeIP 地址段例外，分别写到另一个包。ACL 用 `hako_*` 放行所有配置包。
 
 命名约定：
 - **能用 sing-box 的就以 sing-box 为准**：section 类型是 sing-box 的顶层键（数组元素用单数，如 `outbound`、`route_rule`），section 名是下一层的键或元素的内部标识，option 沿用 sing-box 字段名，嵌套字段用 `_` 连接（`tls.server_name` → `tls_server_name`）。
@@ -127,10 +102,10 @@
 
 ```
 config hako 'main'                 # Hako 自身的设置
-    option config_version '7'      # 配置格式的版本，升级时由迁移脚本逐级更新（1：基线，见 3.1；
+    option config_version '8'      # 配置格式的版本，升级时由迁移脚本逐级更新（1：基线，见 3.1；
                                    # 2：订阅从「订阅配置」改为配置包里的 config subscription，见 3.1.1；
                                    # 3：被引用的匿名 section 起名；4：国内 IP 改为远程的 geoip-cn；
-                                   # 5：显示路由规则；6：默认持久化 DNS 缓存；7：路由器自身接管设置）
+                                   # 5：显示路由规则；6：默认持久化 DNS 缓存；7：路由器自身接管设置，8：策略组内嵌订阅）
     option enabled '0'
     option profile 'default'       # 当前配置的标识，即配置包 hako_<标识>
     # option mode 'Global'         # 出站模式：在活动页选择后立即写入并重载，由 Hako 经 clash API 设到 sing-box；
@@ -148,23 +123,21 @@ config hako 'router'               # 设置 › 路由器自身，适用于所�
     # list bypass_service 'cron'   # procd 服务名，匹配 cgroup v2 的 services/cron
 
 config hako 'latency'              # 测速，Hako 自己的概念；设置页「测速」，默认为空段
-    # option url ''                # 手动测速（策略组「延迟测试」、节点「延迟测试」）的地址，经 clash API 的 url 参数传给 sing-box；
-                                   # 自动测速组没写 url 时，生成器也用它；不写时 sing-box 用 https://www.gstatic.com/generate_204
+    # option url ''                # 手动延迟测试地址
+                                   # 策略页创建的 urltest 组单独配置 url，留空使用 sing-box 默认地址
     # option timeout '5s'          # 手动测速的超时，sing-box 时长写法（界面按秒填），最多 15 秒；自动测速组的超时由 sing-box 固定
 
 config profile 'profile'           # 示例：配置包里的这一段（在 hako_<标识> 里，不在 hako 里），Hako 自己的概念，生成器不读
     option title '家里'             # 配置名，任意文字，只用来显示
 
-config subscription 'sub_1792230866123'  # 示例：订阅（见 3.1.1），Hako 自己的概念；在配置包里，可以有多个
-    option tag '机场 A'             # 订阅名，在订阅之间唯一，也不能和出站的 tag 重名
-    # option group_type ''         # 订阅策略的类型：不写为手动选择（selector），'urltest' 为自动测速
-    # option prefix ''             # 节点名前缀：节点名为「前缀 · 原名」，不写时用订阅名；在订阅之间唯一
-    option url 'https://example.com/sing-box.json'  # 返回完整的 sing-box JSON 配置（http / https），只取其中的节点
-    option update_interval '24h'   # sing-box 时长写法（界面按小时填）；不写或 '0' 时只手动更新
-    option user_agent ''           # 不写时为 sing-box/<内核版本> Hako/<插件版本>
-    option last_update '1792230866'  # 由 subscription.sh 写入：最近一次成功更新的时间（epoch）
-    # option last_error ''         # 由 subscription.sh 写入：最近一次失败的原因，成功后删除
-    # option enabled '0'           # 停用：不生成它的节点
+config outbound 'airport_a'
+    option tag '机场 A'
+    option type 'selector'
+    option hidden '1'
+    option policy_path 'https://example.com/sing-box.json'
+    option update_interval '24h'   # 0 表示仅手动更新
+    option external_policy_name_prefix 'A'
+    # option user_agent ''         # 留空时自动选择
 
 config log 'log'                   # → log
     # option disabled '1'          # 关闭日志：sing-box 启动后不再输出，日志页看不到内核日志
@@ -356,41 +329,42 @@ config outbound 'hk01'             # 节点示例
     option server 'example.com'
     option server_port '443'
     option uuid '…'
-    option tls_enabled '1'         # 其余字段：password、method、flow、tls_server_name、
-    …                              # tls_insecure、tls_utls_fingerprint、
-                                   # tls_reality_enabled/public_key/short_id；tls_fields（弹窗 TLS 页的「高级编辑」）是
-                                   # sing-box TLS 字段组成的 JSON 对象，原样合并进 tls，覆盖上面的同名字段，TLS 未启用时不用；
-                                   # 弹窗里 TLS 页的字段和它双向同步（改字段写进 JSON，改 JSON 回填字段），以 JSON 为准；
-                                   # JSON 里总显示 "enabled": true，不能写成 false（固定 TLS 的协议 sing-box 报 TLS required，
-                                   # 可选 TLS 的协议用「启用 TLS」关闭）；
-                                   # transport_type（ws | httpupgrade | grpc | http | quic）/path/host/service_name/method、
-                                   # transport_host（httpupgrade、http）是 list，http 全部输出，httpupgrade 取第一项
-                                   # （旧的单值 option 照常读取）；
-                                   # transport_headers（ws、httpupgrade、http）是 list，每项 "名称: 值"，同名多项生成值的数组；
-                                   # ws 没有 host 字段，Host 写在 transport_headers 里，不提供前置数据（early data）；
+    option tls_enabled '1'
+    option tls_fields '{"server_name":"example.com","alpn":["h2"]}'
+                                   # VMess、VLESS 和 Trojan 读取旧的 TLS 选项，同名字段以 tls_fields 为准。
+                                   # 保存时保留 tls_enabled，其他 TLS 设置合并进 tls_fields，包括 uTLS、Reality 和未展示的键。
+                                   # transport_type 留空为 TCP，可选 http、ws、httpupgrade、grpc 和 quic。
+                                   # http 支持 transport_host 列表、transport_path 和 transport_method。
+                                   # httpupgrade 使用单个 transport_host 和 transport_path。旧列表沿用第一项。
+                                   # ws 支持 transport_path、transport_max_early_data、transport_early_data_header_name。
+                                   # http、ws、httpupgrade 的 transport_headers 按行填写 "名称: 值"，同名项合并成数组。
+                                   # grpc 支持 transport_service_name 和 transport_permit_without_stream。
+                                   # http、grpc 均支持 transport_idle_timeout 和 transport_ping_timeout。
                                    # hysteria2：obfs_type/password，gecko 另有 obfs_min_packet_size/max_packet_size；hop_interval_max、
                                    # bbr_profile、brutal_debug、disable_chrome_parrot；realm_server_url 有值时经 Hysteria Realm 连接，
                                    # 不输出 server、server_port、server_ports，另有 realm_token、realm_realm_id、realm_stun_servers（list）、
                                    # realm_ip_version、realm_port_mapping_enabled/timeout/lifetime、realm_http_client（http_client 配置段）；
-                                   # snell：version（必填，4 即 v4/v5，或 6）、psk、userkey、reuse、obfs_mode/host（v4）、mode（v6）；
-                                   # socks：version、username、udp_over_tcp；http：username、path、headers（同 transport_headers 的 list）；
-                                   # vmess：uuid、security、alter_id、global_padding、authenticated_length、packet_encoding，可用 tls 与 transport；vless 也有 packet_encoding；
-                                   # shadowsocks：plugin、plugin_opts、udp_over_tcp；shadowsocks、trojan、anytls 的 password 必填；
+                                   # snell：version（必填，4 或 6）、psk、userkey、reuse。v4 使用 obfs_mode（none、http 或 tls）和 obfs_host，v6 使用 mode。
+                                   # socks：version（字符串 4、4a、5）、username、password（仅 5）、udp_over_tcp、udp_over_tcp_version。
+                                   # http：username、password、path、headers、version、disable_version_fallback、TLS 以及对应版本的传输字段。
+                                   # vmess：uuid、security、alter_id、global_padding、authenticated_length、packet_encoding。
+                                   # vless：uuid、flow、packet_encoding。省略编码时使用 xudp，disabled 生成显式空字符串。
+                                   # shadowsocks：plugin、plugin_opts、udp_over_tcp、udp_over_tcp_version（1 或 2，默认 2）；shadowsocks、trojan、anytls 的 password 必填；
                                    # hysteria2 另有 server_ports、hop_interval（设置后不输出 server_port）；
-                                   # tuic：uuid、password、congestion_control、udp_relay_mode、udp_over_stream（与 udp_relay_mode 互斥，
-                                   # 弹窗里只在中继模式为默认时显示）、zero_rtt_handshake、heartbeat；
+                                   # tuic：uuid、password、congestion_control、udp_relay_mode、udp_over_stream、
+                                   # zero_rtt_handshake、heartbeat。启用 udp_over_stream 时省略 udp_relay_mode。
                                    # hysteria、hysteria2、tuic 另有 QUIC 字段（弹窗的「QUIC」页）：initial_packet_size、
                                    # disable_path_mtu_discovery、idle_timeout、keep_alive_period、stream_receive_window、
                                    # connection_receive_window、max_concurrent_streams（窗口写 6MB 或 64 MB 这样的大小，纯数字按字节数输出）；
                                    # anytls：password（必填）、idle_session_check_interval、idle_session_timeout、min_idle_session、
                                    # client_metadata；naive：username、password、insecure_concurrency、extra_headers（同 transport_headers 的 list）、
-                                   # stream_receive_window、udp_over_tcp、quic，开启 quic 后另有 quic_congestion_control、
+                                   # stream_receive_window、udp_over_tcp、udp_over_tcp_version、quic，开启 quic 后另有 quic_congestion_control、
                                    # quic_session_receive_window（两个窗口写 6MB 这样的大小，纯数字按字节数输出）；
                                    # ssh：user、password、private_key（PEM 文本，按行输出为数组）、private_key_path、
                                    # private_key_passphrase、host_key、host_key_algorithms、client_version、cipher、mac、
                                    # kex_algorithm（后五项除 client_version 外都是 list）；
                                    # shadowsocks、vmess、vless、trojan、hysteria2、hysteria、tuic、snell、socks 另有 network；
-                                   # shadowsocks、vmess、vless、trojan 另有多路复用（弹窗的「多路复用」页）：multiplex_enabled/protocol/
+                                   # shadowsocks、vmess、vless、trojan 另有多路复用：multiplex_enabled/protocol/
                                    # max_connections/min_streams/max_streams/padding、multiplex_brutal_enabled/up_mbps/down_mbps
                                    # （max_streams 与另两个上限互斥，弹窗里填了最大连接数或最小流数就不显示最大流数）；
                                    # 节点的拨号字段只写在 dial_fields 里：这个 JSON 对象（任意 sing-box 拨号字段，
@@ -401,7 +375,7 @@ config outbound 'hk01'             # 节点示例
 config outbound 'proxy'            # 策略组也是 outbound
     option tag 'Proxy'
     option type 'selector'         # selector | urltest
-    list   outbounds 'hk'          # sing-box：成员，按列出的顺序；订阅写订阅的 section 名（订阅策略），订阅里的单个节点按带前缀的名字（见 3.1.1）
+    list   outbounds 'hk'          # 引用整个组，保留选择或测速行为
     list   outbounds 'direct'
     option default ''              # sing-box：selector 的默认出站，必须是成员，否则忽略并警告；留空用第一个成员
     option interrupt_exist_connections '0'  # sing-box：当前出站改变时中断现有连接（两种组都可用）
@@ -415,17 +389,19 @@ config outbound 'final'            # 规则都没命中的流量走这个组（r
 config outbound 'global'           # 全局模式使用的组
     option tag 'Global'
     option type 'selector'
-    option hidden '1'              # 隐藏的组自动包含配置自己的全部节点（不含订阅节点）、Direct 和所有未隐藏的组；组不会包含隐藏的组，所以不会形成循环
+    option hidden '1'              # 内置 Global 在全局模式下显示
 
 config outbound 'hk'               # 示例：在列出的节点中自动测速
     option tag '香港'
     option type 'urltest'
     list   outbounds 'hk01'
     list   outbounds 'hk02'
-    # list include 'sub_1792230866123'  # Hako：包含这个订阅的节点，排在 outbounds 之后（见 3.1.1）
-    # option filter 'hong kong|hk'  # Hako：只取原名匹配这个正则（不区分大小写）的订阅节点；只作用于 include
+    list include_other_group 'airport_a'  # 复用机场 A 的成员
+    option policy_regex_filter 'hong kong|hk'
+    option url 'https://www.gstatic.com/generate_204'
     option interval '3m'
-    option idle_timeout ''         # sing-box：闲置超过这个时间后暂停测速，默认 30m
+    option tolerance '50'          # 毫秒，填 0 时也使用默认值 50
+    option idle_timeout '30m'      # 闲置超过这个时间后暂停测速
 
 config route_rule                  # → route.rules[]，按顺序生成
     option builtin 'sniff'
@@ -483,7 +459,7 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 | 部分 | 生成内容 |
 | --- | --- |
 | 日志 | `config log 'log'` |
-| 出站 | 每个启用的 `outbound` 一个出站。策略组的成员就是 `outbounds` 列出的，按列出的顺序（即弹窗里拖动排好的顺序），再加上 `include` 的订阅里原名匹配 `filter` 的节点（见 3.1.1）；每个有节点的订阅生成一个同名的组，列出的订阅就是它（见 3.1.1）；隐藏的组（全局模式的 Global）再自动带上没列出的配置自己的节点（不含订阅节点）、Direct、所有未隐藏的组和各订阅的组。不提供「包含全部节点 / 全部策略组」。防环：列出的组若已直接或经其他组包含本组（隐藏的组算作包含所有未隐藏的组），就丢弃这个引用并警告（页面保存时已拦截，这里是保底，防导入或手改 UCI 造成的循环），例如 Proxy、Final 互相列出时两边都丢弃对方；`sing-box check` 查不出组的循环，要到启动时才报 circular outbound dependency 而无法启动 |
+| 出站 | 每个启用的策略组按 3.1.1 合并成员，只向 sing-box 输出原生字段。 |
 | 入站 | 启用的 `config inbound`：`tun`，或 `tproxy` 加 `direct`（DNS）；另有可单独启用的 `mixed`（代理端口，`username` / `password` 生成为 `users`）；启用 TProxy 时 `route.default_mark` 取 `firewall.output_mark`。都关闭时不生成入站，sing-box 只提供出站模式和组切换 |
 | 路由规则 | `config route_rule` 按顺序生成；默认动作 `route` 必须有有效的 `outbound`，否则跳过并警告；逻辑规则写作 `type 'logical'`、`mode`（and / or）和一个 `id`；它的子规则是单独的 `config route_subrule`，用 `option rule '<id>'` 指向它，按配置里的顺序生成为 `rules`；子规则只有匹配条件（字段同标准规则，外加 `invert`），或者用 `json` 原样写一条（多个条件、嵌套 logical）；没有条件的子规则跳过并警告，没有子规则的逻辑规则也跳过并警告；`hidden` 只用于界面，不生成；`final` 取 `route.final` 指向的节点或组 |
 | 内置路由规则 | 模板通过 `builtin` 标记内置规则，标记不会输出到 sing-box。旧配置按匿名节的完整内容匹配，每条默认规则最多识别一次。内置表格前四行依次为 `sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global`。表格只读，依次展示匹配条件、参数、动作、出站和注释，不提供操作列。匹配条件保留实际模式名 `Direct` 和 `Global`，规则页的内置直连出站显示为 `DIRECT`，策略组和自定义出站保留原标签。其余规则保留相对顺序。模板将 `geosite-cn` 和 `geoip-cn` 两条直连规则预置到自定义列表，旧配置的 `cn_site`、`cn_ip`、`private`、`reject_dot` 和 `reject_quic` 标记不再用于内置分类。拖动只交换自定义规则的位置。新规则默认排在模式规则之后、尚未改动的国内直连规则之前。「恢复默认规则」要求二次确认，按软件包的模板替换当前配置的所有路由规则和子规则，包括自定义及停用的规则。缺少引用的出站或规则集时禁止恢复。 |
@@ -540,12 +516,10 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 
 ### 3.3.4 订阅更新
 
-订阅（`config subscription`，见 3.1.1）是一个返回完整 sing-box JSON 配置的 URL，下载后存为 `/etc/hako/subscriptions/<配置标识>/<订阅 section 名>.json`，生成时只取其中的节点。不做 Clash 格式、分享链接或 base64 转换。更新由 `/usr/share/hako/subscription.sh` 完成（`update <配置标识> <订阅 section 名>` 更新一个，`due` 更新所有配置里到期的）：
+更换订阅地址或 User-Agent 时，保存前重新下载。定时更新与手动更新使用相同的下载与校验逻辑。订阅缓存按配置和策略组的稳定标识保存到 `/etc/hako/subscriptions/<配置标识>/<策略组标识>.json`。
 
-- **下载**：`uclient-fetch`，超时 30 秒（页面上手动更新、添加和编辑时 10 秒，LuCI 的调用 20 秒超时）；UA 用订阅的 `user_agent`，不写时为 `sing-box/<内核版本> Hako/<插件版本>`（没装内核时只有 Hako 部分），让订阅服务端返回 sing-box 格式。
-- **校验**：必须是 JSON 对象，且通过 `sing-box check`（没装内核时跳过检查）；任何一步失败都不动原文件，原因写进订阅的 `last_error`。
-- **替换**：内容与原文件相同时不写闪存、不重载；否则先复制到同目录的临时文件，再改名原子替换。成功后写 `last_update`、删掉 `last_error`。
-- **使用中则重载**：订阅所在的配置正是 `main.profile`，并且服务在运行，就执行 `/etc/init.d/hako reload`；一次 `due` 更新了同一配置的多个订阅时只重载一次。
+- 保存和更新先检查节点重名、引用循环、正则及空组，已安装内核时再运行 `sing-box check`。检查失败保留原配置和缓存。
+- 更新内容变化后才替换缓存并重载运行中的当前配置。
 - **定时**：服务运行期间，`/etc/crontabs/root` 里带 `#hako` 标记的一行每小时（第 30 分）执行 `subscription.sh due`，与日志轮转一起随服务启停写入、删除；所以 **Hako 停止时订阅不会自动更新**。`due` 遍历所有配置包里的订阅，不论配置是否在使用；距 `last_update` 达到 `update_interval`（留 5 分钟余量，避免每小时的检查刚好差几秒）或从未更新过的才下载。
 - 同一时间只有一次更新（`flock`）；页面上手动更新时如果正有更新在进行，提示稍后再试。输出同时写进插件日志 `app.log`。下载失败不影响正在运行的服务。
 
@@ -555,7 +529,7 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 React 全屏界面（通过 LuCI 登录，经 /ubus 读写 UCI）
    │ ubus / rpcd
    ▼
-rpcd ucode 插件（luci.hako）：状态、内核安装、可选的出站模式、组的当前节点和延迟（经 clash API）；配置的列表、新建（复制模板）、查看（生成的 JSON）、删除、切换；当前配置的订阅：列表（含各订阅的节点和更新状态）、添加、编辑、删除、更新
+rpcd ucode 插件（luci.hako）：状态、内核安装、可选的出站模式、组的当前节点和延迟（经 clash API）；配置的列表、新建（复制模板）、查看（生成的 JSON）、删除、切换；策略组保存、删除和订阅更新。
    │
    ▼
 /etc/init.d/hako（procd）
@@ -584,7 +558,7 @@ hako/
 │       ├── run.sh              # procd 运行它，它运行 sing-box 并管理 TProxy 规则
 │       ├── common.sh
 │       ├── core-install.sh
-│       ├── subscription.sh     # 下载、检查并替换订阅的内容（subscriptions/<配置标识>/<订阅>.json）；cron 每小时执行 due
+│       ├── subscription.sh     # 下载、检查并替换订阅的内容（subscriptions/<配置标识>/<策略组标识>.json）；cron 每小时执行 due
 │       ├── rule-set/           # geosite-cn.srs 和 geoip-cn.srs 随包提供，CI 分别刷新
 │       └── ucode/              # generate.uc、firewall.uc、migrate.uc、mode.uc、inspect.uc；
 │                               # clash.uc、config.uc、profile.uc 为共享模块，装到 /usr/share/ucode/hako/
@@ -606,7 +580,7 @@ hako/
 | --- | --- |
 | 活动 | 查看状态、网络、延迟、速度、活动连接和最近事件，切换出站模式、启停和重载服务 |
 | 接管 | 设置 TUN、TProxy、绕过地址和系统代理。服务运行时接管流量，DNS 和 FakeIP 在内核设置中管理 |
-| 策略 | 策略组、节点和订阅节点，见下方「策略页」 |
+| 策略 | 节点和策略组，见下方「策略页」 |
 | 规则 | 规则、规则集和设置使用独立标签。规则列表支持启停、搜索和拖动排序。新增时选择普通规则或逻辑规则，双击行编辑。两类规则共用匹配条件、反向匹配、注释和动作表单。规则表格分列显示动作和目标。选择 `action` 后展示对应的参数，保存时清除不再适用的字段。普通规则每个字段一行，同一字段的多个值在行内编辑，清空条件表示全部匹配。保存时各字段写入同一个 `route_rule`，由 sing-box 按原生规则匹配。逻辑规则用 `and` 或 `or` 组合独立子规则，允许重复字段和子规则反向匹配。路由与 DNS 共用子规则编辑器，普通子规则支持多个条件，逻辑子规则可继续添加普通或逻辑子规则。各层可独立反向匹配，只有最外层设置动作。逐层点击「完成」更新草稿，点击最外层的「保存」才写入配置。匹配来源地址随 `rule_set` 条件保存，注释只保存在 Hako 中。DNS 和路由共用接口地址条件，`interface_address` 按接口名分组，`default_interface_address` 直接填写地址列表。两者均可混合填写 IPv4、IPv6 和 CIDR 前缀。路由和 DNS 共用进程、用户、网关 MAC 及 DNS 服务器地址和搜索域条件。两个 DNS 映射按已启用的 `local` 标签分组。路由的 `client` 每行一个客户端名称，`network` 可选 `tcp`、`udp` 和 `icmp`，DNS 的 `network` 仅支持 `tcp` 和 `udp`。主表只显示自定义路由规则。点击「内置路由规则」查看四条固定规则。规则集支持远程、本地和内联三种类型。远程和本地的 `format` 默认自动识别，也可选择 `binary` 或 `source`。远程提供 `url`、可选的 `initial_path`、`http_client` 和 `update_interval`（以小时为单位，默认 24，支持小数）。本地提供 `path`。内联在 `type` 和 `tag` 下方展示无头规则表格，可增加、编辑和删除普通规则与逻辑规则。每条普通规则支持多条件，逻辑规则可嵌套 AND / OR，各层均可设置 `invert`。可编辑条件为域名四项、来源和目标 IP 地址段、端口及范围、网络、DNS 查询类型、进程三项与默认接口地址。不提供动作或出站，不引用其他规则集。只有保存规则集时才把完整数组写入 `rules`。DNS 规则和接管页的绕过规则集也引用这里的规则集。设置：按 sing-box 文档顺序列出路由器用得上的 `route` 字段：默认出站 `final`（默认选中 `Final`，选择「第一个出站」时留空）、进程查找 `find_process` 和邻居解析 `find_neighbor`（均默认关闭）、DHCP 租约文件 `dhcp_lease_files`、默认 HTTP 客户端 `default_http_client`（留空时 sing-box 用第一个 HTTP 客户端，空选项据此显示「第一个 HTTP 客户端」；一个都没定义时显示「未定义 HTTP 客户端」，使用远程规则集时需要配置 HTTP 客户端；远程规则集的 `http_client` 和 Hysteria2 realm 的「HTTP 客户端」留空则跟随这里，空选项显示「默认 HTTP 客户端」）、默认域名解析服务器 `default_domain_resolver`（默认 `local`，可选已启用且无绕行的非 FakeIP 服务器）。「配置…」复用拨号字段中 `domain_resolver` 的 `strategy`、`timeout`、`disable_cache`、`disable_optimistic_cache`、`rewrite_ttl` 和 `client_subnet`。仅选择服务器时输出标签，有附加参数时输出包含 `server` 的对象；不列出 `auto_detect_interface`（生成器总是开启）、`default_interface`、多网卡策略（`default_network_strategy`、`default_network_type`、`default_fallback_network_type`、`default_fallback_delay`），以及 Hako 在 TProxy 时自动设置的 `default_mark`（取防火墙的 `output_mark`） |
 | 设备 | 访问控制模式与设备列表 |
 | 内核设置 | 二级标签依次为：日志（禁用、级别、时间戳；禁用时隐藏后两项并保留其值）、DNS（基础设置包括 `final`、`strategy`、`optimistic`、`timeout`、`reverse_mapping`、`client_subnet`。开启 `optimistic` 时显示 `optimistic.timeout`，默认 `3d`，关闭后显示 `disable_cache`、`disable_expire`、`cache_capacity`。DNS 服务器列表（本地 DNS 可编辑 `type`、`tag`、`prefer_go`、`neighbor_domain` 和拨号字段。UDP、TCP 使用相同的表单，提供 `type`、`tag`、`server`、`server_port` 和拨号字段。TLS 和 QUIC 额外提供 TLS 弹窗，默认端口为 `853`。HTTPS 和 HTTP/3 共用 TLS 和拨号字段弹窗，默认端口为 `443`，默认路径为 `/dns-query`，`headers` 与 HTTP 客户端共用输入和校验方式。FakeIP 单独管理）、DNS 规则（自定义规则与内置规则分表展示，自定义列表支持普通规则、逻辑规则、搜索、启停、复制、删除和拖动排序，与路由复用匹配条件编辑器））、NTP（`enabled`、`server`、`server_port`、`interval`，下方「拨号字段」的「配置…」按钮打开通用表单）、HTTP 客户端（顶层 `http_clients` 的列表。只剩一个时禁止删除。基本页设置标签、HTTP 版本、版本回退和请求头。HTTP/2 显示 HTTP/2 字段，HTTP/3 显示 QUIC 字段和共用的 HTTP/2 字段。TLS 和拨号字段页使用通用字段表单。拨号字段中的出站 `detour` 和 DNS 服务器 `domain_resolver` 按标签选择，设置出站后其他拨号字段仍可编辑。客户端供规则页的默认 HTTP 客户端、规则集的下载方式和 Hysteria2 realm 选用）、sing-box API（使用单页表单，直接编辑当前配置中的第一个服务。未配置时默认关闭，预填监听地址 `127.0.0.1:9091`。面板放在 API 基本设置下方，和监听设置一起保存，高级监听设置默认折叠。生成器仍按顺序输出所有已启用且配置了端口的服务）、实验性（再分两个子标签：Clash API（监听地址、密钥、外部面板及其下载地址和下载出站、允许的来源、允许私有网络访问；默认出站模式不在界面上提供）、缓存文件（启用、路径、缓存 ID、保存 FakeIP、保存 DNS 缓存）；都写在 `hako` 里）。只用于生成配置；配置来源为原生 JSON 时不生效 |
@@ -616,25 +590,33 @@ hako/
 
 #### 策略页
 
-sing-box 的出站都在这里，从上到下三块：策略组、本地节点、订阅节点；「添加」按钮在各自列表底部。当前出站和延迟每 5 秒从运行中的 sing-box 刷新；切换当前出站立即生效，订阅的操作也立即生效（见 3.1.1），其余保存并应用后生效。
+策略页展示本地节点和策略组。策略组菜单可以编辑、复制、删除或测速。配置了订阅的策略组可通过右键菜单的「更新订阅」手动更新。「全部更新」包含隐藏组。
 
 - **策略组**：
   - 列表：名称、类型（手动选择 / 自动测速）、当前出站；可拖动排序。
   - 当前出站是一个按钮，显示当前出站的名称和延迟（参考 Surge）：点击弹出菜单，第一项是「延迟测试」，下面列出全部成员及 sing-box 测得的延迟；手动选择组在菜单里切换，自动测速组只列出。「延迟测试」经 clash API 的 `/group/{name}/delay` 一次并发测完全部成员，测速地址和超时取设置页的测速配置；没有响应的显示「超时」，直到再次测通；延迟按 <300 ms / <800 ms / 更高分绿、橙、红三色；当前出站是组时，沿着它的当前出站找到实际的节点，显示那个节点的延迟。
   - sing-box 未运行时当前出站显示「未运行」；运行中但还没有这个组（新加的组）显示「保存并应用后生效」。
   - 全局代理模式时，全局模式路由规则指向的组（默认隐藏的 Global）显示在列表第一行，只能切换当前出站，不能编辑、删除或拖动；其他模式下不显示。
-  - 弹窗：名称、类型、出站标签、包含订阅节点（和出站标签一样用可拖动排序的列表，按这个顺序放入节点；下拉框只列开启的订阅）、节点筛选（正则，不区分大小写，按订阅节点的原名匹配，只作用于包含进来的节点；保存时检查正则是否有效）、默认出站（手动选择；第一项「第一个成员」，只列出当前的成员）、测速地址、测速间隔（分钟）、闲置超时（分钟）、容差（毫秒）（以上四项为自动测速）、中断现有连接。
-  - 出站标签用可拖动排序的列表，生成时按这个顺序。下拉框依次为：节点、各订阅（显示为「订阅名（订阅）」，是一个策略，不列出它的单个节点）、Direct、策略组（不列出本组）。
+  - 基本信息按 `type` 切换字段和官方文档链接。两类组都提供 `tag` 和 `interrupt_exist_connections`，新组默认关闭中断现有连接。`selector` 的 `default` 默认为「第一个成员」，指定时必须属于当前组。`urltest` 的 `url` 默认使用 `https://www.gstatic.com/generate_204`，支持 HTTP 和 HTTPS。`interval` 和 `idle_timeout` 按分钟填写，默认分别为 3 和 30，前者不能超过后者。`tolerance` 按毫秒填写，接受 0 到 65535 的整数，默认 50。
+  - 弹窗左侧展示基本信息，右侧依次展示「成员」和「订阅」卡片，窄屏下纵向排列。成员卡片可分别排序 `outbounds` 和 `include_other_group`。填写 `policy_path` 后显示更新间隔、节点前缀和 User-Agent。
   - 保存时检查循环引用：列出的组若已直接或经其他组包含本组，列表标红并提示「在策略组中发现了循环引用：<组名>」（参考 Surge），不能保存；判断与生成器的防环一致，默认出站也不列出这样的成员。
 - **本地节点**（手动添加的节点）：
-  - 上方工具栏：「延迟测试」（测 Global 组，即测配置自己的节点；订阅节点在各订阅的「详情」里测）和右侧的「共 N 个」。
+  - 节点菜单中的「测试延迟」通过 `/proxies/{name}/delay` 只测当前节点。「测试全部」使用 Global 组。两者共用设置页的测速地址和超时。
+  - 新建、复制、重命名节点时，按订阅节点加上前缀后的完整标签检查重名。隐藏组和被筛选掉的节点也参与检查。保存和订阅更新共用同一把锁，检查失败时保留原配置和订阅缓存。
   - 列表：名称、协议、服务器（地址:端口）、延迟（任一组测得的结果）；不能拖动排序；增删改。
-  - 弹窗分标签页：基本、TLS、传输、多路复用、QUIC、拨号字段；按协议显示对应字段（见 3.2 的节点示例），一页的字段全部隐藏时这一页不显示。
-- **订阅节点**（见 3.1.1）：
-  - 一张表，每行一个订阅，按订阅在配置里的顺序：名称、类型（手动选择 / 自动测速）、当前出站（同策略组：显示当前节点和延迟，点击弹出成员菜单，手动选择的在此切换；sing-box 未运行时显示「未运行」，订阅没有节点时显示「-」）、订阅地址（过长时截断，悬停显示完整地址）、节点数、更新（上次更新的时间，失败时改为红字写原因）。
-  - 操作：「详情」「更新」「编辑」「删除」。「详情」打开弹窗，只读列出这个订阅的节点：名称、协议、服务器（地址:端口）、延迟，上方有「延迟测试」（测这个订阅的组，只测它的节点）和「共 N 个」；「更新」进行中显示「更新中…」。
-  - 底部「添加」打开弹窗（与策略组、节点的弹窗同宽、同样式，不带说明文字）：订阅名、类型（手动选择 / 自动测速）、节点名前缀（占位文字是订阅名）、订阅地址、更新间隔（小时）、User-Agent，按钮为「下载并保存」，下载失败时弹窗里红字写原因、不保存；「编辑」打开同样的弹窗，按钮为「保存」。
-  - 还没有订阅时只显示一句说明和「添加」。
+  - Shadowsocks 分为「基本」「多路复用」「拨号字段」三个标签页。「基本」页左侧填写基本信息，右侧设置插件、网络和 `udp_over_tcp`。选择 `plugin` 后显示 `plugin_opts`。开启 `udp_over_tcp` 后显示 `version`（默认 2），同时禁用「多路复用」标签页。切换标签页保留草稿，保存时只写入生效的字段。
+  - VMess、VLESS 和 Trojan 使用「基本」「TLS」「传输层」「多路复用」「拨号字段」五个标签页。基本页左侧显示服务器和认证信息，右侧按协议显示连接选项。VMess 的旧加密选项为 `aes-128-cfb`，VLESS 区分默认和禁用 UDP 包编码，Trojan 密码保留首尾空格。
+  - Hysteria2 和 TUIC 使用双栏基本页，共用 TLS、QUIC 和拨号字段表单。TLS 始终开启，隐藏顶层开关。密码和令牌保留首尾空格。
+  - Hysteria2 基本页的「端口跳跃」在单端口和端口范围间切换。范围格式为 `起始端口:结束端口`，跳跃间隔默认 30 秒。混淆默认关闭，选择 salamander 或 gecko 后必须填写混淆密码。Gecko 的默认包长范围为 512 到 1200 字节。
+  - Realm 页填写 `server_url` 后，必须填写 `realm_id` 和 STUN 服务器，地址和端口设置不再生效。选择 IPv6 时隐藏端口映射，HTTP 客户端沿用共享客户端选择框。
+  - TUIC 校验 UUID，心跳默认 10 秒。启用 `udp_over_stream` 时禁用 `udp_relay_mode`，关闭时恢复先前的选择。
+  - AnyTLS 使用「基本」「TLS」「拨号字段」三个标签页。空闲会话检查间隔和超时默认 30 秒，最少空闲会话数默认 0。TLS 始终开启。拨号字段保留 `tcp_fast_open`，由内核检查兼容性。
+  - NaiveProxy 使用「基本」「拨号字段」两个标签页。基本页提供请求头、UDP over TCP 版本选择和 QUIC 设置。TLS 卡片只提供 `server_name`、`certificate`、`certificate_path` 和 `ech`。按 1.15.0-beta.3 保留 `quic_session_receive_window`。
+  - Snell 使用「基本」「拨号字段」两个标签页。v4 支持 HTTP 和 TLS 混淆，v6 使用流量整形。v6 的 `psk` 按 UTF-8 校验 12 到 255 字节。切换版本保留草稿，保存时只写入当前版本适用的字段。
+  - SSH 分为「基本」「私钥」「高级」「拨号字段」。端口和用户名预填 22 和 root，允许留空。私钥支持多行内容或文件路径，两者同时填写时内核优先使用内容。高级页提供主机密钥、客户端版本和算法列表。
+  - SOCKS 默认启用版本 5，选 4 或 4a 后隐藏密码并在保存时省略。UDP over TCP 可选版本 1 或 2。
+  - HTTP 出站的 `version` 默认自动，保存时省略。设置路径或 Host 请求头会使用 HTTP/1，两者不能同时设置。其余自动配置使用 HTTP/2。根据实际版本展示 HTTP/2 或 QUIC 标签页，HTTP/1 不显示传输参数。HTTP/3、禁止回退的 HTTP/2 必须启用 TLS。
+
 
 设置放在用户处理那件事时会去找的页面上；很少改、偏技术的 sing-box 全局设置放进「内核设置」。
 

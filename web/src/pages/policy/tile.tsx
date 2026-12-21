@@ -1,5 +1,5 @@
 import { PlusIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -27,12 +27,14 @@ export function SectionAction({ children, busy, disabled, onClick }: { children:
   )
 }
 
-// a node, group or subscription as a tile: what it is, its name, and a
+// a node or group as a tile: what it is, its name, and a
 // last line; clicking it opens its menu, on its right
 export function Tile({ caption, name, foot, children }: { caption: ReactNode; name: string; foot: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
+        onContextMenu={(event) => { event.preventDefault(); setOpen(true) }}
         render={
           <button
             type="button"

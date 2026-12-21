@@ -161,6 +161,8 @@ config outbound 'node_hk'
   option server_port '8388'
   option method 'aes-128-gcm'
   option password 'placeholder-password'
+  option udp_over_tcp '1'
+  option udp_over_tcp_version '1'
 
 config outbound 'node_us'
   option tag 'US 01'
@@ -182,11 +184,13 @@ config outbound 'auto'
   option url 'https://www.gstatic.com/generate_204'
   option interval '3m'
   option tolerance '50'
+  option idle_timeout '30m'
 
 config outbound 'auto_us'
   option tag 'Auto US'
   option type 'urltest'
-  list outbounds 'node_us'
+  option include_all_proxies '1'
+  option policy_regex_filter '^us'
 
 # a logical rule: a device and a domain, one of them an or of two written
 # as JSON, and not the mainland addresses of a rule set named by its section

@@ -6,8 +6,8 @@ import { activeDnsServers, dnsServerDetour } from '@/lib/core'
 import { conditionKeys, conditionText, MATCH_KEYS, MATCH_SOURCE, ruleSets, type ConditionOptions } from '@/lib/conditions'
 import { dnsConfigServerChoices, names, nativeRuleUsers, resolveSection, ruleTree } from '@/lib/dns-rule-data'
 import { headlessRulesError, headlessSummary, readHeadlessRules } from '@/lib/headless-rules'
-import { deleteSections, durationField, findOutbound, findSubscription, list } from '@/lib/outbounds'
-import { isGroup, label, type Profile, type Subscription } from '@/lib/policy'
+import { deleteSections, durationField, findOutbound, list } from '@/lib/outbounds'
+import { isGroup, label, type Profile } from '@/lib/policy'
 import { routeAction, routeActionOptions, type RouteActionValues } from '@/lib/route-actions'
 import { readRouteChild, routeMatches, subruleError, type MatchRule } from '@/lib/rule-matches'
 import { addSection, applying, deleteOptions, flag, getConfig, order, setOptions, writeSection, type UciSection } from '@/lib/uci'
@@ -68,10 +68,10 @@ export function ruleText(profile: Profile, section: UciSection) {
   return { type: `${section.invert === '1' ? 'not ' : ''}${logicalMode(section)}`, value }
 }
 
-export function outboundChoice(profile: Profile, subscriptions: Subscription[], section: UciSection) {
+export function outboundChoice(profile: Profile, section: UciSection) {
   const ref = typeof section.outbound === 'string' ? section.outbound : ''
   if (!ref) return ''
-  return findOutbound(profile, ref)?.['.name'] ?? findSubscription(subscriptions, ref)?.name ?? ref
+  return findOutbound(profile, ref)?.['.name'] ?? ref
 }
 
 // DIRECT is a display alias for the built-in direct outbound only. Preserve
@@ -81,16 +81,16 @@ function outboundLabel(section: UciSection) {
   return section.type === 'direct' && section.hidden === '1' && tag === 'Direct' ? 'DIRECT' : tag
 }
 
-export function outboundText(profile: Profile, subscriptions: Subscription[], choice: string) {
+export function outboundText(profile: Profile, choice: string) {
   const section = findOutbound(profile, choice)
   if (section) return outboundLabel(section)
-  return findSubscription(subscriptions, choice)?.tag ?? choice
+  return choice
 }
 
 export type ChoiceGroup = { title: string; items: [string, string][] }
 
 // A bypass may omit its fallback outbound. Only final can follow the first one.
-export function outboundChoices(profile: Profile, subscriptions: Subscription[], current: string, target: 'rule' | 'final' | 'bypass' = 'rule'): ChoiceGroup[] {
+export function outboundChoices(profile: Profile, current: string, target: 'rule' | 'final' | 'bypass' = 'rule'): ChoiceGroup[] {
   const outbounds = profile.outbounds.filter((section) => section.type !== 'shadowtls')
   const named = (sections: UciSection[]) => sections.map((section): [string, string] => [section['.name'], outboundLabel(section)])
   const groups: ChoiceGroup[] = [
@@ -98,22 +98,21 @@ export function outboundChoices(profile: Profile, subscriptions: Subscription[],
       title: '',
       items: named(outbounds.filter((section) => !isGroup(section) && section.hidden === '1')),
     },
-    { title: '节点', items: named(outbounds.filter((section) => !isGroup(section) && section.hidden !== '1')) },
-    { title: '策略组', items: named(outbounds.filter((section) => isGroup(section) && section.hidden !== '1')) },
-    { title: '订阅', items: subscriptions.filter((sub) => sub.enabled).map((sub): [string, string] => [sub.name, sub.tag]) },
+    { title: '节点', items: named(outbounds.filter((section) => !isGroup(section) && section.hidden !== '1' && section.enabled !== '0')) },
+    { title: '策略组', items: named(outbounds.filter((section) => isGroup(section) && section['.name'] !== 'global' && section.enabled !== '0')) },
   ]
   if (current && !groups.some((group) => group.items.some(([value]) => value === current)))
-    groups[0].items.unshift([current, outboundText(profile, subscriptions, current)])
+    groups[0].items.unshift([current, outboundText(profile, current)])
   if (target === 'final') groups[0].items.unshift(['', '第一个出站'])
   if (target === 'bypass') groups[0].items.unshift(['', '不指定'])
   return groups.filter((group) => group.items.length)
 }
 
-export function routeActionTarget(profile: Profile, subscriptions: Subscription[], section: UciSection) {
+export function routeActionTarget(profile: Profile, section: UciSection) {
   const action = routeAction(section)
   if (action === 'route' || action === 'bypass') {
-    const choice = outboundChoice(profile, subscriptions, section)
-    return choice ? outboundText(profile, subscriptions, choice) : ''
+    const choice = outboundChoice(profile, section)
+    return choice ? outboundText(profile, choice) : ''
   }
   if (action === 'resolve') {
     if (!section.server) return '按 DNS 规则'
@@ -491,10 +490,10 @@ export type RouteValues = {
   resolverFields: ClientOptions | null
 }
 
-export function routeValues(profile: Profile, subscriptions: Subscription[]): RouteValues {
+export function routeValues(profile: Profile): RouteValues {
   const route = routeSection(profile)
   return {
-    final: finalChoice(profile, subscriptions),
+    final: finalChoice(profile),
     findProcess: flag(route?.find_process),
     findNeighbor: flag(route?.find_neighbor),
     leaseFiles: list(route?.dhcp_lease_files),
@@ -532,10 +531,10 @@ export async function saveRoute(profile: Profile, values: RouteValues) {
   })
 }
 
-export function finalChoice(profile: Profile, subscriptions: Subscription[]) {
+export function finalChoice(profile: Profile) {
   const ref = String(routeSection(profile)?.final ?? '')
   if (!ref) return ''
-  return findOutbound(profile, ref)?.['.name'] ?? findSubscription(subscriptions, ref)?.name ?? ref
+  return findOutbound(profile, ref)?.['.name'] ?? ref
 }
 
 export function httpClients(profile: Profile) {

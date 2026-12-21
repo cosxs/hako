@@ -10,7 +10,7 @@
 'use strict';
 
 import { cursor } from 'uci';
-import { readfile } from 'fs';
+import { readfile, writefile } from 'fs';
 import { DEVICE, current_profile, profile_source, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
 import { router_users, bypass_ids } from 'hako.config';
 
@@ -239,8 +239,7 @@ function json_fields(section, option) {
 
 // convert the options of a section by a field table; "enabled" is the UCI
 // switch of array elements unless the object has a field of that name, and
-// "hidden" is not a field: it hides a section in Hako, and makes a group take
-// all the others
+// "hidden" is not a field: it hides a section in Hako.
 function convert(section, fields, where, refs) {
   const result = {};
   for (let key, value in section) {
@@ -352,7 +351,7 @@ function tls(section, required) {
   const reality = bool(section.tls_reality_enabled);
   const fingerprint = section.tls_utls_fingerprint || (reality ? 'chrome' : null);
 
-  return merge({
+  const options = merge({
     enabled: true,
     server_name: section.tls_server_name,
     insecure: bool(section.tls_insecure) || null,
@@ -363,6 +362,9 @@ function tls(section, required) {
       short_id: section.tls_reality_short_id
     } : null
   }, json_fields(section, 'tls_fields'));
+  if (required)
+    options.enabled = true;
+  return options;
 }
 
 // transport_host is a list for http; httpupgrade takes the first host
@@ -376,21 +378,31 @@ function transport(section) {
       host: length(hosts) ? hosts : null,
       path: section.transport_path,
       method: section.transport_method,
-      headers: headers(section, 'transport_headers')
+      headers: headers(section, 'transport_headers'),
+      idle_timeout: section.transport_idle_timeout,
+      ping_timeout: section.transport_ping_timeout
     };
 
   case 'ws':
     return {
       type: 'ws',
       path: section.transport_path,
-      headers: headers(section, 'transport_headers')
+      headers: headers(section, 'transport_headers'),
+      max_early_data: number(section.transport_max_early_data),
+      early_data_header_name: section.transport_early_data_header_name
     };
 
   case 'httpupgrade':
     return { type: 'httpupgrade', host: hosts[0], path: section.transport_path, headers: headers(section, 'transport_headers') };
 
   case 'grpc':
-    return { type: 'grpc', service_name: section.transport_service_name };
+    return {
+      type: 'grpc',
+      service_name: section.transport_service_name,
+      idle_timeout: section.transport_idle_timeout,
+      ping_timeout: section.transport_ping_timeout,
+      permit_without_stream: bool(section.transport_permit_without_stream) || null
+    };
 
   case 'quic':
     return { type: 'quic' };
@@ -433,11 +445,13 @@ function hopping(section) {
   };
 }
 
-// the QUIC fields of hysteria2 and tuic
-function quic(section) {
+// HTTP clients, HTTP CONNECT and QUIC nodes share these transport fields.
+function http_transport(section, version) {
+  if (version == 1)
+    return {};
   return {
-    initial_packet_size: number(section.initial_packet_size),
-    disable_path_mtu_discovery: bool(section.disable_path_mtu_discovery) || null,
+    initial_packet_size: version == 3 ? number(section.initial_packet_size) : null,
+    disable_path_mtu_discovery: (version == 3 && bool(section.disable_path_mtu_discovery)) || null,
     idle_timeout: section.idle_timeout,
     keep_alive_period: section.keep_alive_period,
     stream_receive_window: size(section.stream_receive_window),
@@ -458,13 +472,21 @@ function realm(section) {
     realm_id: section.realm_realm_id,
     stun_servers: nonempty(section.realm_stun_servers),
     ip_version: number(section.realm_ip_version),
-    port_mapping: bool(section.realm_port_mapping_enabled) ? {
+    port_mapping: number(section.realm_ip_version) != 6 && bool(section.realm_port_mapping_enabled) ? {
       enabled: true,
       timeout: section.realm_port_mapping_timeout,
       lifetime: section.realm_port_mapping_lifetime
     } : null,
     http_client: section.realm_http_client
   };
+}
+
+// Preserve the boolean shorthand for configurations without a version.
+function udp_over_tcp(section) {
+  if (!bool(section.udp_over_tcp))
+    return null;
+  const version = number(section.udp_over_tcp_version);
+  return version == null ? true : { enabled: true, version: version };
 }
 
 function proxy_outbound(section) {
@@ -486,8 +508,8 @@ function proxy_outbound(section) {
       plugin: section.plugin,
       plugin_opts: section.plugin ? section.plugin_opts : null,
       network: section.network,
-      udp_over_tcp: bool(section.udp_over_tcp) || null,
-      multiplex: multiplex(section)
+      udp_over_tcp: udp_over_tcp(section),
+      multiplex: bool(section.udp_over_tcp) ? null : multiplex(section)
     });
 
   case 'vmess':
@@ -508,7 +530,8 @@ function proxy_outbound(section) {
     return merge(outbound, {
       uuid: section.uuid,
       flow: section.flow,
-      packet_encoding: section.packet_encoding,
+      // Omitted means xudp. UCI needs a marker for the explicit empty string.
+      packet_encoding: section.packet_encoding == 'disabled' ? '' : section.packet_encoding,
       network: section.network,
       tls: tls(section),
       transport: transport(section),
@@ -533,7 +556,7 @@ function proxy_outbound(section) {
       password: section.password,
       up_mbps: number(section.up_mbps),
       down_mbps: number(section.down_mbps),
-      obfs: section.obfs_password ? {
+      obfs: (section.obfs_type || section.obfs_password) ? {
         type: section.obfs_type || 'salamander',
         password: section.obfs_password,
         min_packet_size: gecko ? number(section.obfs_min_packet_size) : null,
@@ -545,7 +568,7 @@ function proxy_outbound(section) {
       disable_chrome_parrot: bool(section.disable_chrome_parrot) || null,
       realm: via,
       tls: tls(section, true)
-    }), quic(section)), via ? { server: null, server_port: null } : hopping(section));
+    }), http_transport(section, 3)), via ? { server: null, server_port: null } : hopping(section));
   }
 
   case 'tuic':
@@ -553,13 +576,13 @@ function proxy_outbound(section) {
       uuid: section.uuid,
       password: section.password,
       congestion_control: section.congestion_control,
-      udp_relay_mode: section.udp_relay_mode,
+      udp_relay_mode: bool(section.udp_over_stream) ? null : section.udp_relay_mode,
       udp_over_stream: bool(section.udp_over_stream) || null,
       zero_rtt_handshake: bool(section.zero_rtt_handshake) || null,
       heartbeat: section.heartbeat,
       network: section.network,
       tls: tls(section, true)
-    }), quic(section));
+    }), http_transport(section, 3));
 
   case 'anytls':
     return merge(outbound, {
@@ -571,11 +594,11 @@ function proxy_outbound(section) {
       tls: tls(section, true)
     });
 
-  // naive takes the server name only from the tls fields
-  // the QUIC options count with quic only; a window is a size such as 6MB,
-  // or a number of bytes
+  // NaiveProxy in beta.3 uses Cronet, with a limited set of TLS options
+  // and its own receive windows instead of the generic QUIC options.
   case 'naive': {
     const over_quic = bool(section.quic);
+    const secure = json_fields(section, 'tls_fields') ?? {};
 
     return merge(outbound, {
       username: section.username,
@@ -583,15 +606,21 @@ function proxy_outbound(section) {
       insecure_concurrency: number(section.insecure_concurrency),
       extra_headers: headers(section, 'extra_headers'),
       stream_receive_window: size(section.stream_receive_window),
-      udp_over_tcp: bool(section.udp_over_tcp) || null,
+      udp_over_tcp: udp_over_tcp(section),
       quic: over_quic || null,
       quic_congestion_control: over_quic ? section.quic_congestion_control : null,
       quic_session_receive_window: over_quic ? size(section.quic_session_receive_window) : null,
-      tls: merge({ enabled: true, server_name: section.tls_server_name }, json_fields(section, 'tls_fields'))
+      tls: {
+        enabled: true,
+        server_name: secure.server_name ?? section.tls_server_name,
+        certificate: secure.certificate,
+        certificate_path: secure.certificate_path,
+        ech: secure.ech
+      }
     });
   }
 
-  // version 4 obfuscates as HTTP, version 6 shapes traffic instead
+  // Version 4 supports HTTP and TLS obfuscation. Version 6 uses mode.
   case 'snell': {
     const version = number(section.version);
 
@@ -602,7 +631,7 @@ function proxy_outbound(section) {
       reuse: bool(section.reuse) || null,
       network: section.network,
       obfs_mode: (version == 4) ? section.obfs_mode : null,
-      obfs_host: (version == 4) ? section.obfs_host : null,
+      obfs_host: (version == 4 && section.obfs_mode in [ 'http', 'tls' ]) ? section.obfs_host : null,
       mode: (version == 6) ? section.mode : null
     });
   }
@@ -611,8 +640,8 @@ function proxy_outbound(section) {
     return merge(outbound, {
       user: section.user,
       password: section.password,
-      // PEM written in one text, given as its lines
-      private_key: section.private_key ? filter(split(section.private_key, '\n'), (line) => trim(line) != '') : null,
+      // Keep PEM line breaks, including the empty line after key headers.
+      private_key: section.private_key ? split(join('\n', list(section.private_key)), '\n') : null,
       private_key_path: section.private_key_path,
       private_key_passphrase: section.private_key_passphrase,
       host_key: nonempty(section.host_key),
@@ -627,26 +656,33 @@ function proxy_outbound(section) {
     return merge(outbound, {
       version: section.version,
       username: section.username,
-      password: section.password,
+      password: (!section.version || section.version == '5') ? section.password : null,
       network: section.network,
-      udp_over_tcp: bool(section.udp_over_tcp) || null
+      udp_over_tcp: udp_over_tcp(section)
     });
 
-  case 'http':
-    return merge(outbound, {
+  case 'http': {
+    const version = number(section.version);
+    const request = headers(section, 'headers');
+    const hasHost = length(filter(keys(request ?? {}), (key) => lc(key) == 'host'));
+    const effective = version || ((section.path || hasHost) ? 1 : 2);
+    return merge(merge(outbound, {
       username: section.username,
       password: section.password,
       path: section.path,
-      headers: headers(section, 'headers'),
+      headers: request,
+      version: version || null,
+      disable_version_fallback: bool(section.disable_version_fallback) || null,
       tls: tls(section)
-    });
+    }), http_transport(section, effective));
+  }
   }
 
   warn(`hako: skipping outbound ${section['.name']}: unsupported type '${section.type}'\n`);
   return null;
 }
 
-const groups = filter(sections, (section) => section.type in GROUP_TYPES);
+let groups = filter(sections, (section) => section.type in GROUP_TYPES);
 
 const proxyOutbounds = [];
 const proxies = [];
@@ -663,111 +699,86 @@ for (let section in sections) {
   }
 }
 
-// the subscriptions of the profile, in their order, take their nodes from
-// what they downloaded: the outbounds and endpoints that are no groups,
-// direct, block or dns, named with the prefix of the subscription. One then
-// named as an outbound of the profile, or as a node of a subscription
-// before, is skipped. A subscription is a policy as well: a group of its
-// nodes, named as the subscription, which groups and rules take as any
-// other. One switched off gives no nodes and no group
-const NOT_NODES = [ 'direct', 'block', 'dns', 'selector', 'urltest' ];
-const subscriptions = [];
+// A policy_path owns its download. Stage changed downloads
+// under a private directory, falling back to the current cache for others.
+const staged = getenv('HAKO_STAGED_SOURCES');
+const report = getenv('HAKO_GROUP_REPORT');
+const issues = [];
+function group_issue(message) {
+  push(issues, message);
+  warn(`hako: ${message}\n`);
+}
+
 const subNodes = [];
-
+const external = {};
+const sourceNodes = {};
 const taken = {};
-for (let section in sections)
-  taken[tag(section)] = 'the profile has an outbound of that name';
+for (let section in sections) {
+  if (taken[tag(section)])
+    group_issue(`重复的出站标签：${tag(section)}`);
+  taken[tag(section)] = true;
+}
 
-puci.foreach(PROFILE, 'subscription', (section) => {
-  const name = section.tag || section['.name'];
-  const subscription = { section: section, name: name, nodes: null };
-  push(subscriptions, subscription);
-  if (section.enabled == '0')
-    return;
-
+for (let group in groups) {
+  if (!group.policy_path)
+    continue;
+  const id = group['.name'];
+  const path = subscription_file(current_profile(uci), id);
+  const prefix = subscription_prefix(group);
   let sub = null;
   try {
-    sub = json(readfile(subscription_file(current_profile(uci), section['.name']) ?? '') ?? '');
+    if (path)
+      sub = json((staged ? readfile(`${staged}/${id}.json`) : null) ?? readfile(path) ?? '');
   }
   catch (e) {}
-
-  if (type(sub) != 'object')
-    warn(`hako: subscription '${name}' has not been downloaded\n`);
-
-  const prefix = subscription_prefix(section);
   const nodes = [];
   const named = {};
   for (let kind in [ 'outbounds', 'endpoints' ]) {
-    for (let node in sub?.[kind] ?? []) {
-      if (type(node) != 'object' || type(node.tag) != 'string' || node.type in NOT_NODES)
+    if (type(sub?.[kind]) != 'array')
+      continue;
+    for (let node in sub[kind]) {
+      if (type(node) != 'object' || type(node.tag) != 'string' || !length(node.tag) ||
+          node.type in [ 'direct', 'block', 'dns', 'selector', 'urltest' ])
         continue;
-
       const nodeTag = subscription_node(prefix, node.tag);
       if (taken[nodeTag]) {
-        warn(`hako: skipping node '${nodeTag}' of subscription '${name}': ${taken[nodeTag]}\n`);
+        group_issue(`${tag(group)} 的节点「${nodeTag}」重名，请调整节点前缀`);
         continue;
       }
-
-      taken[nodeTag] = `subscription '${name}' has a node of that name`;
+      taken[nodeTag] = true;
       named[node.tag] = nodeTag;
-      push(nodes, { tag: nodeTag, original: node.tag, type: node.type, node: node, endpoint: kind == 'endpoints' });
+      const n = { tag: nodeTag, original: node.tag, type: node.type, node: node, endpoint: kind == 'endpoints' };
+      push(nodes, n);
+      push(subNodes, n);
+      external[nodeTag] = n;
       node.tag = nodeTag;
     }
   }
 
-  // a node connects through another node of its subscription only, named
-  // as that one is now; groups of the subscription are not taken
   for (let n in nodes) {
     if (n.node.detour == null)
       continue;
-
     if (named[n.node.detour])
       n.node.detour = named[n.node.detour];
-    else {
-      warn(`hako: node '${n.tag}' of subscription '${name}': dropping detour '${n.node.detour}', not a node of the subscription\n`);
+    else
       delete n.node.detour;
-    }
   }
-
-  subscription.nodes = nodes;
-  for (let n in nodes)
-    push(subNodes, n);
-});
-
-// the group of a subscription, of its nodes but the shadowtls ones, which
-// only carry another node; none without nodes, or when its name is taken
-for (let sub in subscriptions) {
-  sub.members = map(filter(sub.nodes ?? [], (n) => n.type != 'shadowtls'), (n) => n.tag);
-  if (sub.nodes == null || !length(sub.members))
-    continue;
-
-  if (taken[sub.name]) {
-    warn(`hako: subscription '${sub.name}' is no policy: ${taken[sub.name]}\n`);
-    continue;
+  sourceNodes[id] = filter(nodes, (n) => n.type != 'shadowtls');
+  if (!length(sourceNodes[id])) {
+    const message = tag(group) + ' 的订阅没有可用节点';
+    if (staged && !readfile(staged + '/' + id + '.json') && !sub)
+      warn(message + '\n');
+    else
+      group_issue(message);
   }
-
-  taken[sub.name] = `subscription '${sub.name}' is named so`;
-  sub.group = sub.name;
 }
 
-// a subscription by section name, or else by its name
-function find_subscription(ref) {
-  for (let s in subscriptions)
-    if (s.section['.name'] == ref)
-      return s;
+// A migrated, never downloaded source has no usable outbound yet. Keep it
+// editable in UCI, but do not create a bogus empty group on startup.
+groups = filter(groups, (g) => !g.policy_path || length(sourceNodes[g['.name']]) ||
+  length(list(g.outbounds)) || length(list(g.include_other_group)) || bool(g.include_all_proxies));
 
-  for (let s in subscriptions)
-    if (s.name == ref)
-      return s;
-
-  return null;
-}
-
-function sub_node(ref) {
-  return filter(subNodes, (n) => n.tag == ref)[0];
-}
-
-// a reference is a section name, or else a tag
+// A reference is a section name or a tag.
 function find(candidates, ref) {
   if (ref == null || ref == '')
     return null;
@@ -785,7 +796,7 @@ function find(candidates, ref) {
 
 function resolve(ref) {
   const section = find(groups, ref) ?? find(proxies, ref);
-  return section ? tag(section) : (find_subscription(ref)?.group ?? sub_node(ref)?.tag);
+  return section ? tag(section) : external[ref]?.tag;
 }
 
 // dial fields: sing-box rejects a detour to a plain direct outbound, and
@@ -818,23 +829,26 @@ for (let i = 0; i < length(proxies); i++)
   if (proxies[i].type != 'direct')
     merge(proxyObjects[i], json_fields(proxies[i], 'dial_fields'));
 
-// the groups a group takes: those it lists, and every group not hidden for
-// a hidden one, as the one of the global mode
+// Only the built-in Global has implicit members. A hidden user group
+// participates in the graph exactly like any other user group.
+function global_group(group) {
+  return group['.name'] == 'global';
+}
+
+function global_members() {
+  return filter(groups, (g) => !global_group(g) && !bool(g.hidden));
+}
+
 function group_refs(group) {
   const refs = [];
-  for (let ref in list(group.outbounds)) {
+  for (let ref in [ ...list(group.outbounds), ...list(group.include_other_group) ]) {
     const member = find(groups, ref);
-    if (member && member != group)
+    if (member)
       push(refs, member);
   }
-
-  if (bool(group.hidden))
-    for (let other in groups)
-      if (other != group && !bool(other.hidden))
-        push(refs, other);
-
-  return refs;
+  return global_group(group) ? [ ...refs, ...global_members() ] : refs;
 }
+
 
 const groupRefs = {};
 for (let group in groups)
@@ -859,99 +873,79 @@ function group_path(from, to, seen) {
   return null;
 }
 
-// the nodes of the subscriptions a group includes, whose names without the
-// prefix match its filter, any case; not the shadowtls nodes, which only
-// carry another node. A filter that is no regex takes none, rather than
-// nodes the group is not meant for
-function included_nodes(group, where) {
-  const refs = list(group.include);
-  if (!length(refs))
-    return [];
+// Cache expanded members by section ID. Explicit group references stay
+// nested; include_other_group copies the referenced group's resolved list.
+const expanded = {};
+function group_members(group) {
+  const id = group['.name'];
+  if (expanded[id] != null)
+    return expanded[id];
 
-  let filter = null;
-  if (length(group.filter ?? '')) {
+  const members = [];
+  const seen = {};
+  let pattern = null;
+  if (group.policy_regex_filter) {
     try {
-      filter = regexp(group.filter, 'i');
+      pattern = regexp(group.policy_regex_filter, 'i');
     }
     catch (e) {
-      warn(`hako: ${where}: taking no nodes of subscriptions: filter '${group.filter}' is no regex\n`);
-      return [];
+      group_issue(`${tag(group)} 的 policy_regex_filter 正则表达式无效`);
+      pattern = false;
     }
   }
-
-  const result = [];
-  for (let ref in refs) {
-    const sub = find_subscription(ref);
-    if (!sub)
-      warn(`hako: ${where}: no subscription '${ref}' to include\n`);
-    else if (sub.nodes == null)
-      warn(`hako: ${where}: not including subscription '${sub.name}': it is switched off\n`);
-    else
-      for (let n in sub.nodes)
-        if (n.type != 'shadowtls' && (!filter || match(n.original, filter)))
-          push(result, n.tag);
+  function add(name, dynamic) {
+    if (seen[name] || (dynamic && (pattern === false || (pattern && !match(external[name]?.original ?? name, pattern)))))
+      return;
+    seen[name] = true;
+    push(members, name);
   }
-
-  return result;
-}
-
-// the members in the order of outbounds, as listed in Hako; a subscription
-// listed is its group. Then the nodes of the subscriptions it includes. A
-// hidden group, as the one of the global mode, then takes the nodes of the
-// profile, then Direct, a hidden node, then every group not hidden, then the
-// groups of the subscriptions. A group listed
-// that already contains this one, directly or through others, is dropped:
-// sing-box checks such a loop only when it starts, and then fails. So none
-// takes a hidden one either
-function group_members(group) {
-  const listed = [], nodes = [], direct = [], members = [];
-  const where = `outbound ${group['.name']}`;
+  function loop(other) {
+    if (!other || !group_path(other, group))
+      return false;
+    group_issue(`策略组循环引用：${tag(group)} → ${tag(other)}`);
+    return true;
+  }
 
   for (let ref in list(group.outbounds)) {
-    const member = find(groups, ref) ?? find(proxies, ref);
-    const loop = (member && member != group && member.type in GROUP_TYPES) ? group_path(member, group) : null;
-    if (loop)
-      warn(`hako: ${where}: dropping '${ref}': it contains this group (${join(' -> ', map(loop, tag))}), a loop\n`);
-    else if (member && member != group)
-      push(listed, tag(member));
-    else if (member)
+    const other = find(groups, ref);
+    if (loop(other))
       continue;
-    else if (find_subscription(ref)) {
-      const sub = find_subscription(ref);
-      if (sub.group)
-        push(listed, sub.group);
-      else
-        warn(`hako: ${where}: dropping '${ref}': subscription '${sub.name}' ${(sub.nodes == null) ? 'is switched off' : 'is no policy'}\n`);
-    }
-    else if (sub_node(ref))
-      push(listed, ref);
+    const name = resolve(ref);
+    if (name)
+      add(name, false);
     else
-      warn(`hako: ${where}: dropping '${ref}': no such outbound or subscription\n`);
+      warn(`hako: ${tag(group)}: skipping unavailable outbound '${ref}'\n`);
   }
-
-  for (let nodeTag in included_nodes(group, where))
-    push(listed, nodeTag);
-
-  if (bool(group.hidden)) {
+  for (let ref in list(group.include_other_group)) {
+    const other = find(groups, ref);
+    if (!other) {
+      warn(`hako: ${tag(group)}: skipping unavailable group '${ref}'\n`);
+      continue;
+    }
+    if (!loop(other))
+      for (let name in group_members(other))
+        add(name, true);
+  }
+  if (bool(group.include_all_proxies) || global_group(group))
     for (let proxy in proxies)
-      if (proxy.type != 'shadowtls')
-        push(proxy.type == 'direct' ? direct : nodes, tag(proxy));
-
-    for (let other in groups)
-      if (!bool(other.hidden))
-        push(members, tag(other));
-
-    for (let sub in subscriptions)
-      if (sub.group)
-        push(members, sub.group);
+      if (!(proxy.type in [ 'direct', 'shadowtls' ]))
+        add(tag(proxy), true);
+  for (let n in sourceNodes[id] ?? [])
+    add(n.tag, true);
+  if (global_group(group)) {
+    for (let proxy in proxies)
+      if (proxy.type == 'direct')
+        add(tag(proxy), false);
+    for (let other in global_members())
+      add(tag(other), false);
   }
 
-  const result = uniq([ ...listed, ...nodes, ...direct, ...members ]);
-  if (!length(result))
-    warn(`hako: ${where} has no outbounds\n`);
-
-  return result;
+  if (!length(members))
+    group_issue(`策略组「${tag(group)}」没有可用成员，请检查来源和筛选条件`);
+  expanded[id] = members;
+  return members;
 }
+
 
 function group_outbound(group) {
   const members = group_members(group);
@@ -962,11 +956,10 @@ function group_outbound(group) {
     interrupt_exist_connections: bool(group.interrupt_exist_connections) || null
   };
 
-  // an auto group without a test URL of its own takes the one of the
-  // plugin settings
+  // A profile's URLTest group follows sing-box defaults for omitted fields.
   if (group.type == 'urltest')
     return merge(outbound, {
-      url: group.url || uci.get(DEVICE, 'latency', 'url'),
+      url: group.url,
       interval: group.interval,
       tolerance: number(group.tolerance),
       idle_timeout: group.idle_timeout
@@ -984,20 +977,11 @@ function group_outbound(group) {
 
 const groupOutbounds = map(groups, group_outbound);
 
-// the groups of the subscriptions: manual, or auto by latency with the test
-// URL of the plugin settings
-const subscriptionGroups = [];
-for (let sub in subscriptions) {
-  if (!sub.group)
-    continue;
-
-  const auto = sub.section.group_type == 'urltest';
-  push(subscriptionGroups, {
-    type: auto ? 'urltest' : 'selector',
-    tag: sub.group,
-    outbounds: sub.members,
-    url: auto ? uci.get(DEVICE, 'latency', 'url') : null
-  });
+if (report) {
+  const nodes = {};
+  for (let id, entries in sourceNodes)
+    nodes[id] = map(entries, (n) => ({ tag: n.tag, name: n.original }));
+  writefile(report, sprintf('%J', { members: expanded, nodes: nodes, issues: issues }));
 }
 
 // dns servers
@@ -1221,23 +1205,14 @@ function default_mark() {
 // fields are written as JSON, a detour among them
 function http_client(section) {
   const version = number(section.version);
-  const http2 = (version != 1);
-  const quic = (version == 3);
 
-  return merge({
+  return merge(merge({
     tag: tag(section),
     version: version,
     disable_version_fallback: bool(section.disable_version_fallback) || null,
     headers: headers(section, 'headers'),
-    initial_packet_size: quic ? number(section.initial_packet_size) : null,
-    disable_path_mtu_discovery: (quic && bool(section.disable_path_mtu_discovery)) || null,
-    idle_timeout: http2 ? section.idle_timeout : null,
-    keep_alive_period: http2 ? section.keep_alive_period : null,
-    stream_receive_window: http2 ? size(section.stream_receive_window) : null,
-    connection_receive_window: http2 ? size(section.connection_receive_window) : null,
-    max_concurrent_streams: http2 ? number(section.max_concurrent_streams) : null,
     tls: json_fields(section, 'tls_fields')
-  }, json_fields(section, 'dial_fields'));
+  }, http_transport(section, version)), json_fields(section, 'dial_fields'));
 }
 
 // the sing-box API, as services of type api: the fields used most are
@@ -1383,8 +1358,7 @@ const config = {
   outbounds: [
     ...proxyOutbounds,
     ...map(filter(subNodes, (n) => !n.endpoint), (n) => n.node),
-    ...groupOutbounds,
-    ...subscriptionGroups
+    ...groupOutbounds
   ],
   // only the nodes of a subscription may be endpoints
   endpoints: length(filter(subNodes, (n) => n.endpoint))

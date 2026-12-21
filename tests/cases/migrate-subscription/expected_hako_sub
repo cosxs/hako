@@ -143,8 +143,10 @@ config route_rule
 config profile 'profile'
 	option title '机场 A'
 
-config subscription 'sub_sub'
+config outbound 'sub_sub'
 	option tag '机场 A'
-	option url 'https://sub.example.com/sing-box.json'
 	option update_interval '24h'
+	option type 'selector'
+	option external_policy_name_prefix '机场 A'
+	option policy_path 'https://sub.example.com/sing-box.json'
 

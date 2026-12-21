@@ -68,8 +68,7 @@ export function SwitchRow({
   )
 }
 
-// the outbound of a rule: DIRECT first, then the nodes, the
-// groups and the subscriptions
+// the outbound of a rule: DIRECT first, then the nodes, then policy groups
 export function OutboundSelect({
   id,
   choices,

@@ -239,7 +239,9 @@
         "headers": {
           "User-Agent": "Mozilla/5.0",
           "Host": "cdn.example.com"
-        }
+        },
+        "max_early_data": 2048,
+        "early_data_header_name": "Sec-WebSocket-Protocol"
       },
       "multiplex": {
         "enabled": true,
@@ -262,7 +264,7 @@
       "tag": "Trojan HTTP",
       "server": "192.0.2.1",
       "server_port": 443,
-      "password": "placeholder-password",
+      "password": "  placeholder-password  ",
       "network": "tcp",
       "tls": {
         "enabled": true,
@@ -282,7 +284,9 @@
             "*/*"
           ],
           "X-Note": "spaced value"
-        }
+        },
+        "idle_timeout": "25s",
+        "ping_timeout": "12s"
       },
       "multiplex": {
         "enabled": true,
@@ -307,6 +311,29 @@
         "headers": {
           "User-Agent": "Mozilla/5.0"
         }
+      },
+      "security": "aes-128-cfb"
+    },
+    {
+      "type": "vless",
+      "tag": "VLESS gRPC",
+      "server": "192.0.2.19",
+      "server_port": 443,
+      "uuid": "00000000-0000-0000-0000-000000000000",
+      "packet_encoding": "",
+      "tls": {
+        "enabled": true,
+        "server_name": "grpc.example.com",
+        "alpn": [
+          "h2"
+        ]
+      },
+      "transport": {
+        "type": "grpc",
+        "service_name": "TunService",
+        "idle_timeout": "30s",
+        "ping_timeout": "15s",
+        "permit_without_stream": true
       }
     },
     {
@@ -315,7 +342,7 @@
       "server": "192.0.2.5",
       "server_port": 443,
       "username": "user",
-      "password": "placeholder-password",
+      "password": "  placeholder-password  ",
       "insecure_concurrency": 2,
       "extra_headers": {
         "X-Test": [
@@ -324,13 +351,19 @@
         ]
       },
       "stream_receive_window": "6MB",
-      "udp_over_tcp": true,
+      "udp_over_tcp": {
+        "enabled": true,
+        "version": 1
+      },
       "quic": true,
       "quic_congestion_control": "bbr2",
       "quic_session_receive_window": 15728640,
       "tls": {
         "enabled": true,
-        "server_name": "naive.example.com"
+        "server_name": "naive.example.com",
+        "ech": {
+          "enabled": false
+        }
       }
     },
     {
@@ -352,7 +385,7 @@
       "password": "placeholder-password",
       "obfs": {
         "type": "gecko",
-        "password": "placeholder-password",
+        "password": "  placeholder-password  ",
         "min_packet_size": 512,
         "max_packet_size": 1200
       },
@@ -407,28 +440,35 @@
       "server": "192.0.2.7",
       "server_port": 443,
       "uuid": "00000000-0000-0000-0000-000000000000",
-      "password": "placeholder-password",
+      "password": "  placeholder-password  ",
       "udp_over_stream": true,
       "heartbeat": "10s",
       "tls": {
         "enabled": true,
-        "server_name": "example.com"
+        "server_name": "example.com",
+        "alpn": [
+          "h3"
+        ]
       },
-      "max_concurrent_streams": 50
+      "max_concurrent_streams": 50,
+      "connect_timeout": "4s"
     },
     {
       "type": "anytls",
       "tag": "AnyTLS",
       "server": "192.0.2.8",
       "server_port": 443,
-      "password": "placeholder-password",
+      "password": "  placeholder-password  ",
       "idle_session_check_interval": "30s",
       "idle_session_timeout": "60s",
       "min_idle_session": 2,
       "client_metadata": "custom",
       "tls": {
         "enabled": true,
-        "server_name": "example.com"
+        "server_name": "any.example.com",
+        "alpn": [
+          "h2"
+        ]
       }
     },
     {
@@ -439,8 +479,8 @@
       "version": 4,
       "psk": "placeholder-psk",
       "reuse": true,
-      "obfs_mode": "http",
-      "obfs_host": "bing.com"
+      "obfs_mode": "tls",
+      "obfs_host": "snell.example.com"
     },
     {
       "type": "snell",
@@ -448,8 +488,8 @@
       "server": "192.0.2.9",
       "server_port": 443,
       "version": 6,
-      "psk": "placeholder-psk-0123",
-      "userkey": "placeholder-userkey",
+      "psk": "  placeholder-psk-0123  ",
+      "userkey": "  placeholder-userkey  ",
       "mode": "unshaped"
     },
     {
@@ -458,7 +498,7 @@
       "server": "192.0.2.10",
       "server_port": 22,
       "user": "root",
-      "password": "placeholder-password",
+      "password": "  placeholder-password  ",
       "host_key_algorithms": [
         "ssh-ed25519"
       ],
@@ -471,7 +511,8 @@
       ],
       "kex_algorithm": [
         "curve25519-sha256"
-      ]
+      ],
+      "private_key_passphrase": "  example passphrase  "
     },
     {
       "type": "http",
@@ -480,6 +521,69 @@
       "server_port": 8080,
       "headers": {
         "X-Test": "a"
+      }
+    },
+    {
+      "type": "http",
+      "tag": "HTTP auto Host",
+      "server": "192.0.2.20",
+      "server_port": 8080,
+      "headers": {
+        "host": "proxy.example.com"
+      }
+    },
+    {
+      "type": "http",
+      "tag": "HTTP2 proxy",
+      "server": "192.0.2.21",
+      "server_port": 443,
+      "version": 2,
+      "disable_version_fallback": true,
+      "username": "test",
+      "password": "  secret  ",
+      "tls": {
+        "enabled": true,
+        "server_name": "proxy.example.com"
+      },
+      "idle_timeout": "30s",
+      "keep_alive_period": "15s",
+      "stream_receive_window": "6MB",
+      "connection_receive_window": "15MB",
+      "max_concurrent_streams": 100
+    },
+    {
+      "type": "http",
+      "tag": "HTTP3 proxy",
+      "server": "192.0.2.22",
+      "server_port": 443,
+      "version": 3,
+      "tls": {
+        "enabled": true,
+        "server_name": "proxy.example.com"
+      },
+      "initial_packet_size": 1280,
+      "disable_path_mtu_discovery": true,
+      "keep_alive_period": "10s"
+    },
+    {
+      "type": "socks",
+      "tag": "SOCKS4a proxy",
+      "server": "192.0.2.23",
+      "server_port": 1080,
+      "version": "4a",
+      "username": "test"
+    },
+    {
+      "type": "socks",
+      "tag": "SOCKS5 proxy",
+      "server": "192.0.2.24",
+      "server_port": 1080,
+      "version": "5",
+      "username": "test",
+      "password": "  secret  ",
+      "udp_over_tcp": {
+        "enabled": true,
+        "version": 1
       }
     },
     {
@@ -509,6 +613,7 @@
         "VLESS WS",
         "Trojan HTTP",
         "VMess HTTPUpgrade",
+        "VLESS gRPC",
         "Naive TLS",
         "SS obfs",
         "Hysteria2 gecko",
@@ -519,6 +624,11 @@
         "Snell v6",
         "SSH",
         "HTTP proxy",
+        "HTTP auto Host",
+        "HTTP2 proxy",
+        "HTTP3 proxy",
+        "SOCKS4a proxy",
+        "SOCKS5 proxy",
         "Direct",
         "Proxy"
       ]

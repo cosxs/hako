@@ -143,7 +143,11 @@
       "server": "192.0.2.1",
       "server_port": 8388,
       "method": "aes-128-gcm",
-      "password": "placeholder-password"
+      "password": "placeholder-password",
+      "udp_over_tcp": {
+        "enabled": true,
+        "version": 1
+      }
     },
     {
       "type": "vmess",
@@ -194,15 +198,15 @@
       ],
       "url": "https://www.gstatic.com/generate_204",
       "interval": "3m",
-      "tolerance": 50
+      "tolerance": 50,
+      "idle_timeout": "30m"
     },
     {
       "type": "urltest",
       "tag": "Auto US",
       "outbounds": [
         "US 01"
-      ],
-      "url": "https://cp.cloudflare.com/generate_204"
+      ]
     }
   ],
   "http_clients": [

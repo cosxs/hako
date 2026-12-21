@@ -3,7 +3,7 @@ import { Field, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ClientOptions } from '@/lib/client-fields'
 import { activeDnsServers } from '@/lib/core'
-import { label, type Profile, type Subscription } from '@/lib/policy'
+import { label, type Profile } from '@/lib/policy'
 import {
   changeRouteAction, PROTOCOLS, ROUTE_ACTIONS, routeActionErrors, usesRouteOptions,
   type RouteAction, type RouteActionValues,
@@ -17,15 +17,14 @@ const methods = { default: 'default', drop: 'drop', reply: 'reply' }
 const sniffers = Object.fromEntries(PROTOCOLS.map((protocol) => [protocol, protocol]))
 const labelClass = 'font-mono text-[13px]'
 
-export function RouteActionFields({ profile, subscriptions, value, onChange, invalid }: {
+export function RouteActionFields({ profile, value, onChange, invalid }: {
   profile: Profile
-  subscriptions: Subscription[]
   value: RouteActionValues
   onChange: (value: RouteActionValues) => void
   invalid: boolean
 }) {
   const { action } = value
-  const choices = outboundChoices(profile, subscriptions, value.outbound ?? '', action === 'bypass' ? 'bypass' : 'rule')
+  const choices = outboundChoices(profile, value.outbound ?? '', action === 'bypass' ? 'bypass' : 'rule')
   const servers = Object.fromEntries([
     ['', '按 DNS 规则'],
     ...activeDnsServers(profile).filter((server) => server.type !== 'fakeip').map((server) => [server['.name'], label(server)]),

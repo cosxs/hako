@@ -80,7 +80,7 @@ export function summaryQuery(names: string[]) {
           summaries[name] = {
             rules: count('route_rule').length,
             nodes: count('outbound').filter((section) => !(String(section.type) in GROUP_TYPES) && section.hidden !== '1').length,
-            subscriptions: count('subscription').length,
+            subscriptions: count('outbound').filter((section) => section.policy_path).length,
           }
         }),
       )

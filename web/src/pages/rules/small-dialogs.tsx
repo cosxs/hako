@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
-import type { Profile, Subscription } from '@/lib/policy'
+import type { Profile } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { deleteRule, routeActionTarget, ruleText } from '@/lib/rules'
 import type { UciSection } from '@/lib/uci'
@@ -21,12 +21,10 @@ import type { UciSection } from '@/lib/uci'
 // a rule deleted, with its conditions
 export function DeleteRuleDialog({
   profile,
-  subscriptions,
   section,
   onOpenChange,
 }: {
   profile: Profile
-  subscriptions: Subscription[]
   section: UciSection | null
   onOpenChange: (open: boolean) => void
 }) {
@@ -42,7 +40,7 @@ export function DeleteRuleDialog({
   })
 
   const text = section ? ruleText(profile, section) : null
-  const action = section ? [routeAction(section), routeActionTarget(profile, subscriptions, section)].filter(Boolean).join(' · ') : ''
+  const action = section ? [routeAction(section), routeActionTarget(profile, section)].filter(Boolean).join(' · ') : ''
   return (
     <AlertDialog open={!!section} onOpenChange={onOpenChange}>
       <AlertDialogContent>

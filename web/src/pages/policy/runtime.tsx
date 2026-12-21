@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
-import { runtimeQuery, selectOutbound, testGroup, type Runtime } from '@/lib/policy'
+import { runtimeQuery, selectOutbound, testDelay, type DelayTarget, type Runtime } from '@/lib/policy'
 
 // the running sing-box as the policy page shows it: the groups with their
 // current outbound, the latest delays, and the latency tests under way
@@ -13,8 +13,8 @@ type PolicyRuntime = {
   // the delay to show: measured, 0 when it did not answer the last test, or
   // null when never measured
   delay: (name: string) => number | null
-  testing: (group: string) => boolean
-  test: (group: string) => void
+  testing: (tag: string) => boolean
+  test: (target: DelayTarget) => void
   select: (group: string, outbound: string) => void
 }
 
@@ -51,13 +51,14 @@ export function PolicyRuntimeProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(() => queryClient.invalidateQueries({ queryKey: runtimeQuery.queryKey }), [queryClient])
 
   const test = useCallback(
-    (tag: string) => {
+    (target: DelayTarget) => {
+      const tag = 'node' in target ? target.node : target.group
       if (testing.has(tag)) return
+      const members = 'node' in target ? [tag] : group(tag)?.all ?? []
       setTesting((current) => new Set(current).add(tag))
-      testGroup(tag)
+      testDelay(target)
         .then((delays) => {
           // those that did not answer show a timeout until they answer again
-          const members = group(tag)?.all ?? []
           setFailed((current) => {
             const next = new Set(current)
             for (const name of members) {

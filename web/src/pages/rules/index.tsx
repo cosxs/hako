@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { profileQuery, subscriptionsQuery } from '@/lib/policy'
+import { profileQuery } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { loadRouteDefaults, replaceRouteRules, routeDefaultsProblem, splitRouteRules } from '@/lib/route-rule-data'
 import { fixedRouteRule, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
@@ -31,10 +31,8 @@ type Tab = 'rules' | 'sets' | 'route'
 export function RulesPage() {
   const queryClient = useQueryClient()
   const profileResult = useQuery(profileQuery)
-  const subscriptionsResult = useQuery(subscriptionsQuery)
   const profile = profileResult.data
-  const subscriptions = subscriptionsResult.data ?? []
-  const error = (profileResult.error ?? subscriptionsResult.error)?.message
+  const error = profileResult.error?.message
 
   const [tab, setTab] = useState<Tab>('rules')
   const [defaultsOpen, setDefaultsOpen] = useState(false)
@@ -104,7 +102,7 @@ export function RulesPage() {
 
   const rows = ordered.map((section) => {
     const text = ruleText(profile!, section)
-    const target = routeActionTarget(profile!, subscriptions, section)
+    const target = routeActionTarget(profile!, section)
     return {
       id: section['.name'], item: section, enabled: section.enabled !== '0',
       cells: [text.type, text.value, routeAction(section), target || '—', String(section.comment ?? '')],
@@ -142,7 +140,7 @@ export function RulesPage() {
       </div>
 
       {tab === 'route' ? (
-        profile && <RouteSettings profile={profile} subscriptions={subscriptions} />
+        profile && <RouteSettings profile={profile} />
       ) : tab === 'sets' ? (
         <RuleSetList profile={profile} search={search} />
       ) : defaults.error && !defaults.data ? (
@@ -185,7 +183,7 @@ export function RulesPage() {
             return {
               id: section['.name'], enabled: section.enabled !== '0', comment: String(section.comment || fixed?.comment || ''),
               summary: type, parameter: value, action: routeAction(section),
-              target: routeActionTarget(profile, subscriptions, section),
+              target: routeActionTarget(profile, section),
             }
           })}
           count={routeRules(profile).length}
@@ -197,13 +195,12 @@ export function RulesPage() {
         />
       )}
       {profile && opened && (
-        <RuleDialog {...opened} profile={profile} subscriptions={subscriptions} insertBefore={insertBefore}
+        <RuleDialog {...opened} profile={profile} insertBefore={insertBefore}
           onOpenChange={(open) => !open && setOpened(null)} />
       )}
       {profile && (
         <DeleteRuleDialog
           profile={profile}
-          subscriptions={subscriptions}
           section={deleting}
           onOpenChange={(isOpen) => {
             if (isOpen) return

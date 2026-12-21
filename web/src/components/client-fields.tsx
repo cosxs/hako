@@ -29,7 +29,7 @@ const fragmentModes = choices('segment', 'disorder', 'record')
 const spoofMethods = choices('wrong-sequence', 'wrong-checksum', 'wrong-ack', 'wrong-md5', 'wrong-timestamp')
 const networkStrategies = { '': '不指定', default: 'default', hybrid: 'hybrid', fallback: 'fallback' }
 
-type Control = 'text' | 'switch' | 'lines' | 'number' | Choices
+type Control = 'text' | 'switch' | 'lines' | 'number' | 'mbps' | Choices
 
 // Read and update only the selected key. A resolver can be a tag or a
 // { server, ... } object; changing its server must retain its other settings.
@@ -51,7 +51,7 @@ function useRows({ value, onChange, errors }: FieldsProps) {
         delete next[key]
       } else if (key === 'domain_resolver' && isObject(value.domain_resolver)) {
         next[key] = { ...value.domain_resolver, server: input }
-      } else if (control === 'number' && typeof input === 'string' && /^\d+$/.test(input)) {
+      } else if ((control === 'number' || control === 'mbps') && typeof input === 'string' && /^\d+$/.test(input)) {
         next[key] = Number(input)
       } else {
         next[key] = input
@@ -71,6 +71,8 @@ function useRows({ value, onChange, errors }: FieldsProps) {
         width={key === 'certificate_public_key_sha256' ? 'w-full @min-[34rem]:w-1/2' : CLIENT_FIELD_WIDTH}
         value={current}
         itemLabel={itemLabel}
+        unit={control === 'mbps' ? 'Mbps' : undefined}
+        inputType={control === 'mbps' ? 'number' : undefined}
         choices={typeof control === 'object' ? control : undefined}
         clearLabel={key === 'detour' ? '清空 detour' : undefined}
         multiline={control === 'lines'}
@@ -274,6 +276,55 @@ export function DialFieldsRow({ outbounds, resolvers, ...props }: RowProps & Dia
   )
 }
 
+export function UdpOverTcpFields({ value, onChange, errors }: FieldsProps) {
+  const id = useId()
+  const width = 'w-full @min-[12rem]:w-[calc(100%-5rem)] @min-[20rem]:w-[calc(100%-7rem)]'
+  return (
+    <FieldSection title="UDP over TCP" action={<SingBoxDocs page="shared/udp-over-tcp" />}>
+      <OptionField id={id} label="udp_over_tcp" width={width} value={!!value.enabled} invalid={false}
+        onChange={(enabled) => onChange({ ...value, enabled })} />
+      {!!value.enabled && (
+        <OptionField id={id + '-version'} label="version" width={width} choices={{ '1': '1', '2': '2' }}
+          value={String(value.version ?? 2)} invalid={!!errors?.version} error={errors?.version}
+          onChange={(version) => onChange({ ...value, version })} />
+      )}
+    </FieldSection>
+  )
+}
+
+export function MultiplexFields(props: FieldsProps) {
+  const row = useRows(props)
+  const { enabled, max_connections, min_streams, max_streams, brutal } = props.value
+  const hasMinimum = !!(max_connections || min_streams)
+  return (
+    <div className={COLUMNS}>
+      <FieldSection title="多路复用" action={<SingBoxDocs page="shared/multiplex" />}>
+        {row('enabled', 'switch')}
+        {!!enabled && (
+          <>
+            {row('protocol', { h2mux: 'h2mux', smux: 'smux', yamux: 'yamux' })}
+            {(!max_streams || hasMinimum) && row('max_connections', 'number')}
+            {(!max_streams || hasMinimum) && row('min_streams', 'number')}
+            {(!hasMinimum || !!max_streams) && row('max_streams', 'number')}
+            {row('padding', 'switch')}
+          </>
+        )}
+      </FieldSection>
+      {!!enabled && (
+        <FieldSection title="TCP Brutal" action={<SingBoxDocs page="shared/tcp-brutal" />}>
+          {row('enabled', 'switch', 'brutal')}
+          {isObject(brutal) && !!brutal.enabled && (
+            <>
+              {row('up_mbps', 'mbps', 'brutal')}
+              {row('down_mbps', 'mbps', 'brutal')}
+            </>
+          )}
+        </FieldSection>
+      )}
+    </div>
+  )
+}
+
 type EditorProps = {
   label: string
   validate: (options: ClientOptions) => OptionErrors
@@ -331,7 +382,7 @@ function ClientFieldsDialog({ id, value, onChange, label, validate, children }: 
           <div className="@container min-h-0 overflow-y-auto px-6 py-5">
             {draft && children({ value: draft, onChange: setDraft, errors })}
           </div>
-          <DialogFooter className="border-t px-6 py-3.5">
+          <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
             <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit">完成</Button>
           </DialogFooter>

@@ -6,7 +6,7 @@ import * as socket from 'socket';
 import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
 import { dns_inbound, tproxy_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
-import { SUBSCRIPTION_DIR, valid_name, profile_package, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
+import { SUBSCRIPTION_DIR, valid_name, profile_package, subscription_file, migrate_groups } from 'hako.profile';
 
 const CONFIG_DIR = '/etc/config';
 // the template of a new profile
@@ -22,13 +22,7 @@ const CORE = '/usr/bin/sing-box';
 const COMMON = '/usr/share/hako/common.sh';
 const CORE_INSTALL = '/usr/share/hako/core-install.sh';
 const SUBSCRIPTION = '/usr/share/hako/subscription.sh';
-// the page gives up on a call after 20 seconds: leave time for sing-box check
-const SUBSCRIPTION_TIMEOUT = 10;
-// the exit codes of subscription.sh
-const SUBSCRIPTION_ERRORS = [ null, 'not_found', 'download_failed', 'invalid_json', 'check_failed', 'busy', 'write_failed' ];
-// how long a latency test of a group may take, unless latency.timeout says
-// otherwise: the members are tested at the same time, and those without an
-// answer by then failed. The page gives up on a call after 20 seconds
+// Timeout for a node or a group, unless latency.timeout says otherwise.
 const DELAY_TIMEOUT = 5000;
 const DELAY_TIMEOUT_MAX = 15000;
 const CORE_UPLOAD = '/tmp/hako-core-upload.apk';
@@ -207,160 +201,6 @@ function create_profile(title) {
   uci.commit(pkg);
 
   return { name: name };
-}
-
-// whether the value is a sing-box duration of s, m, h and d parts
-function valid_interval(value) {
-  return match(value, /^([0-9]+[smhd])+$/) != null;
-}
-
-// runs subscription.sh update for a subscription of a profile; changed and
-// reloaded tell what it did
-function update_subscription(name, id) {
-  const path = subscription_file(name, id);
-  const before = readfile(path);
-  const running = name == current_profile() && instance_pid() != null;
-
-  const proc = popen(`FETCH_TIMEOUT=${SUBSCRIPTION_TIMEOUT} ${SUBSCRIPTION} update ${name} ${id} 2>&1`);
-  if (!proc)
-    return { result: false, error: 'update_failed', output: '' };
-
-  const output = trim(proc.read('all') ?? '');
-  const code = proc.close();
-
-  if (code != 0)
-    return { result: false, error: SUBSCRIPTION_ERRORS[code] ?? 'update_failed', output: output };
-
-  const changed = readfile(path) != before;
-
-  return { result: true, output: output, changed: changed, reloaded: changed && running };
-}
-
-// the nodes a subscription downloaded: its outbounds and endpoints that are
-// no groups, direct, block or dns, named with the prefix of the subscription
-function subscription_nodes(name, id, prefix) {
-  const sub = load_json(subscription_file(name, id) ?? '');
-  const nodes = [];
-
-  for (let kind in [ 'outbounds', 'endpoints' ])
-    for (let node in sub?.[kind] ?? [])
-      if (type(node) == 'object' && type(node.tag) == 'string' && !(node.type in [ 'direct', 'block', 'dns', 'selector', 'urltest' ]))
-        push(nodes, {
-          tag: subscription_node(prefix, node.tag),
-          name: node.tag,
-          type: node.type,
-          server: node.server ?? node.peers?.[0]?.address,
-          server_port: node.server_port ?? node.peers?.[0]?.port
-        });
-
-  return { downloaded: sub != null, nodes: nodes };
-}
-
-// the subscriptions of a profile, in their order, with their nodes
-function list_subscriptions(name) {
-  const pkg = profile_package(name);
-  const uci = cursor();
-  const result = [];
-
-  uci.load(pkg);
-  uci.foreach(pkg, 'subscription', (section) => {
-    const content = subscription_nodes(name, section['.name'], subscription_prefix(section));
-
-    push(result, {
-      name: section['.name'],
-      tag: section.tag || section['.name'],
-      type: section.group_type ?? 'selector',
-      prefix: section.prefix,
-      url: section.url,
-      update_interval: section.update_interval,
-      user_agent: section.user_agent,
-      last_update: section.last_update ? +section.last_update : null,
-      last_error: section.last_error,
-      enabled: section.enabled != '0',
-      downloaded: content.downloaded,
-      nodes: content.nodes
-    });
-  });
-
-  return result;
-}
-
-// the options of a subscription from a request: { values } or { error }
-function subscription_values(args) {
-  const tag = args?.title;
-  const url = args?.url;
-  const interval = args?.update_interval ?? '';
-  const agent = args?.user_agent ?? '';
-  const prefix = args?.prefix ?? '';
-  const kind = args?.type ?? 'selector';
-
-  if (type(tag) != 'string' || !length(trim(tag)))
-    return { error: 'invalid_title' };
-
-  if (type(prefix) != 'string' || match(prefix, /[\r\n]/))
-    return { error: 'invalid_prefix' };
-
-  if (!(kind in [ 'selector', 'urltest' ]))
-    return { error: 'invalid_type' };
-
-  if (type(url) != 'string' || !match(url, /^https?:\/\/[^[:space:]\/]+[^[:space:]]*$/))
-    return { error: 'invalid_url' };
-
-  if (type(interval) != 'string' || (interval != '' && interval != '0' && !valid_interval(interval)))
-    return { error: 'invalid_interval' };
-
-  if (type(agent) != 'string' || match(agent, /[\r\n]/))
-    return { error: 'invalid_user_agent' };
-
-  return { values: {
-    tag: trim(tag),
-    group_type: (kind == 'urltest') ? kind : null,
-    prefix: length(trim(prefix)) ? trim(prefix) : null,
-    url: url,
-    update_interval: (interval != '' && interval != '0') ? interval : null,
-    user_agent: length(trim(agent)) ? trim(agent) : null
-  } };
-}
-
-// whether another subscription or an outbound of a profile has a name; the
-// groups name both alike
-function name_taken(pkg, tag, except) {
-  const uci = cursor();
-  let taken = false;
-
-  uci.load(pkg);
-  for (let sectionType in [ 'subscription', 'outbound' ])
-    uci.foreach(pkg, sectionType, (section) => {
-      if (section['.name'] != except && (section.tag || section['.name']) == tag)
-        taken = true;
-    });
-
-  return taken;
-}
-
-// whether another subscription of a profile names its nodes with a prefix,
-// its own or its name
-function prefix_taken(pkg, values, except) {
-  const uci = cursor();
-  const prefix = subscription_prefix(values);
-  let taken = false;
-
-  uci.load(pkg);
-  uci.foreach(pkg, 'subscription', (section) => {
-    if (section['.name'] != except && subscription_prefix(section) == prefix)
-      taken = true;
-  });
-
-  return taken;
-}
-
-// the section of a subscription of the profile in use, or null
-function find_subscription(id) {
-  const pkg = profile_package(current_profile());
-  const uci = cursor();
-
-  uci.load(pkg);
-  return (type(id) == 'string' && subscription_file(current_profile(), id) && uci.get(pkg, id) == 'subscription') ? pkg : null;
 }
 
 // the command that generates the config of a profile; the name is checked,
@@ -561,6 +401,18 @@ function escape_path(value) {
   return join('', map(split(value, ''), (c) => match(c, /^[A-Za-z0-9._~-]$/) ? c : sprintf('%%%02X', ord(c))));
 }
 
+// Policy and activity use the same test URL and timeout. URLTest groups
+// use their own URL in sing-box.
+function request_delay(api, name, group) {
+  const uci = cursor();
+  const url = uci.get('hako', 'latency', 'url');
+  const timeout = min(duration_ms(uci.get('hako', 'latency', 'timeout')) || DELAY_TIMEOUT, DELAY_TIMEOUT_MAX);
+  let query = `timeout=${timeout}`;
+  if (url)
+    query += `&url=${escape_path(url)}`;
+  return clash_request(api, 'GET', `/${group ? 'group' : 'proxies'}/${escape_path(name)}/delay?${query}`);
+}
+
 // a directory of its own for the files of one call, so calls at the same
 // time never read each other's; removed with its files by remove_temp()
 function make_temp() {
@@ -633,6 +485,13 @@ function import_profile(content, title) {
 
   const uci = cursor();
   uci.load(pkg);
+  migrate_groups(uci, pkg, uci.get('hako', 'latency', 'url'));
+  uci.foreach(pkg, 'outbound', (section) => {
+    if (section.policy_path) {
+      uci.delete(pkg, section['.name'], 'last_update');
+      uci.delete(pkg, section['.name'], 'last_error');
+    }
+  });
   uci.set(pkg, 'profile', 'profile');
   uci.set(pkg, 'profile', 'title', trim(title));
   uci.commit(pkg);
@@ -666,6 +525,43 @@ function reload_running() {
 function install_running() {
   return access(INSTALL_LOG) && !access(INSTALL_EXIT);
 }
+
+// Only outbound IDs and private temporary paths go on the command line.
+function group_action(action, name, id, values) {
+  if (!subscription_file(name, id) || !profile_exists(name))
+    return { result: false, error: '配置文件或出站不存在' };
+  const temp = make_temp();
+  if (!temp)
+    return { result: false, error: '无法暂存配置' };
+  if (values != null)
+    writefile(`${temp}/request`, values);
+
+  const output = command_output(`FETCH_TIMEOUT=10 ${SUBSCRIPTION} ${action} ${name} ${id} ${temp} 2>${temp}/error`);
+  system(`rm -rf ${temp}`);
+  let reply;
+  try {
+    reply = json(output ?? '');
+  }
+  catch (e) {
+    return { result: false, error: '出站配置处理失败' };
+  }
+  if (reply?.changed && name == current_profile())
+    reply.reloaded = reload_running();
+  return reply;
+}
+
+function group_method(action) {
+  return {
+    args: { profile: 'profile', name: 'name', values: 'values' },
+    call: function(req) {
+      const name = current_profile();
+      if (req.args?.profile != profile_package(name))
+        return { result: false, error: '当前配置已变更，请刷新后重试' };
+      return group_action(action, name, req.args?.name, req.args?.values);
+    }
+  };
+}
+
 
 const methods = {
   router_options: {
@@ -834,35 +730,29 @@ const methods = {
     }
   },
 
-  // tests the latency of the members of a group at once: the delays of
-  // those that answered, by name. sing-box keeps them as the measured
-  // delays, and an auto group may switch to the fastest member
+  // Return only the nodes that answered, keyed by their outbound tag.
   delay: {
-    args: { group: 'group' },
+    args: { group: 'group', node: 'node' },
     call: function(req) {
       const running = running_clash_api();
       if (running.error)
         return { result: false, error: running.error };
 
-      const group = req.args?.group;
-      if (type(group) != 'string' || !length(group))
+      const group = req.args?.group, node = req.args?.node;
+      const name = group ?? node;
+      if (type(name) != 'string' || !length(name) || (group != null && node != null))
         return { result: false, error: 'invalid arguments' };
 
-      // the test URL and timeout of the plugin settings; sing-box tests
-      // an auto group with its own URL
-      const uci = cursor();
-      const url = uci.get('hako', 'latency', 'url');
-      const timeout = min(duration_ms(uci.get('hako', 'latency', 'timeout')) || DELAY_TIMEOUT, DELAY_TIMEOUT_MAX);
-      let query = `timeout=${timeout}`;
-      if (url)
-        query += `&url=${escape_path(url)}`;
-
-      const resp = clash_request(running.api, 'GET', `/group/${escape_path(group)}/delay?${query}`);
-
+      const resp = request_delay(running.api, name, group != null);
+      if (node && resp?.status in [ 503, 504 ])
+        return { result: true, delays: {} };
       if (resp?.status != 200)
         return { result: false, error: resp?.data?.message ?? 'unreachable' };
 
-      return { result: true, delays: resp.data ?? {} };
+      const delays = node ? {} : (resp.data ?? {});
+      if (node && resp.data?.delay > 0)
+        delays[node] = resp.data.delay;
+      return { result: true, delays: delays };
     }
   },
 
@@ -1038,158 +928,24 @@ const methods = {
     }
   },
 
-  // the subscriptions of the profile in use, as the policy page lists them
-  subscriptions: {
+  group_state: {
     call: function() {
-      return { subscriptions: list_subscriptions(current_profile()) };
-    }
-  },
-
-  // a new subscription of the profile in use, downloaded at once; it is
-  // dropped again when the download fails
-  subscription_add: {
-    args: { title: 'title', type: 'type', prefix: 'prefix', url: 'url', update_interval: 'update_interval', user_agent: 'user_agent' },
-    call: function(req) {
+      const temp = make_temp();
+      if (!temp)
+        return { error: '无法读取策略组' };
       const name = current_profile();
-      const pkg = profile_package(name);
-      if (!profile_exists(name))
-        return { result: false, error: 'not_found' };
-
-      const checked = subscription_values(req.args);
-      if (checked.error)
-        return { result: false, error: checked.error };
-
-      if (name_taken(pkg, checked.values.tag))
-        return { result: false, error: 'exists' };
-
-      if (prefix_taken(pkg, checked.values))
-        return { result: false, error: 'prefix_exists' };
-
-      const uci = cursor();
-      uci.load(pkg);
-
-      // named by the time it is added, as profiles are
-      const t0 = clock();
-      let stamp = t0[0] * 1000 + int(t0[1] / 1000000);
-      while (uci.get(pkg, `sub_${stamp}`))
-        stamp++;
-      const id = `sub_${stamp}`;
-
-      uci.set(pkg, id, 'subscription');
-      for (let key, value in checked.values)
-        if (value != null)
-          uci.set(pkg, id, key, value);
-      uci.commit(pkg);
-
-      const res = update_subscription(name, id);
-      res.name = id;
-      if (!res.result) {
-        const again = cursor();
-        again.load(pkg);
-        again.delete(pkg, id);
-        again.commit(pkg);
-        unlink(subscription_file(name, id));
-      }
-
-      return res;
+      const ok = profile_exists(name) &&
+        system(`HAKO_GROUP_REPORT=${temp}/report ${generate_command(name)} >/dev/null 2>/dev/null`) == 0;
+      const result = ok ? load_json(`${temp}/report`) : null;
+      remove_temp(temp);
+      return result ?? { error: '无法读取策略组' };
     }
   },
 
-  // changes a subscription; with another URL or User-Agent it is downloaded
-  // again first, and kept as it was when that fails. Another name, prefix or
-  // type changes what sing-box runs as well: a running service is reloaded
-  subscription_edit: {
-    args: { name: 'name', title: 'title', type: 'type', prefix: 'prefix', url: 'url', update_interval: 'update_interval', user_agent: 'user_agent' },
-    call: function(req) {
-      const id = req.args?.name;
-      const pkg = find_subscription(id);
-      if (!pkg)
-        return { result: false, error: 'not_found' };
-
-      const checked = subscription_values(req.args);
-      if (checked.error)
-        return { result: false, error: checked.error };
-
-      if (name_taken(pkg, checked.values.tag, id))
-        return { result: false, error: 'exists' };
-
-      if (prefix_taken(pkg, checked.values, id))
-        return { result: false, error: 'prefix_exists' };
-
-      const uci = cursor();
-      uci.load(pkg);
-
-      const old = {};
-      for (let key in [ 'tag', 'group_type', 'prefix', 'url', 'update_interval', 'user_agent', 'last_update', 'last_error' ])
-        old[key] = uci.get(pkg, id, key);
-
-      const values = checked.values;
-      const download = values.url != old.url || values.user_agent != old.user_agent;
-      const renamed = values.tag != old.tag || values.prefix != old.prefix || values.group_type != old.group_type;
-
-      for (let key, value in values)
-        (value != null) ? uci.set(pkg, id, key, value) : uci.delete(pkg, id, key);
-      uci.commit(pkg);
-
-      if (!download)
-        return { result: true, name: id, reloaded: renamed && reload_running() };
-
-      const res = update_subscription(current_profile(), id);
-      res.name = id;
-      if (res.result && renamed && !res.reloaded)
-        res.reloaded = reload_running();
-      if (!res.result) {
-        const again = cursor();
-        again.load(pkg);
-        for (let key, value in old)
-          (value != null) ? again.set(pkg, id, key, value) : again.delete(pkg, id, key);
-        again.commit(pkg);
-      }
-
-      return res;
-    }
-  },
-
-  // a subscription goes with what it downloaded, and the groups that list it
-  // no longer do
-  subscription_delete: {
-    args: { name: 'name' },
-    call: function(req) {
-      const id = req.args?.name;
-      const pkg = find_subscription(id);
-      if (!pkg)
-        return { result: false, error: 'not_found' };
-
-      const uci = cursor();
-      uci.load(pkg);
-      uci.delete(pkg, id);
-      uci.foreach(pkg, 'outbound', (section) => {
-        const members = section.outbounds;
-        if (type(members) != 'array' || !(id in members))
-          return;
-
-        const rest = filter(members, (member) => member != id);
-        length(rest) ? uci.set(pkg, section['.name'], 'outbounds', rest) : uci.delete(pkg, section['.name'], 'outbounds');
-      });
-      uci.commit(pkg);
-
-      unlink(subscription_file(current_profile(), id));
-      rmdir(`${SUBSCRIPTION_DIR}/${current_profile()}`);
-
-      return { result: true, reloaded: reload_running() };
-    }
-  },
-
-  subscription_update: {
-    args: { name: 'name' },
-    call: function(req) {
-      const id = req.args?.name;
-      if (!find_subscription(id))
-        return { result: false, error: 'not_found' };
-
-      return update_subscription(current_profile(), id);
-    }
-  },
+  node_save: group_method('node'),
+  group_save: group_method('save'),
+  group_update: group_method('update'),
+  group_delete: group_method('delete'),
 
   // switches to a profile; its config must pass the check, and a running
   // service is reloaded with it
@@ -1199,6 +955,18 @@ const methods = {
       const name = req.args?.name;
       if (!profile_exists(name))
         return { result: false, error: 'not_found' };
+
+      const uci = cursor();
+      let missing = false;
+      uci.foreach(profile_package(name), 'outbound', (group) => {
+        if (group.policy_path && group.enabled != '0' && !stat(subscription_file(name, group['.name'])))
+          missing = true;
+      });
+      if (missing) {
+        const prepared = group_action('prepare', name, 'profile', null);
+        if (!prepared.result)
+          return { result: false, error: 'check_failed', output: prepared.error };
+      }
 
       const temp = make_temp();
       if (!temp)
@@ -1218,7 +986,6 @@ const methods = {
         return check;
       }
 
-      const uci = cursor();
       uci.set('hako', 'main', 'profile', name);
       uci.commit('hako');
 
@@ -1303,14 +1070,7 @@ const methods = {
       if (!name || !proxies[name])
         return result;
 
-      const uci = cursor();
-      const url = uci.get('hako', 'latency', 'url');
-      const timeout = min(duration_ms(uci.get('hako', 'latency', 'timeout')) || DELAY_TIMEOUT, DELAY_TIMEOUT_MAX);
-      let query = `timeout=${timeout}`;
-      if (url)
-        query += `&url=${escape_path(url)}`;
-
-      const resp = clash_request(running.api, 'GET', `/proxies/${escape_path(name)}/delay?${query}`);
+      const resp = request_delay(running.api, name, false);
       result.proxy = { name: name, type: lc(proxies[name].type ?? ''), ms: resp?.status == 200 ? resp.data?.delay : null };
 
       return result;

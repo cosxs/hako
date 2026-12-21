@@ -73,8 +73,8 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| 节点协议：Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell、SSH、SOCKS、HTTP | 已实现 | 策略页的节点弹窗；拨号字段写 JSON，前置节点（`detour`）也写在这里 |
-| 策略组 `selector`、`urltest` | 已实现 | 策略页 |
+| 节点协议：Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell、SSH、SOCKS、HTTP | 已实现 | Shadowsocks 的「基本」页支持 UDP over TCP 版本选择，开启后禁用「多路复用」标签页。「拨号字段」标签页复用通用表单。AnyTLS 强制开启 TLS。NaiveProxy 在基本页使用专用 TLS 卡片和 QUIC 选项，复用 UDP over TCP 组件。Snell 按版本 4、6 区分混淆和流量整形。SSH 支持私钥、主机密钥和算法列表。SOCKS 支持 4、4a、5 和 UDP over TCP 版本选择。HTTP 出站支持自动选版、版本回退控制、HTTP/2 和 QUIC 参数。 |
+| 策略组 `selector`、`urltest` | 已实现 | 支持隐藏、动态成员、引用组和订阅，按顺序筛选去重后生成原生 outbounds |
 | `direct` | 已实现 | 模板自带 |
 | Hysteria v1、ShadowTLS（手动添加）、WireGuard（手动添加）、Tor | 不做 | 见设计文档 M1 的节点一节 |
 
@@ -154,7 +154,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 路由器自身 | 已实现 | 设置页分别控制本机流量和 DNS。TUN（auto_route + auto_redirect）与 TProxy 共用用户、用户组、服务绕过名单。默认绕过 dnsmasq 用户，服务按 procd cgroup v2 匹配。 |
 | IPv6 接管 | 已实现 | 默认双栈：设备模板的 TUN 带 `fdfe:dcba:9876::1/126`，`firewall.ipv6` 为 1。TUN 地址里有 IPv6 地址即接管 IPv6，TProxy 看「接管 IPv6」开关；不接管时防火墙拒绝局域网和路由器本机发往外网的 IPv6 连接（放过绕过地址、链路本地和组播、sing-box 自己和本机绕过名单中的连接），设备立即退回 IPv4，不会绕过 sing-box。和 DNS 解析策略互不影响 |
 | 访问控制（按设备 IP 或 MAC 设黑名单或白名单） | 未实现 | 设计文档 M1 有，后端和界面均未实现 |
-| 订阅 | 已实现 | 策略页增删改、手动更新；每小时检查定时更新 |
+| 订阅 | 已实现 | 每个策略组用 policy_path 引入订阅，支持手动更新和每小时检查定时更新 |
 | 配置文件（多份配置） | 已实现 | 配置文件页新建、切换、删除、重命名、导出、导入 |
 | 日志 | 已实现 | 按天轮转和自动清理；日志页设置自动清理和保留天数，查看当天的插件日志和内核日志 |
 | 测速设置 | 已实现 | 设置页 |
@@ -169,7 +169,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 登录 | 已实现 | 沿用 LuCI 的登录：LuCI「服务 › Hako」把 LuCI 的会话交给界面再打开它；没有会话或会话失效时回 LuCI 登录，登录后回到原来的页面；没有退出 |
 | 活动 | 部分实现 | 参照 Surge：最近事件、代理端口开关；网络、配置、出站模式、外部 IP；延迟（当前节点、网关、DNS）；上传和下载速度及曲线（页面打开后的）；活动连接、设备、路由器自身、DHCP 设备；运行状态和启停、出站模式切换；sing-box 不能启动时提示并链接到设置。缺按天和按月的流量统计、直连和代理分开计、按设备、域名、策略排行（需要常驻采集进程） |
 | 接管 | 已实现 | sing-box 运行即接管，没有单独的开关：左栏接管设置（TUN 或 TProxy）和绕过的地址（IPv4、IPv6，两种方式共用），右栏 TUN 或 TProxy 的设置和代理端口设置（系统代理开关、端口、认证），地址列表一行一项。IPv6：TUN 地址里有 IPv6 地址即接管，TProxy 有自己的开关；DNS 解析策略和 FakeIP 在内核设置 › DNS，和接管互不影响，新配置的解析策略为默认 |
-| 策略 | 已实现 | 节点、策略组、订阅、延迟测试、出站模式切换 |
+| 策略 | 已实现 | 节点、策略组（含订阅）、延迟测试、出站模式切换 |
 | 规则 | 已实现 | 规则、规则集、设置三个标签 |
 | 内核设置 | 部分实现 | 日志、DNS、NTP、HTTP 客户端、sing-box API、实验性六个标签；缺口见第 1 节 |
 | 配置文件 | 已实现 | 参照 Surge 的配置列表：勾选使用中的配置，描述写规则、节点、订阅数；表格下的工具栏新建、删除、重命名、查看生成的配置、导出（下载 UCI 文件）、导入（检查是 Hako 的配置后作为新配置），「应用」切换到选中的配置。不做「从 URL 安装配置」 |

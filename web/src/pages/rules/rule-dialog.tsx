@@ -11,7 +11,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { standardConditions, type ConditionOptions } from '@/lib/conditions'
 import { dnsConfigServerChoices } from '@/lib/dns-rule-data'
 import { effectToast, untilApplied } from '@/lib/hako'
-import type { Profile, Subscription } from '@/lib/policy'
+import type { Profile } from '@/lib/policy'
 import { routeActionErrors, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
 import {
   logicalMode,
@@ -45,14 +45,12 @@ function matchRows(profile: Profile, section: UciSection | null): ConditionOptio
 export function RuleDialog({
   kind,
   profile,
-  subscriptions,
   section,
   insertBefore,
   onOpenChange,
 }: {
   kind: RuleKind
   profile: Profile
-  subscriptions: Subscription[]
   section: UciSection | null
   insertBefore?: string
   onOpenChange: (open: boolean) => void
@@ -70,8 +68,8 @@ export function RuleDialog({
     onError: (error: Error) => toast.error(`保存失败：${error.message}`),
   })
 
-  const outbound = section ? outboundChoice(profile, subscriptions, section)
-    : (outboundChoices(profile, subscriptions, '')[0]?.items[0]?.[0] ?? '')
+  const outbound = section ? outboundChoice(profile, section)
+    : (outboundChoices(profile, '')[0]?.items[0]?.[0] ?? '')
   const servers = dnsConfigServerChoices(profile)
 
   const form = useForm({
@@ -171,7 +169,7 @@ export function RuleDialog({
               <div className="@container flex min-w-0 flex-col gap-5">
                 <form.Field name="action">
                   {(field) => (
-                    <RouteActionFields profile={profile} subscriptions={subscriptions}
+                    <RouteActionFields profile={profile}
                       value={field.state.value} onChange={field.handleChange}
                       invalid={field.state.meta.isTouched && !field.state.meta.isValid} />
                   )}

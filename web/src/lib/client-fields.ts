@@ -5,6 +5,33 @@ import { z } from 'zod'
 export type ClientOptions = Record<string, unknown>
 export type OptionErrors = Record<string, string>
 
+export function udpOverTcpErrors(options: ClientOptions): OptionErrors {
+  if (options.enabled && !['1', '2'].includes(String(options.version ?? 2)))
+    return { version: '请选择版本 1 或 2' }
+  return {}
+}
+
+export function multiplexErrors(options: ClientOptions): OptionErrors {
+  const errors: OptionErrors = {}
+  if (!options.enabled) return errors
+  if (options.protocol && !['h2mux', 'smux', 'yamux'].includes(String(options.protocol)))
+    errors.protocol = '请选择多路复用协议'
+  for (const key of ['max_connections', 'min_streams', 'max_streams']) {
+    const value = options[key]
+    if (value != null && value !== '' && (!Number.isSafeInteger(value) || Number(value) < 0))
+      errors[key] = '请填写非负整数'
+  }
+  if (options.max_streams && (options.min_streams || options.max_connections))
+    errors.max_streams = '请先清空 max_connections 和 min_streams'
+  const brutal = options.brutal
+  if (isObject(brutal) && brutal.enabled) {
+    for (const key of ['up_mbps', 'down_mbps'])
+      if (!Number.isSafeInteger(brutal[key]) || Number(brutal[key]) <= 0)
+        errors[`brutal.${key}`] = '请填写大于 0 的整数'
+  }
+  return errors
+}
+
 // DNS over HTTPS and HTTP clients both store one Name: value pair per row.
 export function headerError(lines: string[]) {
   if (lines.some((line) => line.trim() && !/^[^:\s][^:]*:.*$/.test(line.trim()))) return '请使用 Name: value 格式'

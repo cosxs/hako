@@ -1,7 +1,8 @@
 import { duration } from '@/lib/client-fields'
-import { isGroup, label, type Profile, type Subscription } from '@/lib/policy'
+import { isGroup, label, type Profile } from '@/lib/policy'
 import { ACTION_FIELDS } from '@/lib/route-actions'
-import { addSection, apply, deleteOptions, deleteSection, revert, setOptions, type UciSection } from '@/lib/uci'
+import { call } from '@/lib/ubus'
+import { deleteSection, setOptions, type UciSection } from '@/lib/uci'
 
 // editing the outbounds of a profile, groups and nodes alike. A reference to
 // an outbound is its section name or its tag, as the generator looks one up
@@ -16,21 +17,17 @@ export function findOutbound(profile: Profile, ref: string) {
   return profile.outbounds.find((section) => section['.name'] === ref) ?? profile.outbounds.find((section) => section.tag === ref)
 }
 
-export function findSubscription(subscriptions: Subscription[], ref: string) {
-  return subscriptions.find((sub) => sub.name === ref) ?? subscriptions.find((sub) => sub.tag === ref)
-}
-
 function refers(value: string | string[] | undefined, section: UciSection) {
   return list(value).some((ref) => ref === section['.name'] || ref === label(section))
 }
 
 // the groups that contain a group, directly or through others, as the
-// generator finds them: a group contains those it lists, and a hidden one
+// generator finds them: a group contains those it lists, and Global takes
 // every group not hidden. One of them listed by the group makes a loop
 export function groupContainers(profile: Profile, name: string | null) {
   const groups = profile.outbounds.filter(isGroup)
   const contains = (group: UciSection, member: UciSection) =>
-    group !== member && (refers(group.outbounds, member) || (group.hidden === '1' && member.hidden !== '1'))
+    group !== member && (refers(group.outbounds, member) || refers(group.include_other_group, member) || (group['.name'] === 'global' && member.hidden !== '1'))
   const containers = new Set<UciSection>()
   const self = groups.find((group) => group['.name'] === name)
   if (!self) return containers
@@ -52,7 +49,7 @@ export function groupContainers(profile: Profile, name: string | null) {
 // elsewhere unnoticed
 export function outboundUsers(profile: Profile, section: UciSection) {
   const groups = profile.outbounds.filter(
-    (group) => isGroup(group) && group !== section && (refers(group.outbounds, section) || refers(group.default, section)),
+    (group) => isGroup(group) && group !== section && (refers(group.outbounds, section) || refers(group.include_other_group, section) || refers(group.default, section)),
   )
   const blockers: string[] = []
 
@@ -98,30 +95,12 @@ function dialDetour(json: string) {
   }
 }
 
-// a section saved: the options with a value set, the others removed, then
-// applied, which reloads sing-box. The options not given are kept. Changes
-// left by a failure are reverted. A new one is named, as kind and the time:
-// other sections refer to it by name, and the name of an anonymous one
-// changes as sections before it come and go
-export async function saveOutbound(config: string, section: UciSection | null, values: Record<string, string | string[]>, kind = 'outbound') {
-  const set: Record<string, string | string[]> = {}
-  const unset: string[] = []
-  for (const [key, value] of Object.entries(values)) {
-    if (Array.isArray(value) ? value.length : value !== '') set[key] = value
-    else if (section && section[key] != null) unset.push(key)
-  }
-
-  try {
-    if (!section) await addSection(config, 'outbound', set, `${kind}_${Date.now()}`)
-    else {
-      await setOptions(config, section['.name'], set)
-      if (unset.length) await deleteOptions(config, section['.name'], unset)
-    }
-    await apply()
-  } catch (error) {
-    await revert(config).catch(() => {})
-    throw error
-  }
+// The router checks the proposed tag against the latest subscription cache
+// before committing the node, even if a download finished during editing.
+export async function saveNode(profile: string, section: UciSection | null, values: Record<string, string | string[]>) {
+  const name = section?.['.name'] ?? `node_${Date.now()}`
+  const response = await call<{ result: boolean; error?: string }>('luci.hako', 'node_save', { profile, name, values: JSON.stringify(values) })
+  if (!response.result) throw new Error(response.error || '节点保存失败')
 }
 
 // UCI names an anonymous section by its position among all sections of the
@@ -170,66 +149,19 @@ export async function deleteSections(profile: Profile, deleted: UciSection[], in
   for (const section of deleted) await deleteSection(config, section['.name'])
 }
 
-// an outbound deleted, and taken out of the groups that list it or default
-// to it. What refers to an anonymous section after it then takes its new
-// name, which it has once committed
-export async function deleteOutbound(profile: Profile, section: UciSection) {
-  const { config } = profile
-  const names = shiftedNames(profile.sections, [section])
-  const rename = (ref: string) => names.get(ref) ?? ref
-
-  try {
-    for (const other of profile.sections) {
-      if (other === section) continue
-      const changed: Record<string, string | string[]> = {}
-      const removed: string[] = []
-
-      for (const [key, value] of Object.entries(other)) {
-        if (key.startsWith('.')) continue
-        if (Array.isArray(value)) {
-          const kept = (other['.type'] === 'outbound' && key === 'outbounds' ? value.filter((ref) => !refers(ref, section)) : value).map(rename)
-          if (kept.join('\n') !== value.join('\n')) {
-            if (kept.length) changed[key] = kept
-            else removed.push(key)
-          }
-        } else if (typeof value !== 'string') continue
-        else if (other['.type'] === 'outbound' && (key === 'outbounds' || key === 'default') && refers(value, section)) removed.push(key)
-        else if (names.has(value)) changed[key] = rename(value)
-        else if (key === 'dial_fields' && dialDetour(value) && names.has(dialDetour(value)!))
-          changed[key] = JSON.stringify({ ...JSON.parse(value), detour: rename(dialDetour(value)!) }, null, 2)
-      }
-
-      if (Object.keys(changed).length) await setOptions(config, other['.name'], changed)
-      if (removed.length) await deleteOptions(config, other['.name'], removed)
-    }
-    if (profile.clashDetour && names.has(profile.clashDetour))
-      await setOptions('hako', 'clash_api', { external_ui_download_detour: rename(profile.clashDetour) })
-
-    await deleteSection(config, section['.name'])
-    await apply()
-  } catch (error) {
-    await revert(config).catch(() => {})
-    await revert('hako').catch(() => {})
-    throw error
-  }
-}
-
 // a name not taken by any outbound, for a copy
-export function copyName(profile: Profile, name: string) {
+export function copyName(profile: Profile, name: string, subscribed: ReadonlySet<string> = new Set()) {
   const taken = new Set(profile.outbounds.map(label))
   for (let i = 1; ; i++) {
     const candidate = i === 1 ? `${name} 副本` : `${name} 副本 ${i}`
-    if (!taken.has(candidate)) return candidate
+    if (!taken.has(candidate) && !subscribed.has(candidate)) return candidate
   }
 }
 
-// The rule-set editor displays decimal hours. The other editors keep the
-// original duration if it isn't a whole number of seconds or minutes.
+// Display durations in the fixed unit chosen by each form.
 const UNITS: Record<string, number> = {
   ns: 1e-6, us: 1e-3, µs: 1e-3, μs: 1e-3, ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000,
 }
-
-export const DURATION = /^((\d+(ms|s|m|h|d))+)$/
 
 function durationMs(value: string) {
   if (!duration.test(value) || value.startsWith('-')) return null
@@ -239,20 +171,7 @@ function durationMs(value: string) {
 }
 
 export function durationField(value: string | string[] | undefined, unit: 's' | 'm' | 'h') {
-  const text = typeof value === 'string' ? value : ''
-  if (unit !== 'h' && !DURATION.test(text)) return text
-  const ms = durationMs(text)
-  if (unit === 'h') return ms && Number.isFinite(ms)
-    ? (ms / UNITS.h).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 15 }) : ''
-  return ms != null && ms % UNITS[unit] === 0 ? String(ms / UNITS[unit]) : text
-}
-
-export function durationValue(field: string, unit: 's' | 'm') {
-  const value = field.trim()
-  return /^\d+$/.test(value) ? `${value}${unit}` : value
-}
-
-export function isDuration(field: string) {
-  const value = field.trim()
-  return value === '' || /^\d+$/.test(value) || DURATION.test(value)
+  const ms = durationMs(typeof value === 'string' ? value : '')
+  return ms && Number.isFinite(ms)
+    ? (ms / UNITS[unit]).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 15 }) : ''
 }

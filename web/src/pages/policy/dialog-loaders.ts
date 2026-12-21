@@ -4,7 +4,6 @@
 export const loaders = {
   node: () => import('@/pages/policy/node-dialog'),
   group: () => import('@/pages/policy/group-dialog'),
-  subscription: () => import('@/pages/policy/subscription-dialog'),
 }
 
 // fetches them ahead, so a dialog opens at once

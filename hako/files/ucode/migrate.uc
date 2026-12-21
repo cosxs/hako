@@ -9,7 +9,7 @@
 
 import { cursor } from 'uci';
 import { lsdir, mkdir, readfile, rename, stat } from 'fs';
-import { SUBSCRIPTION_DIR, valid_name, profile_package, subscription_prefix, subscription_node } from 'hako.profile';
+import { SUBSCRIPTION_DIR, valid_name, profile_package, migrate_groups, subscription_node } from 'hako.profile';
 
 const CONFIG = 'hako';
 
@@ -91,7 +91,7 @@ function subscription_sections(uci) {
     const from = `${SUBSCRIPTION_DIR}/${name}.json`;
     const renamed = {};
     for (let tag in downloaded_nodes(from))
-      renamed[tag] = subscription_node(subscription_prefix(uci.get_all(pkg, id)), tag);
+      renamed[tag] = subscription_node(uci.get(pkg, id, 'tag'), tag);
     rename_nodes(uci, pkg, renamed);
     uci.save(pkg);
     uci.commit(pkg);
@@ -259,6 +259,18 @@ function router_settings(uci) {
   uci.set(CONFIG, 'router', 'bypass_user', [ 'dnsmasq' ]);
 }
 
+// 8: a subscription is a group with a policy_path.
+function group_sources(uci) {
+  for (let name in profiles()) {
+    const pkg = profile_package(name);
+    uci.load(pkg);
+    if (migrate_groups(uci, pkg, uci.get(CONFIG, 'latency', 'url'))) {
+      uci.save(pkg);
+      uci.commit(pkg);
+    }
+  }
+}
+
 // MIGRATIONS[i] moves version i + 1 to i + 2. Version 1 is the baseline:
 // the device settings in hako and each profile in a package of its own;
 // configs from before it are not migrated
@@ -268,7 +280,8 @@ const MIGRATIONS = [
   geoip_rule_set,
   shown_route_rules,
   store_dns_by_default,
-  router_settings
+  router_settings,
+  group_sources
 ];
 
 const latest = length(MIGRATIONS) + 1;

@@ -4,7 +4,7 @@ import { call } from '@/lib/ubus'
 import { applying, getConfig, writeSection } from '@/lib/uci'
 
 // Hako device settings, shared by all profiles.
-const TEST_URL = 'https://www.gstatic.com/generate_204'
+export const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204'
 const TEST_TIMEOUT = '5'
 
 export type Settings = {
@@ -43,7 +43,7 @@ export const settingsQuery = queryOptions({
     const latency = sections.find((section) => section['.name'] === 'latency')
     const router = sections.find((section) => section['.name'] === 'router')
     return {
-      testUrl: text(latency?.url) || TEST_URL,
+      testUrl: text(latency?.url) || DEFAULT_TEST_URL,
       testTimeout: text(latency?.timeout).replace(/^(\d+)s$/, '$1') || TEST_TIMEOUT,
       routerProxy: router?.proxy !== '0',
       routerDns: router?.dns !== '0',

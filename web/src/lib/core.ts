@@ -86,7 +86,7 @@ export function validDuration(input: string) {
 
 // JSON dial fields refer to the same outbound and DNS tags across clients.
 export function dialChoices(profile: Profile, exclude?: UciSection | null) {
-  const outbounds = profile.outbounds.filter((section) => section.type !== 'direct' && section.hidden !== '1' && section.enabled !== '0')
+  const outbounds = profile.outbounds.filter((section) => section !== exclude && section.type !== 'direct' && section['.name'] !== 'global' && section.enabled !== '0')
   const resolvers = activeDnsServers(profile).filter((server) => server !== exclude && server.type !== 'fakeip')
   return {
     outbounds: Object.fromEntries(outbounds.map((section) => [label(section), label(section)])),

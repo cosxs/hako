@@ -58,6 +58,7 @@ define Package/hako/install
 	$(INSTALL_BIN) ./files/subscription.sh $(1)/usr/share/hako/subscription.sh
 
 	$(INSTALL_DIR) $(1)/usr/share/hako/ucode
+	$(INSTALL_DATA) ./files/ucode/group.uc $(1)/usr/share/hako/ucode/group.uc
 	$(INSTALL_DATA) ./files/ucode/generate.uc $(1)/usr/share/hako/ucode/generate.uc
 	$(INSTALL_DATA) ./files/ucode/firewall.uc $(1)/usr/share/hako/ucode/firewall.uc
 	$(INSTALL_DATA) ./files/ucode/migrate.uc $(1)/usr/share/hako/ucode/migrate.uc

@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Spinner } from '@/components/ui/spinner'
 import { resolverErrors } from '@/lib/client-fields'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { label, type Profile, type Subscription } from '@/lib/policy'
+import { label, type Profile } from '@/lib/policy'
 import { domainResolvers, httpClients, outboundChoices, routeValues, saveRoute, type RouteValues } from '@/lib/rules'
 import { SingBoxDocs } from '@/pages/core/fields'
 import { FieldRow, FieldSection, OutboundSelect, SwitchRow } from '@/pages/rules/form'
@@ -21,13 +21,13 @@ const validLeaseRow = (row: string) => row.split(/[\s,]+/).every((file) => !file
 // the route of the profile besides its rules and rule sets, as sing-box has
 // it: where what matches no rule goes, and what the router needs to route.
 // Saved together, as the settings page is
-export function RouteSettings({ profile, subscriptions }: { profile: Profile; subscriptions: Subscription[] }) {
-  const values = routeValues(profile, subscriptions)
+export function RouteSettings({ profile }: { profile: Profile }) {
+  const values = routeValues(profile)
   // a form of the route read, again once it is saved
-  return <RouteForm key={JSON.stringify(values)} profile={profile} subscriptions={subscriptions} values={values} />
+  return <RouteForm key={JSON.stringify(values)} profile={profile} values={values} />
 }
 
-function RouteForm({ profile, subscriptions, values }: { profile: Profile; subscriptions: Subscription[]; values: RouteValues }) {
+function RouteForm({ profile, values }: { profile: Profile; values: RouteValues }) {
   const queryClient = useQueryClient()
 
   const save = useMutation({
@@ -80,7 +80,7 @@ function RouteForm({ profile, subscriptions, values }: { profile: Profile; subsc
             <FieldRow label="final" htmlFor="route-final" wide>
               <OutboundSelect
                 id="route-final"
-                choices={outboundChoices(profile, subscriptions, values.final, 'final')}
+                choices={outboundChoices(profile, values.final, 'final')}
                 value={field.state.value}
                 invalid={invalid(field.state.meta)}
                 onChange={field.handleChange}
