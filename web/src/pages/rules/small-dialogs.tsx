@@ -16,7 +16,7 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { deleteRule, routeActionTarget, ruleText } from '@/lib/rules'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 
 // a rule deleted, with its conditions
 export function DeleteRuleDialog({
@@ -25,12 +25,12 @@ export function DeleteRuleDialog({
   onOpenChange,
 }: {
   profile: Profile
-  section: UciSection | null
+  section: ConfigSection | null
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (target: UciSection) => untilApplied(() => deleteRule(profile, target)),
+    mutationFn: (target: ConfigSection) => untilApplied(() => deleteRule(profile, target)),
     onSuccess: ({ effect }) => {
       effectToast('已删除规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })

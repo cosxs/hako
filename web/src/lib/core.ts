@@ -6,7 +6,7 @@ import { nativeRuleUsers, ruleTree } from '@/lib/dns-rule-data'
 import { listenOptions, listenValues, type ListenValues } from '@/lib/listen'
 import { deleteSections, findOutbound, list } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
-import { applying, flag, getConfig, getSection, writeSection, type UciSection } from '@/lib/uci'
+import { applying, flag, getConfig, writeSection, type ConfigSection } from '@/lib/config'
 
 // the core settings: the objects of the sing-box config besides the
 // outbounds and the route, each a section of the profile as sing-box has it
@@ -85,7 +85,7 @@ export function validDuration(input: string) {
 }
 
 // JSON dial fields refer to the same outbound and DNS tags across clients.
-export function dialChoices(profile: Profile, exclude?: UciSection | null) {
+export function dialChoices(profile: Profile, exclude?: ConfigSection | null) {
   const outbounds = profile.outbounds.filter((section) => section !== exclude && section.type !== 'direct' && section['.name'] !== 'global' && section.enabled !== '0')
   const resolvers = activeDnsServers(profile).filter((server) => server !== exclude && server.type !== 'fakeip')
   return {
@@ -94,9 +94,9 @@ export function dialChoices(profile: Profile, exclude?: UciSection | null) {
   }
 }
 
-// Match generate.uc: dial_fields overrides legacy UCI references. Selectors
+// The dial object takes precedence over older form values. Selectors
 // and the JSON object both use sing-box tags.
-function dialValues(profile: Profile, section: UciSection | null) {
+function dialValues(profile: Profile, section: ConfigSection | null) {
   const dial = parseOptions(text(section?.dial_fields))
   if (dial && section?.detour && !('detour' in dial)) {
     const outbound = findOutbound(profile, text(section.detour))
@@ -110,7 +110,7 @@ function dialValues(profile: Profile, section: UciSection | null) {
 }
 
 // a reference to a section by name or tag
-function refersTo(section: UciSection) {
+function refersTo(section: ConfigSection) {
   return (refs: string | string[] | undefined) => list(refs).some((ref) => ref === section['.name'] || ref === section.tag)
 }
 
@@ -177,7 +177,7 @@ export function dnsValues(profile: Profile): DnsValues {
   return {
     final: selected?.['.name'] ?? final,
     strategy: dns?.strategy === 'as_is' ? '' : text(dns?.strategy),
-    optimistic: dns?.optimistic == null ? !disableCache && !disableExpire : flag(dns.optimistic),
+    optimistic: !dns || flag(dns.optimistic),
     optimistic_timeout: text(dns?.optimistic_timeout) || DEFAULT_OPTIMISTIC_TIMEOUT,
     timeout: text(dns?.timeout) || '10s',
     reverse_mapping: flag(dns?.reverse_mapping),
@@ -208,7 +208,7 @@ export function dnsFinalChoices(profile: Profile): Record<string, string> {
   ])
 }
 
-// Keep the kernel defaults implicit. Empty UCI options are removed on save.
+// Keep the kernel defaults implicit. Empty form values are removed on save.
 export function dnsOptions(values: DnsSettings) {
   const optimisticTimeout = values.optimistic_timeout.trim()
   const timeout = values.timeout.trim()
@@ -235,8 +235,13 @@ export async function saveDns(profile: Profile, values: DnsValues) {
     if (users.length) throw new Error(`请先修改引用原标签的配置：${users.join('、')}`)
   }
   await applying(profile.config, async () => {
-    await writeSection(profile.config, sectionOf(profile, 'dns'), 'dns', dnsOptions(values), 'dns')
-    if (values.fakeip) {
+    // Compare against the same form normalization as the original. Kernel
+    // defaults, explicit false and hidden cache settings must survive a TTL edit.
+    const original = sectionOf(profile, 'dns')
+    const baseline: Record<string, string> = dnsOptions(dnsValues(profile))
+    const changes = Object.entries(dnsOptions(values)).filter(([key, value]) => !original || baseline[key] !== value)
+    if (changes.length) await writeSection(profile.config, original, 'dns', Object.fromEntries(changes), 'dns')
+    if (values.fakeip && (!fake || label(fake) !== tag || text(fake.inet4_range) !== values.inet4_range.trim() || text(fake.inet6_range) !== values.inet6_range.trim())) {
       await writeSection(
         profile.config,
         fake,
@@ -261,11 +266,11 @@ export type DnsServerValues = {
   headers: string[]
 }
 
-export function dnsServerDetour(profile: Profile, section: UciSection) {
+export function dnsServerDetour(profile: Profile, section: ConfigSection) {
   return String(dialValues(profile, section)?.detour || '')
 }
 
-function dnsTlsValues(section: UciSection | null) {
+function dnsTlsValues(section: ConfigSection | null) {
   const tls = parseOptions(text(section?.tls_fields))
   if (!tls) return null
   // Encrypted DNS always uses TLS. Keep enabled switches inside ECH, uTLS and Reality.
@@ -275,7 +280,7 @@ function dnsTlsValues(section: UciSection | null) {
   return tls
 }
 
-export function dnsServerValues(profile: Profile, section: UciSection | null): DnsServerValues {
+export function dnsServerValues(profile: Profile, section: ConfigSection | null): DnsServerValues {
   const type = text(section?.type) || 'udp'
   return {
     tag: section ? label(section) : '',
@@ -291,7 +296,7 @@ export function dnsServerValues(profile: Profile, section: UciSection | null): D
   }
 }
 
-export async function saveDnsServer(profile: Profile, section: UciSection | null, values: DnsServerValues) {
+export async function saveDnsServer(profile: Profile, section: ConfigSection | null, values: DnsServerValues) {
   const local = values.type === 'local'
   const remote = REMOTE_DNS_TYPES.includes(values.type)
   const encrypted = TLS_DNS_TYPES.includes(values.type)
@@ -344,10 +349,10 @@ function routeUsesDnsServer(profile: Profile, tag: string) {
   })
 }
 
-// UCI references by section name survive a tag change. Native JSON always uses tags.
-export function dnsServerUsers(profile: Profile, server: UciSection, action: 'delete' | 'rename' = 'delete') {
+// Direct references are updated by the backend. Check embedded references separately.
+export function dnsServerUsers(profile: Profile, server: ConfigSection, action: 'delete' | 'rename' = 'delete') {
   const tag = label(server)
-  const refers = action === 'delete' ? refersTo(server) : (ref: UciSection[string]) => ref === tag && tag !== server['.name']
+  const refers = action === 'delete' ? refersTo(server) : (ref: ConfigSection[string]) => ref === tag && tag !== server['.name']
   const users: string[] = []
   const [first, second] = activeDnsServers(profile)
   if (action === 'delete' && !sectionOf(profile, 'dns')?.final && first === server && second?.type === 'fakeip') {
@@ -374,7 +379,7 @@ export function dnsServerUsers(profile: Profile, server: UciSection, action: 'de
   return users
 }
 
-// Keep the TLS and dial objects intact until writing them back to UCI.
+// Keep the TLS and dial objects intact until saving the edited fields.
 export type HttpClientValues = {
   tag: string
   version: string
@@ -385,11 +390,11 @@ export type HttpClientValues = {
   dial: ClientOptions | null
 }
 
-function jsonFields(value: UciSection[string] | undefined): ClientOptions {
+function jsonFields(value: ConfigSection[string] | undefined): ClientOptions {
   return parseOptions(text(value)) ?? {}
 }
 
-export function httpClientValues(profile: Profile, section: UciSection | null): HttpClientValues {
+export function httpClientValues(profile: Profile, section: ConfigSection | null): HttpClientValues {
   const transport: ClientOptions = {}
   for (const key of transportKeys('3')) {
     const value = text(section?.[key])
@@ -431,12 +436,12 @@ export function httpClientOptions(values: HttpClientValues) {
   return options
 }
 
-export async function saveHttpClient(profile: Profile, section: UciSection | null, values: HttpClientValues) {
+export async function saveHttpClient(profile: Profile, section: ConfigSection | null, values: HttpClientValues) {
   const options = httpClientOptions(values)
   await applying(profile.config, () => writeSection(profile.config, section, 'http_client', options, `http_client_${Date.now()}`))
 }
 
-export function httpClientUsers(profile: Profile, client: UciSection) {
+export function httpClientUsers(profile: Profile, client: ConfigSection) {
   const refers = refersTo(client)
   const users: string[] = []
   for (const section of profile.sections) {
@@ -472,7 +477,7 @@ export const DASHBOARD_PATH = '/etc/hako/dashboard'
 export const DASHBOARD_URL = 'https://github.com/SagerNet/sing-box-dashboard/archive/refs/heads/gh-pages.zip'
 
 // The initial form is a draft. Only enabling and saving it starts a listener.
-export function serviceValues(section: UciSection | null): ServiceValues {
+export function serviceValues(section: ConfigSection | null): ServiceValues {
   return {
     enabled: !!section && section.enabled !== '0',
     listener: listenValues({
@@ -491,7 +496,7 @@ export function serviceValues(section: UciSection | null): ServiceValues {
   }
 }
 
-export async function saveService(profile: Profile, section: UciSection | null, values: ServiceValues) {
+export async function saveService(profile: Profile, section: ConfigSection | null, values: ServiceValues) {
   if (!validJsonObject(text(section?.extra_fields))) throw new Error('现有 extra_fields 不是有效的 JSON 对象，无法保存监听设置')
   const { listen, listen_port, ...extra } = listenOptions(values.listener, jsonFields(section?.extra_fields))
   await applying(profile.config, () =>
@@ -521,7 +526,7 @@ export async function saveService(profile: Profile, section: UciSection | null, 
 
 // a section of the profile deleted, as nothing uses it; what refers to an
 // anonymous one after it takes its new name
-export async function deleteProfileSection(profile: Profile, section: UciSection) {
+export async function deleteProfileSection(profile: Profile, section: ConfigSection) {
   if (section['.type'] === 'http_client') {
     // Recheck at confirmation time in case another tab deleted a client.
     const current = await getConfig(profile.config)
@@ -529,8 +534,7 @@ export async function deleteProfileSection(profile: Profile, section: UciSection
       throw new Error('至少需要保留一个 HTTP 客户端')
     }
   }
-  const inbounds = (await getConfig('hako').catch(() => [])).filter((other) => other['.type'] === 'inbound')
-  await applying(profile.config, () => deleteSections(profile, [section], inbounds))
+  await applying(profile.config, () => deleteSections(profile, [section]))
 }
 
 // NTP
@@ -599,8 +603,9 @@ export type ExperimentalValues = {
 export const experimentalQuery = queryOptions({
   queryKey: ['hako', 'experimental'],
   queryFn: async (): Promise<ExperimentalValues> => {
-    const clash = await getSection('hako', 'clash_api').catch(() => null)
-    const cache = await getSection('hako', 'cache_file').catch(() => null)
+    const local = await getConfig('hako')
+    const clash = local.find(s => s['.name'] === 'clash_api')
+    const cache = local.find(s => s['.name'] === 'cache_file')
     return {
       controller: text(clash?.external_controller),
       secret: text(clash?.secret),

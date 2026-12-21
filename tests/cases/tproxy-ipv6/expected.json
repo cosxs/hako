@@ -97,7 +97,11 @@
       "type": "tproxy",
       "tag": "tproxy-in",
       "listen": "::",
-      "listen_port": 7893
+      "listen_port": 7893,
+      "udp_timeout": "45s",
+      "udp_mapping": "address_and_port_dependent",
+      "udp_filtering": "address_dependent",
+      "udp_nat_max": 4096
     },
     {
       "type": "direct",

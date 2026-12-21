@@ -11,7 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { control, eventsQuery, externalIpQuery, latencyQuery, modeName, overviewQuery, statusQuery, type Overview } from '@/lib/hako'
-import { deviceQuery, setProxyPort } from '@/lib/takeover'
+import { deviceQuery, inboundEnabled, primaryMixed, setInboundEnabled } from '@/lib/takeover'
 import { cn } from '@/lib/utils'
 import { ModeSwitch } from '@/pages/policy/mode-switch'
 
@@ -199,8 +199,9 @@ export function ActivityPage() {
   })
   const busy = (action: Action) => act.isPending && act.variables === action
 
+  const mixed = device && primaryMixed(device)
   const toggle = useMutation({
-    mutationFn: (on: boolean) => setProxyPort(device!, on),
+    mutationFn: (on: boolean) => setInboundEnabled(device!, mixed!, on),
     onSuccess: (_, on) => toast.success(`代理端口已${on ? '打开' : '关闭'}`),
     onError: (error: Error) => toast.error(error.message),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['hako'] }),
@@ -217,8 +218,7 @@ export function ActivityPage() {
   const usable = core.installed && core.supported !== false
   // what keeps sing-box from starting, set right in the settings
   const coreProblem = !core.installed ? '未安装' : core.supported === false ? '版本过低' : core.service_active ? '自带的服务在用' : null
-  const section = (name: string) => device?.sections.find((item) => item['.name'] === name)
-  const mixedOn = section('mixed')?.enabled === '1'
+  const mixedOn = !!mixed && inboundEnabled(mixed)
   const net = overview?.network
   const connections = overview?.connections
   const proxy = latency.data?.proxy
@@ -252,7 +252,7 @@ export function ActivityPage() {
         <div className="min-w-0 flex-1">
           <Events />
         </div>
-        {section('mixed') && <ToggleChip label="代理端口" on={mixedOn} busy={toggle.isPending} onToggle={() => toggle.mutate(!mixedOn)} />}
+        {mixed && <ToggleChip label="代理端口" on={mixedOn} busy={toggle.isPending} onToggle={() => toggle.mutate(!mixedOn)} />}
       </div>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">

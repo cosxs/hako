@@ -10,7 +10,7 @@ import { groupAction, type GroupState } from '@/lib/groups'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { copyName, groupContainers } from '@/lib/outbounds'
 import { ago, isGroup, label, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { MemberList } from '@/pages/policy/group-members'
 import { FieldSection } from '@/pages/rules/form'
@@ -33,7 +33,7 @@ const widths: Partial<Record<keyof GroupFields, string>> = {
 export function GroupDialog({ profile, state, section, copy = false, onOpenChange }: {
   profile: Profile
   state?: GroupState
-  section: UciSection | null
+  section: ConfigSection | null
   copy?: boolean
   onOpenChange: (open: boolean) => void
 }) {

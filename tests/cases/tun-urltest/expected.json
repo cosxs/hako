@@ -102,24 +102,25 @@
       ],
       "auto_route": true,
       "auto_redirect": true,
+      "exclude_mptcp": true,
+      "strict_route": true,
+      "multi_queue": true,
+      "udp_timeout": "90s",
+      "udp_mapping": "address_dependent",
+      "udp_filtering": "address_and_port_dependent",
+      "udp_nat_max": 8192,
       "route_exclude_address": [
-        "0.0.0.0/8",
         "10.0.0.0/8",
         "100.64.0.0/10",
         "127.0.0.0/8",
         "169.254.0.0/16",
         "172.16.0.0/12",
-        "192.0.0.0/24",
         "192.168.0.0/16",
         "224.0.0.0/4",
-        "240.0.0.0/4",
         "::1/128",
         "fd00::/8",
         "fe80::/10",
         "ff00::/8"
-      ],
-      "route_exclude_address_set": [
-        "geoip-cn"
       ],
       "exclude_uid": [
         453

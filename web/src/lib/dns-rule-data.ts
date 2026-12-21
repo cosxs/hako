@@ -6,13 +6,13 @@ import { parseRcode } from '@/lib/dns-rcode'
 import { deleteSections } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
-import { applying, deleteOptions, getConfig, order, writeSection, type UciSection } from '@/lib/uci'
+import { applying, deleteOptions, order, writeSection, type ConfigSection } from '@/lib/config'
 
 export type DnsRule = Record<string, unknown>
 export type DnsRow = {
   id: string
   builtin?: string
-  section?: UciSection
+  section?: ConfigSection
   rule: DnsRule
   enabled: boolean
   comment: string
@@ -38,7 +38,7 @@ export function dnsConfigServerChoices(profile: Profile): Record<string, string>
 
 // Old UCI rules use section references. Native JSON, including imported rules,
 // uses sing-box tags. Normalize only the original field-based sections.
-function legacyRule(profile: RuleSource, section: UciSection): DnsRule {
+function legacyRule(profile: RuleSource, section: ConfigSection): DnsRule {
   const rule: DnsRule = {}
   for (const [key, value] of Object.entries(section)) {
     if (key.startsWith('.') || ['hidden', 'enabled', 'comment', 'builtin'].includes(key) || value === '') continue
@@ -96,7 +96,7 @@ export function readDnsRows(profile: RuleSource): DnsRow[] {
 }
 
 export async function loadDnsDefaults() {
-  const { sections } = await call<{ sections?: UciSection[] }>('luci.hako', 'dns_rule_defaults')
+  const { sections } = await call<{ sections?: ConfigSection[] }>('luci.hako', 'dns_rule_defaults')
   if (!Array.isArray(sections)) throw new Error('无法读取 Hako 默认模板')
   const rows = readDnsRows({ sections })
   if (!rows.length) throw new Error('默认模板中没有 DNS 规则')
@@ -153,7 +153,7 @@ export function names(value: unknown): string[] {
 }
 
 // The field-based sections already participate in UCI reference checks.
-export function nativeRuleUsers(profile: Profile, target: UciSection) {
+export function nativeRuleUsers(profile: Profile, target: ConfigSection) {
   const tag = label(target)
   return profile.sections.reduce((count, section) => {
     const raw = section['.type'] === 'dns' ? section.custom_rules : section['.type'] === 'dns_rule' ? section.json : ''
@@ -188,14 +188,13 @@ export function replaceDnsRows(profile: Profile, defaults: DnsRow[]) {
 
 // Persist only changed rows. Import legacy custom_rules once, in the same UCI
 // transaction as the first edit, and keep unrelated sections in their slots.
-type PreviousRow = { id: string; section?: UciSection; rule?: DnsRule }
+type PreviousRow = { id: string; section?: ConfigSection; rule?: DnsRule }
 export async function writeDnsRows(profile: Profile, before: PreviousRow[], next: DnsRow[]) {
   const { config, sections } = profile
   const dns = sections.find((s) => s['.type'] === 'dns')
   const previous = new Map(before.map((row) => [row.id, row]))
   const keep = new Set(next.map((row) => row.id))
   const deleted = before.flatMap((row) => row.section && !keep.has(row.id) ? [row.section] : [])
-  const inbounds = deleted.length ? (await getConfig('hako')).filter((s) => s['.type'] === 'inbound') : []
   await applying(config, async () => {
     const ids: string[] = []
     const added: string[] = []
@@ -227,7 +226,7 @@ export async function writeDnsRows(profile: Profile, before: PreviousRow[], next
       if (!section) added.push(name)
     }
     if (dns?.custom_rules != null) await deleteOptions(config, dns['.name'], ['custom_rules'])
-    if (deleted.length) await deleteSections(profile, deleted, inbounds)
+    if (deleted.length) await deleteSections(profile, deleted)
     const remaining = sections.filter((s) => !deleted.includes(s))
     const current = remaining.filter((s) => s['.type'] === 'dns_rule').map((s) => s['.name']).concat(added)
     if (current.some((name, i) => name !== ids[i])) {

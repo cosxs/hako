@@ -2,15 +2,14 @@
   "luci-app-hako": {
     "description": "Grant access to Hako",
     "read": {
-      "uci": [ "hako", "hako_*", "network" ],
+      "uci": [ "hako", "network" ],
       "ubus": {
-        "luci.hako": [ "status", "router_options", "outbounds", "applied", "core_latest", "core_install_status", "log_read", "profiles", "profile_view", "profile_export", "dns_rule_defaults", "route_rule_defaults", "group_state", "overview", "latency", "external_ip", "events" ]
+        "luci.hako": [ "status", "router_options", "outbounds", "applied", "core_latest", "core_install_status", "log_read", "profiles", "config_read", "profile_view", "profile_export", "dns_rule_defaults", "route_rule_defaults", "group_state", "overview", "latency", "external_ip", "events" ]
       }
     },
     "write": {
-      "uci": [ "hako", "hako_*" ],
       "ubus": {
-        "luci.hako": [ "control", "mode_set", "select", "delay", "core_install", "profile_create", "profile_delete", "profile_use", "profile_rename", "profile_import", "node_save", "group_save", "group_delete", "group_update" ]
+        "luci.hako": [ "control", "mode_set", "select", "delay", "core_install", "profile_create", "config_write", "profile_delete", "profile_use", "profile_rename", "profile_import", "node_save", "group_save", "group_delete", "group_update" ]
       },
       "file": {
         "/tmp/hako-core-upload.apk": [ "write" ]

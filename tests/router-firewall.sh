@@ -9,10 +9,30 @@ trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/.uci" "$tmp/lib"
 ln -s "$src" "$tmp/lib/hako"
 cp "$root/hako/files/hako.conf" "$tmp/hako"
-cp "$root/hako/files/template/hako_template" "$tmp/hako_default"
+export HAKO_ROOT="$tmp/data" HAKO_TEMPLATE_DIR="$root/hako/files/template"
 export HAKO_CONFDIR="$tmp" HAKO_SAVEDIR="$tmp/.uci" HAKO_PASSWD="$root/tests/passwd" HAKO_GROUP="$tmp/group"
 echo 'test:x:751:' > "$tmp/group"
+ucode -L "$tmp/lib/*.uc" "$src/native-migrate.uc"
 config() { uci -c "$tmp" -P "$tmp/.uci" "$@"; }
+tun() {
+  ucode -e '
+    const fs = require("fs"), path = getenv("HAKO_ROOT") + "/sing-box.json";
+    const doc = json(fs.readfile(path)), o = doc.inbounds[0], key = ARGV[1];
+    if (ARGV[0] == "read") print(join(" ", o[key] ?? []));
+    else {
+      if (ARGV[0] == "delete") delete o[key];
+      else {
+        o[key] ??= [];
+        push(o[key], key == "exclude_uid" ? +ARGV[2] : ARGV[2]);
+      }
+      fs.writefile(path, sprintf("%J", doc));
+    }
+  ' "$@"
+}
+mode() {
+  config set "hako.@extension[0].enabled=$1"
+  config set "hako.@extension[1].enabled=$2"
+}
 render() {
   config commit hako
   ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > "$tmp/config.json"
@@ -21,6 +41,10 @@ render() {
 }
 require_rule() { grep -Fq "$1" "$tmp/rules" || { echo "missing: $1"; exit 1; }; }
 reject_rule() { if grep -Fq "$1" "$tmp/rules"; then echo "unexpected: $1"; exit 1; fi; }
+excluded=$(tun read route_exclude_address)
+test "$excluded" = "$(config get hako.firewall.bypass_address) $(config get hako.firewall.bypass_address6)"
+test "$(echo "$excluded" | wc -w)" -eq 11
+test -z "$(tun read route_exclude_address_set || :)"
 config add_list hako.router.bypass_group=test
 config add_list hako.router.bypass_user=1234
 if [ -d /sys/fs/cgroup/services/dnsmasq ]; then
@@ -28,8 +52,7 @@ if [ -d /sys/fs/cgroup/services/dnsmasq ]; then
 fi
 for mode in tun tproxy; do
   if [ "$mode" = tproxy ]; then
-    config set hako.tun.enabled=0
-    config set hako.tproxy.enabled=1
+    mode 0 1
   fi
   for traffic in 0 1; do
     for dns in 0 1; do
@@ -71,9 +94,132 @@ reject_rule 'meta skuid'
 reject_rule 'meta skgid'
 reject_rule 'socket cgroupv2'
 require_rule 'chain output_ipv6'
-config set hako.tun.enabled=1
-config set hako.tproxy.enabled=0
-config add_list hako.tun.exclude_uid=321
+mode 1 0
+tun add exclude_uid "321"
 render
 test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" tun_exclude_uids)" = 321
 echo "ok empty bypass lists and explicit TUN exclusion"
+
+# Use synthetic netifd names so the guest's real network stays untouched.
+cat > "$tmp/network" <<'EOF'
+config interface 'testlan'
+  option device 'br-test'
+config interface 'testguest'
+  option device 'br-guest'
+config interface 'testvpn'
+  option device 'test-wg'
+config interface 'testuplink'
+  option device 'test-wan'
+EOF
+cat > "$tmp/firewall" <<'EOF'
+config zone
+  option name 'lan'
+  list network 'testlan'
+  list network 'testvpn'
+config zone
+  option name 'wan'
+  list network 'testuplink'
+EOF
+config delete hako.firewall.interface
+config add_list hako.firewall.interface=testlan
+config add_list hako.firewall.interface=testguest
+config set hako.router.proxy=1
+config set hako.router.dns=1
+tun delete address
+tun add address "172.19.0.1/30"
+render
+require_rule 'elements = { "br-test", "br-guest" }'
+require_rule 'chain output_ipv6'
+require_rule 'chain nat_output'
+
+# Explicit selection can add a trusted VPN. Never add WAN, lo or unknown
+# devices to the shared set used for LAN DNS and forwarded IPv6.
+for device in br-test test-wg test-wan unknown0; do
+  tun add include_interface "$device"
+done
+render
+require_rule 'elements = { "br-test", "test-wg" }'
+require_rule 'iifname @lan fib daddr type local'
+require_rule 'chain forward_ipv6'
+reject_rule 'chain nat_output'
+reject_rule 'chain output_ipv6'
+reject_rule 'chain router_output'
+tun add include_interface "lo"
+render
+require_rule 'elements = { "br-test", "test-wg" }'
+require_rule 'chain nat_output'
+require_rule 'chain output_ipv6'
+
+tun add exclude_interface "lo"
+config commit hako
+if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
+  echo 'accepted both TUN interface lists' >&2
+  exit 1
+fi
+grep -Fq 'include_interface 和 exclude_interface 不能同时使用' "$tmp/conflict"
+tun delete include_interface
+tun add exclude_interface "br-guest"
+render
+require_rule 'elements = { "br-test" }'
+reject_rule 'chain nat_output'
+reject_rule 'chain output_ipv6'
+tun add exclude_interface "br-test"
+render
+reject_rule 'chain dstnat'
+reject_rule 'chain forward_ipv6'
+
+mode 0 1
+render
+require_rule 'elements = { "br-test", "br-guest" }'
+require_rule 'chain nat_output'
+require_rule 'chain forward_ipv6'
+require_rule 'chain output_ipv6'
+echo "ok TUN device selection, local switches, IPv6 and TProxy isolation"
+
+# Both LAN protections follow the same source MAC filter, independently
+# of local output. Keep the selected devices when switching to TProxy.
+mode 1 0
+tun delete exclude_interface
+tun add include_interface "br-test"
+tun add include_interface "lo"
+tun add include_mac_address "02:11:22:33:44:AA"
+tun add include_mac_address "02-11-22-33-44-aa"
+tun add include_mac_address "0211.2233.44bb"
+render
+require_rule 'elements = { "br-test" }'
+require_rule 'elements = { 02:11:22:33:44:aa, 02:11:22:33:44:bb }'
+check_mac() {
+  for chain in dstnat forward_ipv6; do
+    sed -n "/^  chain $chain {/,/^  }/p" "$tmp/rules" | grep -Fq "$1"
+  done
+  test "$(grep -c '@tun_macs' "$tmp/rules")" -eq 2
+  require_rule 'chain nat_output'
+  require_rule 'chain output_ipv6'
+}
+check_mac 'ether saddr != @tun_macs return'
+tun add exclude_mac_address "0211223344cc"
+config commit hako
+if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
+  echo 'accepted both TUN MAC lists' >&2
+  exit 1
+fi
+grep -Fq 'mutually exclusive' "$tmp/conflict"
+tun delete include_mac_address
+render
+require_rule 'elements = { 02:11:22:33:44:cc }'
+check_mac 'ether saddr @tun_macs return'
+mode 0 1
+render
+reject_rule 'tun_macs'
+mode 1 0
+tun add exclude_mac_address "invalid"
+config commit hako
+if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
+  echo 'accepted an invalid source MAC' >&2
+  exit 1
+fi
+grep -Fq 'invalid MAC address' "$tmp/conflict"
+tun delete exclude_mac_address
+render
+reject_rule 'tun_macs'
+echo "ok TUN MAC scope, validation, local output and TProxy isolation"

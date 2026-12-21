@@ -22,7 +22,7 @@ import { Switch } from '@/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
 import { joined } from '@/lib/core'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { cn } from '@/lib/utils'
 
 // the controls of the core settings, on the muted cards of their rows
@@ -186,16 +186,16 @@ export function SectionTable({
 }: {
   label: string
   columns: string[]
-  sections: UciSection[]
-  cells: (section: UciSection) => ReactNode[]
+  sections: ConfigSection[]
+  cells: (section: ConfigSection) => ReactNode[]
   busy?: boolean
-  onOpen: (section: UciSection | null) => void
-  onDelete?: (section: UciSection) => void
+  onOpen: (section: ConfigSection | null) => void
+  onDelete?: (section: ConfigSection) => void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
   const selectedSection = sections.find((section) => section['.name'] === selected) ?? null
 
-  const keyDown = (event: KeyboardEvent, section: UciSection) => {
+  const keyDown = (event: KeyboardEvent, section: ConfigSection) => {
     if (event.key === 'Enter') {
       event.preventDefault()
       onOpen(section)

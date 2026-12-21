@@ -1,7 +1,8 @@
 import { queryOptions } from '@tanstack/react-query'
 
+import { routerExcluded } from '@/lib/takeover'
 import { call } from '@/lib/ubus'
-import { applying, getConfig, writeSection } from '@/lib/uci'
+import { applying, getConfig, writeSection } from '@/lib/config'
 
 // Hako device settings, shared by all profiles.
 export const DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204'
@@ -38,11 +39,12 @@ function list(value: string | string[] | undefined) {
 
 export const settingsQuery = queryOptions({
   queryKey: ['hako', 'settings'],
-  queryFn: async (): Promise<Settings> => {
+  queryFn: async (): Promise<Settings & { routerExcluded: boolean }> => {
     const sections = await getConfig('hako')
     const latency = sections.find((section) => section['.name'] === 'latency')
     const router = sections.find((section) => section['.name'] === 'router')
     return {
+      routerExcluded: routerExcluded(sections),
       testUrl: text(latency?.url) || DEFAULT_TEST_URL,
       testTimeout: text(latency?.timeout).replace(/^(\d+)s$/, '$1') || TEST_TIMEOUT,
       routerProxy: router?.proxy !== '0',
@@ -60,8 +62,11 @@ export async function saveSettings(values: Settings) {
   const at = (name: string) => sections.find((section) => section['.name'] === name) ?? null
   await applying('hako', async () => {
     await writeSection('hako', at('router'), 'hako', {
-      proxy: values.routerProxy ? '1' : '0',
-      dns: values.routerDns ? '1' : '0',
+      // Leave saved preferences untouched when the TUN scope excludes lo.
+      ...(!routerExcluded(sections) && {
+        proxy: values.routerProxy ? '1' : '0',
+        dns: values.routerDns ? '1' : '0',
+      }),
       bypass_user: values.bypassUsers,
       bypass_group: values.bypassGroups,
       bypass_service: values.bypassServices,

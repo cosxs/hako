@@ -1,7 +1,7 @@
 #!/usr/bin/ucode
-// Print the nftables rules Hako sets up around sing-box. DNS from the LAN goes
-// to the dns inbound, also queries to the router itself, which no tun takes
-// over, and so do the router's own queries; dnsmasq is left as it is, the
+// Print the nftables rules Hako sets up around sing-box. Gateway DNS from
+// managed interfaces and the router's own loopback queries go to the DNS
+// inbound when enabled. dnsmasq is left as it is, the
 // resolver the local DNS server of sing-box asks. With the tproxy
 // inbound, LAN traffic and the router's own traffic go to it, and bypassed
 // destinations never reach sing-box; sing-box sets up its own rules for the
@@ -21,7 +21,7 @@ import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { readfile } from 'fs';
 import { DEVICE } from 'hako.profile';
-import { tun_route, tun_route_params, router_users, router_groups, router_services, bypass_ids } from 'hako.config';
+import { tun_route, tun_mac_filter, tun_route_params, router_users, router_groups, router_services, bypass_ids } from 'hako.config';
 
 const RUN_CONFIG = ARGV[0];
 
@@ -77,26 +77,45 @@ function port(inboundType, preferredTag) {
   return (preferred[0] ?? candidates[0])?.listen_port;
 }
 
-// LAN interfaces to their devices, e.g. lan -> br-lan; an interface that is
-// not up yet falls back to its configured device, and hotplug sets the rules
-// up again once it is
-function devices() {
+// Translate netifd network names to Linux device names. An explicit TUN
+// include list may also select trusted devices outside firewall.interface
+// (e.g. WireGuard in the LAN zone). Never expand it to WAN or unknown devices.
+function devices(include, exclude) {
   const ubus = connect();
-  const result = [];
-
+  const dump = ubus.call('network.interface', 'dump');
+  ubus.disconnect();
   uci.load('network');
-
-  for (let name in list(uci.get(DEVICE, 'firewall', 'interface'))) {
-    const status = ubus.call('network.interface', 'status', { interface: name });
-    const device = status?.l3_device ?? status?.device ?? uci.get('network', name, 'device');
-    if (device)
-      push(result, device);
-    else
-      warn(`hako: interface '${name}' has no device\n`);
+  const byName = {};
+  const uplinks = [];
+  for (let item in dump?.interface ?? []) {
+    const device = item.l3_device || item.device;
+    if (!device)
+      continue;
+    byName[item.interface] = device;
+    if (length(include) && (match(item.interface, /^wan/i) || length(filter(item.route ?? [], (r) => r.mask == 0))))
+      push(uplinks, device);
+  }
+  function resolve(name) {
+    return byName[name] || uci.get('network', name, 'device');
   }
 
-  ubus.disconnect();
-  return uniq(result);
+  const trusted = map(list(uci.get(DEVICE, 'firewall', 'interface')), resolve);
+  if (length(include) && uci.load('firewall')) {
+    uci.foreach('firewall', 'zone', (zone) => {
+      const wan = match(zone.name ?? '', /^wan/i);
+      if (!wan && zone.name != 'lan' && uc(zone.input ?? '') != 'ACCEPT')
+        return;
+      const target = wan ? uplinks : trusted;
+      for (let name in list(zone.network))
+        push(target, resolve(name));
+      for (let device in list(zone.device))
+        push(target, device);
+    });
+  }
+
+  return filter(uniq(trusted), (device) =>
+    type(device) == 'string' && match(device, /^[a-zA-Z0-9_.@+-]{1,15}$/) && device != 'lo' &&
+    !(device in exclude) && (!length(include) || (device in include && !(device in uplinks))));
 }
 
 const fwmark = mark('mark');
@@ -114,7 +133,6 @@ if (tproxyPort && (!fwmark || !outputMark)) {
   exit(1);
 }
 
-const lan = devices();
 const ipv6 = uci.get(DEVICE, 'firewall', 'ipv6') == '1';
 
 const bypass = list(uci.get(DEVICE, 'firewall', 'bypass_address'));
@@ -127,10 +145,15 @@ const isV6 = (address) => index(address, ':') >= 0;
 // auto_redirect only; without it, they cannot be told apart from the
 // router's own
 const tun = tproxyPort ? null : tun_route(running);
+// Use the running inbound, even if an invalid draft was rejected on reload.
+const included = list(tun?.include_interface);
+const excluded = list(tun?.exclude_interface);
+const lan = devices(included, excluded);
+const allowRouter = (!length(included) || 'lo' in included) && !('lo' in excluded);
 const ownMark = tproxyPort ? outputMark : (tun?.auto_redirect ? tun_route_params(running)[3] : null);
 const router = uci.get_all(DEVICE, 'router') ?? {};
-const routerProxy = router.proxy != '0';
-const routerDns = router.dns != '0';
+const routerProxy = allowRouter && router.proxy != '0';
+const routerDns = allowRouter && router.dns != '0';
 const uids = bypass_ids(router.bypass_user, router_users());
 const gids = bypass_ids(router.bypass_group, router_groups());
 const services = router.bypass_service ? router_services() : {};
@@ -194,10 +217,27 @@ print(`table inet hako {
   }
 `);
 
+// Filter the same clients as sing-tun, only on incoming LAN traffic. A
+// layer-3 tunnel has no Ethernet source to match against an include list.
+const mac = tun_mac_filter(tun);
+let skipMac = '';
+if (mac && length(lan)) {
+  print(`
+  set tun_macs {
+    type ether_addr
+    ${elements(mac.addresses)}
+  }
+`);
+  skipMac = mac.key == 'include_mac_address' ? `
+    meta iiftype != ether return
+    ether saddr != @tun_macs return` : `
+    meta iiftype ether ether saddr @tun_macs return`;
+}
+
 // sing-box's TUN output hooks start at mangle + 1. A return from a
 // different base chain cannot bypass them: set the configured bypass mark
 // first. Keep original LAN packets and replies out of this output policy.
-if (tun?.auto_redirect && ownMark) {
+if (allowRouter && tun?.auto_redirect && ownMark) {
   const skip = `meta mark set ${ownMark} return`;
   let rules = exceptions(skip);
   if (!routerDns)
@@ -266,10 +306,11 @@ if (refuseIpv6) {
   }
 `);
 
-  print(`
+  if (length(lan))
+    print(`
   chain forward_ipv6 {
     type filter hook forward priority filter; policy accept;
-    iifname != @lan return
+    iifname != @lan return${skipMac}
     meta nfproto ipv6 meta l4proto { tcp, udp } ip6 daddr != @bypass6 reject with icmpx no-route
   }
 `);
@@ -290,10 +331,10 @@ if (refuseIpv6) {
 
 // DNS from the LAN goes to the dns inbound: with tproxy all of it, with tun
 // what is sent to the router itself, as the tun hijacks the rest
-if (dnsPort)
+if (dnsPort && length(lan))
   print(`
   chain dstnat {
-    type nat hook prerouting priority dstnat; policy accept;
+    type nat hook prerouting priority dstnat; policy accept;${skipMac}
     iifname @lan ${tproxyPort ? '' : 'fib daddr type local '}meta l4proto { tcp, udp } th dport 53 redirect to :${dnsPort}
   }
 `);

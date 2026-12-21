@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=hako
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=cosxs
@@ -50,15 +50,18 @@ define Package/hako/install
 
 	$(INSTALL_DIR) $(1)/usr/share/hako
 	$(INSTALL_DATA) ./files/common.sh $(1)/usr/share/hako/common.sh
-	# the template of a new profile, copied to /etc/config/hako_<name>
+	# Factory documents, never overwrite edited copies
 	$(INSTALL_DIR) $(1)/usr/share/hako/template
-	$(INSTALL_DATA) ./files/template/hako_template $(1)/usr/share/hako/template/hako_template
+	$(INSTALL_DATA) ./files/template/*.json $(1)/usr/share/hako/template/
 	$(INSTALL_BIN) ./files/core-install.sh $(1)/usr/share/hako/core-install.sh
 	$(INSTALL_BIN) ./files/run.sh $(1)/usr/share/hako/run.sh
 	$(INSTALL_BIN) ./files/subscription.sh $(1)/usr/share/hako/subscription.sh
 
 	$(INSTALL_DIR) $(1)/usr/share/hako/ucode
-	$(INSTALL_DATA) ./files/ucode/group.uc $(1)/usr/share/hako/ucode/group.uc
+	$(INSTALL_DATA) ./files/ucode/manage.uc $(1)/usr/share/hako/ucode/manage.uc
+	$(INSTALL_DATA) ./files/ucode/ready.uc $(1)/usr/share/hako/ucode/ready.uc
+	$(INSTALL_DATA) ./files/ucode/due.uc $(1)/usr/share/hako/ucode/due.uc
+	$(INSTALL_DATA) ./files/ucode/native-migrate.uc $(1)/usr/share/hako/ucode/native-migrate.uc
 	$(INSTALL_DATA) ./files/ucode/generate.uc $(1)/usr/share/hako/ucode/generate.uc
 	$(INSTALL_DATA) ./files/ucode/firewall.uc $(1)/usr/share/hako/ucode/firewall.uc
 	$(INSTALL_DATA) ./files/ucode/migrate.uc $(1)/usr/share/hako/ucode/migrate.uc
@@ -67,6 +70,9 @@ define Package/hako/install
 
 	# modules shared with luci-app-hako: import ... from 'hako.clash'
 	$(INSTALL_DIR) $(1)/usr/share/ucode/hako
+	$(INSTALL_DATA) ./files/ucode/forms.uc $(1)/usr/share/ucode/hako/forms.uc
+	$(INSTALL_DATA) ./files/ucode/editor.uc $(1)/usr/share/ucode/hako/editor.uc
+	$(INSTALL_DATA) ./files/ucode/native.uc $(1)/usr/share/ucode/hako/native.uc
 	$(INSTALL_DATA) ./files/ucode/clash.uc $(1)/usr/share/ucode/hako/clash.uc
 	$(INSTALL_DATA) ./files/ucode/config.uc $(1)/usr/share/ucode/hako/config.uc
 	$(INSTALL_DATA) ./files/ucode/profile.uc $(1)/usr/share/ucode/hako/profile.uc

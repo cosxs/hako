@@ -1,5 +1,5 @@
 import { duration, resolverErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
-import { flag, type UciSection } from '@/lib/uci'
+import { flag, type ConfigSection } from '@/lib/config'
 
 export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
 export const ROUTE_ACTIONS = ['route', 'bypass', 'reject', 'hijack-dns', 'route-options', 'sniff', 'resolve'] as const
@@ -29,11 +29,11 @@ const fields: Record<RouteAction, string[]> = {
 const switches = new Set(['no_drop', 'udp_disable_domain_unmapping', 'udp_connect', 'disable_cache', 'disable_optimistic_cache'])
 export const ACTION_FIELDS = new Set(Object.values(fields).flat())
 
-export function routeAction(section: UciSection | null): RouteAction {
+export function routeAction(section: ConfigSection | null): RouteAction {
   return String(section?.action || 'route') as RouteAction
 }
 
-export function routeActionValues(section: UciSection | null, outbound: string): RouteActionValues {
+export function routeActionValues(section: ConfigSection | null, outbound: string): RouteActionValues {
   const action = routeAction(section)
   const result: RouteActionValues = { action }
   if (action === 'route' || action === 'bypass') result.outbound = outbound

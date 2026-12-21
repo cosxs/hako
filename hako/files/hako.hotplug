@@ -1,7 +1,9 @@
 #!/bin/sh
-# set up the firewall again when a LAN interface comes up, as its
-# device may have changed; nothing happens unless that firewall is set up
+# Re-evaluate the selected devices after netifd changes an interface.
 
-[ "$ACTION" = ifup ] || exit 0
+case "$ACTION" in
+  ifup|ifupdate|ifdown) ;;
+  *) exit 0 ;;
+esac
 
 /etc/init.d/hako refresh_firewall "$INTERFACE"

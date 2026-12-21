@@ -1,14 +1,4 @@
-// The profiles of Hako, beside the settings of the device in hako
-// (takeover, firewall, clash API, plugin settings): each one is a UCI package
-// hako_<name> with what sing-box runs (nodes, groups, rules, DNS and so
-// on). A profile may take nodes from subscriptions as well, one policy_path
-// per group, cached at SUBSCRIPTION_DIR/<name>/<group-id>.json.
-// Shared by generate.uc, firewall.uc, migrate.uc and the rpcd plugin of LuCI.
-//
-// import { DEVICE, SUBSCRIPTION_DIR, valid_name, profile_package, current_profile,
-//          profile_source, subscription_file, subscription_prefix,
-//          subscription_node } from 'hako.profile';
-
+// Profiles use native documents. UCI package access below is only for legacy upgrades.
 'use strict';
 
 const DEVICE = 'hako';
@@ -33,13 +23,6 @@ function profile_package(name) {
 // not in use, else the one in use
 function current_profile(uci) {
   return getenv('HAKO_PROFILE') || uci.get(DEVICE, 'main', 'profile') || 'default';
-}
-
-// where the UCI sections of a profile are: { uci, package } of its own
-// package, null when there is none
-function profile_source(uci, name) {
-  const pkg = profile_package(name);
-  return (pkg && uci.load(pkg)) ? { uci: uci, package: pkg } : null;
 }
 
 // what a subscription of a profile downloaded; null for an invalid name. A
@@ -92,5 +75,5 @@ function migrate_groups(uci, pkg, test_url) {
   return changed;
 }
 
-export { migrate_groups, DEVICE, SUBSCRIPTION_DIR, valid_name, profile_package, current_profile, profile_source, subscription_file,
+export { migrate_groups, DEVICE, SUBSCRIPTION_DIR, valid_name, profile_package, current_profile, subscription_file,
   subscription_prefix, subscription_node };

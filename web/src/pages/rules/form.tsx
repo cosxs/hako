@@ -49,11 +49,13 @@ export function SwitchRow({
   id,
   label,
   checked,
+  disabled,
   onCheckedChange,
 }: {
   id: string
   label: string
   checked: boolean
+  disabled?: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
   return (
@@ -63,7 +65,7 @@ export function SwitchRow({
           {label}
         </FieldLabel>
       </FieldContent>
-      <Switch id={id} checked={checked} onCheckedChange={onCheckedChange} />
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
     </Field>
   )
 }

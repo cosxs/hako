@@ -7,13 +7,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { findOutbound } from '@/lib/outbounds'
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { outboundText } from '@/lib/rules'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 
 export function MemberList({ profile, name, items, available, error, onChange }: {
   profile: Profile
   name: 'outbounds' | 'include_other_group'
   items: string[]
-  available: UciSection[]
+  available: ConfigSection[]
   error?: string
   onChange: (items: string[]) => void
 }) {

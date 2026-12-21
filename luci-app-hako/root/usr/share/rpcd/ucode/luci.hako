@@ -6,13 +6,11 @@ import * as socket from 'socket';
 import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
 import { dns_inbound, tproxy_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
-import { SUBSCRIPTION_DIR, valid_name, profile_package, subscription_file, migrate_groups } from 'hako.profile';
+import { valid_name, subscription_file } from 'hako.profile';
+import { PROFILES, TEMPLATES, DEVICE_FILE, profile_file, load_document, seed, GROUPS, fingerprint } from 'hako.native';
+import { forms } from 'hako.forms';
+import { visible, snapshot } from 'hako.editor';
 
-const CONFIG_DIR = '/etc/config';
-// the template of a new profile
-const TEMPLATE_DIR = '/usr/share/hako/template';
-const TEMPLATE_PACKAGE = 'hako_template';
-const PROFILE_TEMPLATE = `${TEMPLATE_DIR}/${TEMPLATE_PACKAGE}`;
 const GENERATOR = '/usr/share/hako/ucode/generate.uc';
 const RUN_DIR = '/var/run/hako';
 const RUN_CONFIG = `${RUN_DIR}/config.json`;
@@ -119,7 +117,7 @@ function current_profile() {
 }
 
 function profile_exists(name) {
-  return valid_name(name) && access(`${CONFIG_DIR}/${profile_package(name)}`) == true;
+  return valid_name(name) && access(profile_file(name)) == true;
 }
 
 // the identifier of a new profile: the time it is made, in milliseconds,
@@ -138,69 +136,42 @@ function new_profile_id() {
 // the profiles; the title is what the page shows, any text, and the name
 // is the identifier
 function list_profiles() {
-  const profiles = [];
-  const uci = cursor();
-
-  for (let file in lsdir(CONFIG_DIR) ?? []) {
-    const name = match(file, /^hako_(.+)$/)?.[1];
-    if (!valid_name(name))
-      continue;
-
-    uci.load(file);
-    push(profiles, { name: name, title: uci.get(file, 'profile', 'title') || name });
-  }
-
-  return sort(profiles, (a, b) => (a.title < b.title) ? -1 : (a.title > b.title) ? 1 : 0);
-}
-
-// the title of a new profile: some text, and not the one of another
-function check_title(title) {
-  if (type(title) != 'string' || !length(trim(title)))
-    return 'invalid_title';
-
-  if (length(filter(list_profiles(), (profile) => profile.title == trim(title))))
-    return 'exists';
-
-  return null;
-}
-
-// Read the packaged template, never the editable profile named "default".
-// Only expose rule sections and the identifiers needed to resolve references.
-function rule_defaults(kind) {
-  const uci = cursor(TEMPLATE_DIR, '/var/empty');
-  if (!uci.load(TEMPLATE_PACKAGE))
-    return { error: 'template_unavailable' };
-
-  const sections = [];
-  uci.foreach(TEMPLATE_PACKAGE, null, (section) => {
-    const type = section['.type'];
-    if (type == kind || (kind == 'route_rule' && type == 'route_subrule'))
-      push(sections, section);
-    else if (type in [ 'dns_server', 'rule_set' ] || (kind == 'route_rule' && type == 'outbound'))
-      push(sections, { '.type': type, '.name': section['.name'], tag: section.tag || section['.name'], type: section.type });
+  const profiles = [], db = cursor();
+  const counts = {};
+  db.foreach('hako', 'extension', (s) => {
+    if (s.policy_path) counts[s.owner] = (counts[s.owner] ?? 0) + 1;
   });
-  return { sections: sections };
+  for (let file in lsdir(PROFILES) ?? []) {
+    const name = match(file, /^([a-z0-9_]+)\.json$/)?.[1];
+    if (!valid_name(name)) continue;
+    const info = db.get_all('hako', 'profile_' + name);
+    const doc = load_json(profile_file(name));
+    push(profiles, { name, title: info?.title || name, type: info?.type ?? 'local',
+      last_update: info?.last_update,
+      summary: { rules: length(doc?.route?.rules ?? []), subscriptions: counts[name] ?? 0,
+        nodes: length(filter(doc?.outbounds ?? [], (v) => !(v.type in [ ...GROUPS, 'direct' ]))) } });
+  }
+  return sort(profiles, (a, b) => a.title < b.title ? -1 : (a.title > b.title ? 1 : 0));
 }
 
-// a new profile from the template with its title: { name } or { error }
-function create_profile(title) {
-  const error = check_title(title);
-  if (error)
-    return { error: error };
+function rule_defaults(kind) {
+  // Transient rows only, never commit these template annotations.
+  const doc = load_document(TEMPLATES + '/default.json');
+  const rows = forms(seed(cursor(), '@template', doc));
+  return { sections: filter(rows, (s) => s['.type'] in [ kind, 'dns_server', 'rule_set', 'outbound', 'route_subrule' ]) };
+}
 
-  const name = new_profile_id();
-  const pkg = name ? profile_package(name) : null;
-  const template = readfile(PROFILE_TEMPLATE);
-  if (!pkg || template == null || !writefile(`${CONFIG_DIR}/${pkg}`, template))
-    return { error: 'write_failed' };
-
-  const uci = cursor();
-  uci.load(pkg);
-  uci.set(pkg, 'profile', 'profile');
-  uci.set(pkg, 'profile', 'title', trim(title));
-  uci.commit(pkg);
-
-  return { name: name };
+function read_forms(config) {
+  const device = config == 'hako';
+  const name = device ? current_profile() : match(config ?? '', /^profile:([a-z0-9_]+)$/)?.[1];
+  if (!profile_exists(name)) return { error: '找不到配置文件' };
+  try {
+    const doc = load_document(profile_file(name));
+    const site = load_document(DEVICE_FILE);
+    return { sections: visible(snapshot(cursor(), name, doc, site).rows, device) };
+  } catch (e) {
+    return { error: '' + e };
+  }
 }
 
 // the command that generates the config of a profile; the name is checked,
@@ -426,97 +397,7 @@ function remove_temp(dir) {
   rmdir(dir);
 }
 
-// the sections a profile is made of, of which an imported file needs one
-const PROFILE_TYPES = [ 'log', 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'subscription', 'route', 'route_rule', 'rule_set' ];
-// an imported profile is a UCI file of some size
-const IMPORT_LIMIT = 1048576;
 
-// another title for a profile: as a new one's, but its own may stay
-function rename_profile(name, title) {
-  if (!profile_exists(name))
-    return 'not_found';
-
-  if (type(title) != 'string' || !length(trim(title)))
-    return 'invalid_title';
-
-  if (length(filter(list_profiles(), (profile) => profile.name != name && profile.title == trim(title))))
-    return 'exists';
-
-  const pkg = profile_package(name);
-  const uci = cursor();
-  uci.load(pkg);
-  uci.set(pkg, 'profile', 'profile');
-  uci.set(pkg, 'profile', 'title', trim(title));
-  return uci.commit(pkg) ? null : 'write_failed';
-}
-
-// a profile from a UCI file, such as an exported one, under a title of its
-// own: { name } or { error }. Its subscriptions download as they update
-function import_profile(content, title) {
-  const error = check_title(title);
-  if (error)
-    return { error: error };
-
-  if (type(content) != 'string' || !length(content) || length(content) > IMPORT_LIMIT)
-    return { error: 'invalid_file' };
-
-  // read in a directory of its own, as UCI reads files: one with none of
-  // the sections of a profile is not one
-  const temp = make_temp();
-  if (!temp)
-    return { error: 'write_failed' };
-
-  let sections = 0;
-  if (writefile(`${temp}/profile`, content)) {
-    const uci = cursor(temp, temp);
-    for (let id, section in uci.get_all('profile') ?? {})
-      if (section['.type'] in PROFILE_TYPES)
-        sections++;
-  }
-  remove_temp(temp);
-
-  if (!sections)
-    return { error: 'invalid_file' };
-
-  const name = new_profile_id();
-  const pkg = name ? profile_package(name) : null;
-  if (!pkg || !writefile(`${CONFIG_DIR}/${pkg}`, content))
-    return { error: 'write_failed' };
-
-  const uci = cursor();
-  uci.load(pkg);
-  migrate_groups(uci, pkg, uci.get('hako', 'latency', 'url'));
-  uci.foreach(pkg, 'outbound', (section) => {
-    if (section.policy_path) {
-      uci.delete(pkg, section['.name'], 'last_update');
-      uci.delete(pkg, section['.name'], 'last_error');
-    }
-  });
-  uci.set(pkg, 'profile', 'profile');
-  uci.set(pkg, 'profile', 'title', trim(title));
-  uci.commit(pkg);
-
-  return { name: name };
-}
-
-// sing-box check on a config file, with what it printed but without the
-// colors of its log; passes when sing-box is not installed yet. The log goes
-// into dir when given (left to the caller), else into a directory of its own
-function check_config(path, dir) {
-  if (!access(CORE, 'x'))
-    return { result: true, output: '' };
-
-  const temp = dir ?? make_temp();
-  if (!temp)
-    return { result: false, output: 'cannot create a temporary file' };
-
-  const passed = system(`${CORE} check -c ${path} -D ${RUN_DIR} > ${temp}/check.log 2>&1`) == 0;
-  const output = replace(readfile(`${temp}/check.log`) ?? '', regexp('\x1b\\[[0-9;]*m', 'g'), '');
-  if (!dir)
-    remove_temp(temp);
-
-  return { result: passed, output: trim(output) };
-}
 
 function reload_running() {
   return instance_pid() != null && system('/etc/init.d/hako reload >/dev/null 2>&1') == 0;
@@ -526,28 +407,21 @@ function install_running() {
   return access(INSTALL_LOG) && !access(INSTALL_EXIT);
 }
 
-// Only outbound IDs and private temporary paths go on the command line.
-function group_action(action, name, id, values) {
-  if (!subscription_file(name, id) || !profile_exists(name))
-    return { result: false, error: '配置文件或出站不存在' };
+// Only validated identifiers and a private temporary path reach the shell.
+function manage(action, name, id, data) {
+  if (!subscription_file(name, id)) return { result: false, error: '配置标识无效' };
   const temp = make_temp();
-  if (!temp)
-    return { result: false, error: '无法暂存配置' };
-  if (values != null)
-    writefile(`${temp}/request`, values);
-
-  const output = command_output(`FETCH_TIMEOUT=10 ${SUBSCRIPTION} ${action} ${name} ${id} ${temp} 2>${temp}/error`);
-  system(`rm -rf ${temp}`);
-  let reply;
+  if (!temp) return { result: false, error: '无法暂存配置' };
+  let result;
   try {
-    reply = json(output ?? '');
+    if (data != null && writefile(temp + '/request', data) != length(data)) die('暂存失败');
+    const out = command_output(`FETCH_TIMEOUT=10 ${SUBSCRIPTION} ${action} ${name} ${id} ${temp} 2>${temp}/stderr`);
+    result = json(out);
+  } catch (e) {
+    result = { result: false, error: '无法处理配置，请检查后端和空间' };
   }
-  catch (e) {
-    return { result: false, error: '出站配置处理失败' };
-  }
-  if (reply?.changed && name == current_profile())
-    reply.reloaded = reload_running();
-  return reply;
+  system(`rm -rf ${temp}`);
+  return result;
 }
 
 function group_method(action) {
@@ -555,9 +429,9 @@ function group_method(action) {
     args: { profile: 'profile', name: 'name', values: 'values' },
     call: function(req) {
       const name = current_profile();
-      if (req.args?.profile != profile_package(name))
+      if (req.args?.profile != 'profile:' + name)
         return { result: false, error: '当前配置已变更，请刷新后重试' };
-      return group_action(action, name, req.args?.name, req.args?.values);
+      return manage(action, name, req.args?.name, req.args?.values);
     }
   };
 }
@@ -586,7 +460,7 @@ const methods = {
         running: pid != null,
         uptime: pid ? process_uptime(pid) : null,
         profile: current_profile(),
-        profile_title: filter(list_profiles(), (profile) => profile.name == current_profile())[0]?.title ?? current_profile(),
+        profile_title: uci.get('hako', 'profile_' + current_profile(), 'title') || current_profile(),
         version: trim(readfile('/usr/share/hako/version') ?? '') || null,
         core: core_info(),
         takeover: takeover(config),
@@ -847,17 +721,28 @@ const methods = {
     call: function() { return rule_defaults('route_rule'); }
   },
 
-  // a new profile from the template, with its title
-  profile_create: {
-    args: { title: 'title' },
+  config_read: {
+    args: { config: 'config' },
+    call: function(req) { return read_forms(req.args.config); }
+  },
+
+  config_write: {
+    args: { action: 'action', name: 'name', data: 'data' },
     call: function(req) {
-      const res = create_profile(req.args?.title);
-      return res.error ? { result: false, error: res.error } : { result: true, name: res.name };
+      const a = req.args.action;
+      if (!(a in [ 'edit', 'raw', 'site', 'copy', 'remote', 'refresh' ]))
+        return { result: false, error: '操作无效' };
+      const name = a in [ 'copy', 'remote' ] ? new_profile_id() : req.args.name || current_profile();
+      return manage(a, name, 'profile', req.args.data);
     }
   },
 
-  // the config a profile makes, with the warnings of the generator about
-  // what it skipped
+  profile_create: {
+    args: { title: 'title' },
+    call: function(req) { return manage('create', new_profile_id(), 'profile', sprintf('%J', req.args)); }
+  },
+
+  // Preview the actual device overrides without modifying the source.
   profile_view: {
     args: { name: 'name' },
     call: function(req) {
@@ -870,62 +755,45 @@ const methods = {
         return { error: 'generate_failed', warnings: 'cannot create a temporary file' };
 
       const content = command_output(`${generate_command(name)} 2> ${temp}/generate.log`);
-      const warnings = trim(readfile(`${temp}/generate.log`) ?? '');
+      const notices = [];
+      const original = load_json(profile_file(name));
+      if (original?.inbounds) push(notices, '入站由本机配置接管，原始文件中的入站仍保留。');
+      if (original?.log || original?.experimental?.clash_api || original?.experimental?.cache_file)
+        push(notices, '日志、Clash API 和缓存文件使用本机配置。');
+      if (!length(filter(original?.route?.rules ?? [], (r) => r.action == 'hijack-dns')))
+        push(notices, '未找到 hijack-dns 规则，请检查 DNS 接管。');
+      const warnings = trim(join('\n', [ ...notices, readfile(`${temp}/generate.log`) ?? '' ]));
       remove_temp(temp);
 
       return content ? { content: content, warnings: warnings } : { error: 'generate_failed', warnings: warnings };
     }
   },
 
-  // another title of a profile
   profile_rename: {
     args: { name: 'name', title: 'title' },
-    call: function(req) {
-      const error = rename_profile(req.args?.name, req.args?.title);
-      return error ? { result: false, error: error } : { result: true };
-    }
+    call: function(req) { return manage('rename', req.args.name, 'profile', sprintf('%J', req.args)); }
   },
 
-  // the UCI file of a profile, as it is saved, with its title
   profile_export: {
-    args: { name: 'name' },
+    args: { name: 'name', device: false },
     call: function(req) {
-      const name = req.args?.name;
-      if (!profile_exists(name))
-        return { error: 'not_found' };
-
-      const content = readfile(`${CONFIG_DIR}/${profile_package(name)}`);
-      const title = filter(list_profiles(), (profile) => profile.name == name)[0]?.title ?? name;
-      return content != null ? { content: content, title: title } : { error: 'not_found' };
+      const name = req.args.name;
+      if (!profile_exists(name)) return { error: 'not_found' };
+      const content = readfile(req.args.device ? DEVICE_FILE : profile_file(name));
+      return content == null ? { error: 'not_found' } : {
+        content, revision: fingerprint(content), title: cursor().get('hako', 'profile_' + name, 'title') || name
+      };
     }
   },
 
-  // a new profile from a UCI file, with its title
   profile_import: {
     args: { content: 'content', title: 'title' },
-    call: function(req) {
-      const res = import_profile(req.args?.content, req.args?.title);
-      return res.error ? { result: false, error: res.error } : { result: true, name: res.name };
-    }
+    call: function(req) { return manage('import', new_profile_id(), 'profile', sprintf('%J', req.args)); }
   },
 
-  // the profile in use cannot be deleted; a profile goes with what its
-  // subscriptions downloaded
   profile_delete: {
     args: { name: 'name' },
-    call: function(req) {
-      const name = req.args?.name;
-      if (!profile_exists(name))
-        return { result: false, error: 'not_found' };
-
-      if (name == current_profile())
-        return { result: false, error: 'in_use' };
-
-      // the name is checked, so it is safe in the shell
-      system(`rm -rf ${SUBSCRIPTION_DIR}/${name}`);
-
-      return { result: unlink(`${CONFIG_DIR}/${profile_package(name)}`) == true };
-    }
+    call: function(req) { return manage('remove', req.args.name, 'profile', null); }
   },
 
   group_state: {
@@ -947,50 +815,9 @@ const methods = {
   group_update: group_method('update'),
   group_delete: group_method('delete'),
 
-  // switches to a profile; its config must pass the check, and a running
-  // service is reloaded with it
   profile_use: {
     args: { name: 'name' },
-    call: function(req) {
-      const name = req.args?.name;
-      if (!profile_exists(name))
-        return { result: false, error: 'not_found' };
-
-      const uci = cursor();
-      let missing = false;
-      uci.foreach(profile_package(name), 'outbound', (group) => {
-        if (group.policy_path && group.enabled != '0' && !stat(subscription_file(name, group['.name'])))
-          missing = true;
-      });
-      if (missing) {
-        const prepared = group_action('prepare', name, 'profile', null);
-        if (!prepared.result)
-          return { result: false, error: 'check_failed', output: prepared.error };
-      }
-
-      const temp = make_temp();
-      if (!temp)
-        return { result: false, error: 'generate_failed' };
-
-      const path = `${temp}/check.json`;
-      if (system(`${generate_command(name)} > ${path} 2>/dev/null`) != 0) {
-        remove_temp(temp);
-        return { result: false, error: 'generate_failed' };
-      }
-
-      const check = check_config(path, temp);
-      remove_temp(temp);
-
-      if (!check.result) {
-        check.error = 'check_failed';
-        return check;
-      }
-
-      uci.set('hako', 'main', 'profile', name);
-      uci.commit('hako');
-
-      return { result: true, reloaded: reload_running() };
-    }
+    call: function(req) { return manage('use', req.args.name, 'profile', null); }
   },
 
   // what the activity page shows besides the status, read every few

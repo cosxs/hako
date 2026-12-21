@@ -33,3 +33,24 @@ export function LatencyBadge({ delay, testing }: { delay: number | null; testing
     </Badge>
   )
 }
+
+// a delay as plain text in the colors of the ReUI badges
+export function LatencyText({ delay, testing }: { delay: number | null; testing?: boolean }) {
+  if (testing)
+    return (
+      <span className="flex items-center gap-1.5 text-muted-foreground">
+        <Spinner className="size-3.5" />
+        测试中
+      </span>
+    )
+  if (delay == null) return <span className="text-muted-foreground">点击测试</span>
+  if (delay === 0) return <span className="font-medium text-destructive-foreground dark:text-destructive">超时</span>
+
+  const tone =
+    delay < 300
+      ? 'text-success-foreground dark:text-success'
+      : delay <= 1000
+        ? 'text-warning-foreground dark:text-warning'
+        : 'text-destructive-foreground dark:text-destructive'
+  return <span className={`font-mono font-medium tabular-nums ${tone}`}>{delay} ms</span>
+}

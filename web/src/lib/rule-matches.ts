@@ -5,7 +5,7 @@ import { parseRcode } from '@/lib/dns-rcode'
 import { names } from '@/lib/dns-rule-data'
 import { label, type Profile } from '@/lib/policy'
 import { ACTION_FIELDS } from '@/lib/route-actions'
-import { flag } from '@/lib/uci'
+import { flag } from '@/lib/config'
 
 export type MatchRule = Record<string, unknown>
 

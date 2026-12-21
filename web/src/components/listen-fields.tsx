@@ -14,12 +14,16 @@ type ListenFieldsProps = {
   onChange: (value: ListenValues) => void
   errors?: ListenErrors
   inputWidth?: string
+  // Standalone listeners can edit the timeout here. Inbounds with a UDP
+  // NAT editor keep that field in the dialog instead.
+  showUdpTimeout?: boolean
 }
 
-export function ListenFields({ value, onChange, errors, inputWidth }: ListenFieldsProps) {
+export function ListenFields({ value, onChange, errors, inputWidth, showUdpTimeout = false }: ListenFieldsProps) {
   const id = useId()
   const [expanded, setExpanded] = useState(false)
-  const hasAdvancedError = Object.keys(errors ?? {}).some((key) => key !== 'listen' && key !== 'listen_port')
+  const hasAdvancedError = Object.keys(errors ?? {}).some((key) =>
+    key !== 'listen' && key !== 'listen_port' && (showUdpTimeout || key !== 'udp_timeout'))
   const open = expanded || hasAdvancedError
   const devices = useQuery({ ...devicesQuery, enabled: open })
 
@@ -88,7 +92,7 @@ export function ListenFields({ value, onChange, errors, inputWidth }: ListenFiel
         {row('tcp_keep_alive')}
         {row('tcp_keep_alive_interval')}
         {row('udp_fragment')}
-        {row('udp_timeout')}
+        {showUdpTimeout && row('udp_timeout')}
         {row('detour')}
       </div>
     </>

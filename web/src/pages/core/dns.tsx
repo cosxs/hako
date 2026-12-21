@@ -31,7 +31,7 @@ import {
 } from '@/lib/core'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { DnsRules } from '@/pages/core/dns-rules'
 import { DeleteSectionDialog, OptionField, SaveButton, SectionTable, SingBoxDocs } from '@/pages/core/fields'
 import { FieldSection } from '@/pages/rules/form'
@@ -68,8 +68,8 @@ export function DnsTab({ profile }: { profile: Profile }) {
 
 function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
   const queryClient = useQueryClient()
-  const [opened, setOpened] = useState<{ section: UciSection | null } | null>(null)
-  const [deleting, setDeleting] = useState<UciSection | null>(null)
+  const [opened, setOpened] = useState<{ section: ConfigSection | null } | null>(null)
+  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
 
   const save = useMutation({
     mutationFn: (next: DnsValues) => untilApplied(() => saveDns(profile, next)),
@@ -81,7 +81,7 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
   })
 
   const remove = useMutation({
-    mutationFn: (section: UciSection) => untilApplied(() => deleteProfileSection(profile, section)),
+    mutationFn: (section: ConfigSection) => untilApplied(() => deleteProfileSection(profile, section)),
     onSuccess: ({ effect }, section) => {
       effectToast(`已删除 DNS 服务器 ${label(section)}`, effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -230,7 +230,7 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
 }
 
 // a DNS server, new or changed: the fields of its type
-function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile; section: UciSection | null; onOpenChange: (open: boolean) => void }) {
+function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile; section: ConfigSection | null; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const others = sectionsOf(profile, 'dns_server').filter((other) => other !== section)
 

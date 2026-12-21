@@ -11,13 +11,13 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import { fieldTab, NODE_FIELDS, nodeErrors, nodeOptions, nodeTabs, nodeValues, switchProtocol, tabDisabled, TABS, type NodeValues, type Tab } from '@/lib/node-fields'
 import { copyName, saveNode } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { cn } from '@/lib/utils'
 import { ProxyNodeFields } from '@/pages/policy/proxy-node-fields'
 
 export function NodeDialog({ profile, section, copy = false, onOpenChange }: {
   profile: Profile
-  section: UciSection | null
+  section: ConfigSection | null
   copy?: boolean
   onOpenChange: (open: boolean) => void
 }) {

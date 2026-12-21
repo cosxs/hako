@@ -29,7 +29,7 @@ import { dialErrors, duration } from '@/lib/client-fields'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { listenErrors } from '@/lib/listen'
 import { label, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { OptionField, SaveButton, SingBoxDocs } from '@/pages/core/fields'
 import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 
@@ -187,7 +187,7 @@ export function ApiTab({ profile }: { profile: Profile }) {
   return <ApiForm key={JSON.stringify([profile.config, section?.['.name'], values])} profile={profile} section={section} values={values} />
 }
 
-function ApiForm({ profile, section, values }: { profile: Profile; section: UciSection | null; values: ServiceValues }) {
+function ApiForm({ profile, section, values }: { profile: Profile; section: ConfigSection | null; values: ServiceValues }) {
   const save = useSave((next: ServiceValues) => saveService(profile, section, next), '已保存 sing-box API 设置')
   const clients = Object.fromEntries([
     ['', '默认'],
@@ -266,6 +266,7 @@ function ApiForm({ profile, section, values }: { profile: Profile; section: UciS
           <form.Field name="listener">
             {(field) => (
               <ListenFields
+                showUdpTimeout
                 inputWidth={API_INPUT_WIDTH}
                 value={field.state.value}
                 onChange={field.handleChange}

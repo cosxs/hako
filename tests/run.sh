@@ -72,12 +72,16 @@ show_diff() {
 # directory for uncommitted changes, on a router whose dnsmasq runs as uid 453
 hako() {
   HAKO_CONFDIR="$1" HAKO_SAVEDIR="$1/.uci" HAKO_SUBSCRIPTION_DIR="$1/subscriptions" \
-    HAKO_TEMPLATE_DIR="$ROOT/hako/files/template" HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" -L "$TMP/lib/*.uc" "$SCRIPTS/$2"
+    HAKO_ROOT="$1/data" HAKO_TEMPLATE_DIR="$ROOT/hako/files/template" HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" -L "$TMP/lib/*.uc" "$SCRIPTS/$2"
 }
 
 # generate the config of a UCI directory into a file and check it
 generate() {
-  if ! hako "$1" generate.uc > "$2" 2> "$2.err"; then
+  localconf=$(mktemp -d "$TMP/stage.XXXXXX") || return 1
+  cp -R "$1/." "$localconf/"
+  mkdir -p "$localconf/.uci"
+  hako "$localconf" native-migrate.uc || return 1
+  if ! hako "$localconf" generate.uc > "$2" 2> "$2.err"; then
     cat "$2.err" >&2
     return 1
   fi

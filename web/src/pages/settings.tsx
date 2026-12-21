@@ -90,7 +90,7 @@ function BypassPicker({ id, kind, options, value, onChange }: {
   )
 }
 
-function SettingsForm({ settings }: { settings: Settings }) {
+function SettingsForm({ settings: { routerExcluded, ...settings } }: { settings: Settings & { routerExcluded: boolean } }) {
   const queryClient = useQueryClient()
 
   const save = useMutation({
@@ -144,17 +144,20 @@ function SettingsForm({ settings }: { settings: Settings }) {
     >
       <FieldSection title="路由器自身">
         <form.Field name="routerProxy">
-          {(field) => <SwitchRow id="settings-router-proxy" label="接管流量" checked={field.state.value} onCheckedChange={field.handleChange} />}
+          {(field) => <SwitchRow id="settings-router-proxy" label="接管流量" disabled={routerExcluded} checked={!routerExcluded && field.state.value} onCheckedChange={field.handleChange} />}
         </form.Field>
         <form.Field name="routerDns">
-          {(field) => <SwitchRow id="settings-router-dns" label="接管 DNS" checked={field.state.value} onCheckedChange={field.handleChange} />}
+          {(field) => <SwitchRow id="settings-router-dns" label="接管 DNS" disabled={routerExcluded} checked={!routerExcluded && field.state.value} onCheckedChange={field.handleChange} />}
         </form.Field>
+        {routerExcluded && (
+          <p className="py-2.5 text-xs text-muted-foreground">TUN 接管范围未包含本机（lo），重新包含后将恢复原设置。</p>
+        )}
         {bypass('bypassUsers', '用户', accounts(options?.users))}
         {bypass('bypassGroups', '用户组', accounts(options?.groups))}
         {bypass('bypassServices', '服务', Object.fromEntries((options?.services ?? []).map((name) => [name, name])))}
         {optionsError && <p role="alert" className="py-2.5 text-xs text-destructive">无法读取路由器的用户、用户组和服务列表。</p>}
         {options && !options.services.length && <p className="py-2.5 text-xs text-muted-foreground">当前系统没有可用的 cgroup v2 服务。</p>}
-        {!routerProxy && routerDns && (
+        {!routerExcluded && !routerProxy && routerDns && (
           <p className="py-2.5 text-xs text-muted-foreground">仅接管本机 DNS 时，返回 FakeIP 的域名可能无法从路由器访问。</p>
         )}
       </FieldSection>

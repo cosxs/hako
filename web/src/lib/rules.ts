@@ -10,13 +10,13 @@ import { deleteSections, durationField, findOutbound, list } from '@/lib/outboun
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { routeAction, routeActionOptions, type RouteActionValues } from '@/lib/route-actions'
 import { readRouteChild, routeMatches, subruleError, type MatchRule } from '@/lib/rule-matches'
-import { addSection, applying, deleteOptions, flag, getConfig, order, setOptions, writeSection, type UciSection } from '@/lib/uci'
+import { addSection, applying, deleteOptions, flag, getConfig, order, setOptions, writeSection, type ConfigSection } from '@/lib/config'
 
 export { ruleSets }
 
 export type RuleKind = 'standard' | 'logical'
 
-export function ruleKind(section: UciSection): RuleKind {
+export function ruleKind(section: ConfigSection): RuleKind {
   return section.type === 'logical' ? 'logical' : 'standard'
 }
 
@@ -27,7 +27,7 @@ export function routeRules(profile: Profile) {
 // Existing profiles may still have these retired markers. Keep those rules editable.
 const retiredRouteMarkers = new Set(['cn_site', 'cn_ip', 'private', 'reject_dot', 'reject_quic'])
 
-export function routeBuiltin(section: UciSection | null) {
+export function routeBuiltin(section: ConfigSection | null) {
   const marker = section?.builtin
   return typeof marker === 'string' && !retiredRouteMarkers.has(marker) ? marker : ''
 }
@@ -39,24 +39,24 @@ export const fixedRouteRules = [
   { marker: 'mode_global', comment: '全局代理' },
 ]
 
-export function fixedRouteRule(section: UciSection) {
+export function fixedRouteRule(section: ConfigSection) {
   return fixedRouteRules.find((rule) => rule.marker === routeBuiltin(section))
 }
 
-function requireEditableRule(section: UciSection | null) {
+function requireEditableRule(section: ConfigSection | null) {
   if (section && fixedRouteRule(section)) throw new Error('固定的内置路由规则不可修改')
 }
 
-export function subrulesOf(profile: Profile, rule: UciSection) {
+export function subrulesOf(profile: Profile, rule: ConfigSection) {
   return rule.id ? profile.sections.filter((section) => section['.type'] === 'route_subrule' && section.rule === rule.id) : []
 }
 
 // the mode of a logical rule, and or or as sing-box has them
-export function logicalMode(section: UciSection) {
+export function logicalMode(section: ConfigSection) {
   return section.mode === 'or' ? 'or' : 'and'
 }
 
-export function ruleText(profile: Profile, section: UciSection) {
+export function ruleText(profile: Profile, section: ConfigSection) {
   if (section.type !== 'logical') return conditionText(profile, section)
   const joiner = section.mode === 'or' ? ' OR ' : ' AND '
   const value = subrulesOf(profile, section)
@@ -68,7 +68,7 @@ export function ruleText(profile: Profile, section: UciSection) {
   return { type: `${section.invert === '1' ? 'not ' : ''}${logicalMode(section)}`, value }
 }
 
-export function outboundChoice(profile: Profile, section: UciSection) {
+export function outboundChoice(profile: Profile, section: ConfigSection) {
   const ref = typeof section.outbound === 'string' ? section.outbound : ''
   if (!ref) return ''
   return findOutbound(profile, ref)?.['.name'] ?? ref
@@ -76,7 +76,7 @@ export function outboundChoice(profile: Profile, section: UciSection) {
 
 // DIRECT is a display alias for the built-in direct outbound only. Preserve
 // the actual tags of policy groups and user-named outbounds.
-function outboundLabel(section: UciSection) {
+function outboundLabel(section: ConfigSection) {
   const tag = label(section)
   return section.type === 'direct' && section.hidden === '1' && tag === 'Direct' ? 'DIRECT' : tag
 }
@@ -92,7 +92,7 @@ export type ChoiceGroup = { title: string; items: [string, string][] }
 // A bypass may omit its fallback outbound. Only final can follow the first one.
 export function outboundChoices(profile: Profile, current: string, target: 'rule' | 'final' | 'bypass' = 'rule'): ChoiceGroup[] {
   const outbounds = profile.outbounds.filter((section) => section.type !== 'shadowtls')
-  const named = (sections: UciSection[]) => sections.map((section): [string, string] => [section['.name'], outboundLabel(section)])
+  const named = (sections: ConfigSection[]) => sections.map((section): [string, string] => [section['.name'], outboundLabel(section)])
   const groups: ChoiceGroup[] = [
     {
       title: '',
@@ -108,7 +108,7 @@ export function outboundChoices(profile: Profile, current: string, target: 'rule
   return groups.filter((group) => group.items.length)
 }
 
-export function routeActionTarget(profile: Profile, section: UciSection) {
+export function routeActionTarget(profile: Profile, section: ConfigSection) {
   const action = routeAction(section)
   if (action === 'route' || action === 'bypass') {
     const choice = outboundChoice(profile, section)
@@ -187,15 +187,14 @@ function checkRouteConditions(profile: Profile, conditions: ConditionOptions[], 
   }
 }
 
-// Reuse route slots when inserting or sorting so other anonymous sections
-// (including DNS servers and subrules) keep their UCI names.
+// Reorder the selected route slots without moving the other rows.
 function orderedSections(profile: Profile, slots: Set<string>, names: string[]) {
   let i = 0
   const all = profile.sections.map((s) => slots.has(s['.name']) ? names[i++] : s['.name'])
   return all.concat(names.slice(i))
 }
 
-async function writeRouteRule(profile: Profile, section: UciSection | null, options: ConditionOptions, before?: string) {
+async function writeRouteRule(profile: Profile, section: ConfigSection | null, options: ConditionOptions, before?: string) {
   if (section) {
     if (section.builtin) options.builtin = routeBuiltin(section)
     await writeSection(profile.config, section, 'route_rule', options)
@@ -212,7 +211,7 @@ async function writeRouteRule(profile: Profile, section: UciSection | null, opti
   await order(profile.config, orderedSections(profile, slots, names))
 }
 
-export async function saveStandardRule(profile: Profile, section: UciSection | null, values: RouteRuleValues, before?: string) {
+export async function saveStandardRule(profile: Profile, section: ConfigSection | null, values: RouteRuleValues, before?: string) {
   requireEditableRule(section)
   const { config } = profile
   checkRouteConditions(profile, values.conditions)
@@ -230,7 +229,7 @@ export async function saveStandardRule(profile: Profile, section: UciSection | n
     }
     if (section) {
       const subrules = subrulesOf(profile, section)
-      if (subrules.length) await deleteSections(profile, subrules, await deviceInbounds())
+      if (subrules.length) await deleteSections(profile, subrules)
     }
     await writeRouteRule(profile, section, options, before)
   })
@@ -245,7 +244,7 @@ function newId(profile: Profile) {
 }
 
 // a logical rule saved, its conditions written again in their order
-export async function saveLogicalRule(profile: Profile, section: UciSection | null, values: RouteRuleValues, before?: string) {
+export async function saveLogicalRule(profile: Profile, section: ConfigSection | null, values: RouteRuleValues, before?: string) {
   requireEditableRule(section)
   const { config } = profile
   checkRouteConditions(profile, values.conditions, true)
@@ -254,7 +253,7 @@ export async function saveLogicalRule(profile: Profile, section: UciSection | nu
     const id = (section?.type === 'logical' && typeof section.id === 'string' && section.id) || newId(profile)
     if (section) {
       const subrules = subrulesOf(profile, section)
-      if (subrules.length) await deleteSections(profile, subrules, await deviceInbounds())
+      if (subrules.length) await deleteSections(profile, subrules)
     }
     await writeRouteRule(profile, section, {
       ...clearedConditions(),
@@ -270,10 +269,10 @@ export async function saveLogicalRule(profile: Profile, section: UciSection | nu
 }
 
 // a rule deleted with its conditions
-export async function deleteRule(profile: Profile, section: UciSection) {
+export async function deleteRule(profile: Profile, section: ConfigSection) {
   requireEditableRule(section)
   await applying(profile.config, async () => {
-    await deleteSections(profile, [section, ...subrulesOf(profile, section)], await deviceInbounds())
+    await deleteSections(profile, [section, ...subrulesOf(profile, section)])
   })
 }
 
@@ -298,7 +297,7 @@ function ruleSetInterval(input: string, previous?: string | string[]) {
   return `${hours}h`
 }
 
-export function ruleSetType(set: UciSection): RuleSetType {
+export function ruleSetType(set: ConfigSection): RuleSetType {
   // sing-box treats an omitted type as inline. New forms still start on remote.
   if (set.type == null || set.type === '') return 'inline'
   return typeof set.type === 'string' && Object.hasOwn(RULE_SET_TYPES, set.type) ? (set.type as RuleSetType) : 'local'
@@ -319,13 +318,13 @@ export function inferRuleSetFormat(source: string) {
 }
 
 // The list shows the effective format. The editor preserves an omitted format.
-export function ruleSetFormat(set: UciSection) {
+export function ruleSetFormat(set: ConfigSection) {
   if (ruleSetType(set) === 'inline') return ''
   return String(set.format || inferRuleSetFormat(ruleSetSource(set)) || '—')
 }
 
 // where a rule set is: its address, its path, or its rules
-export function ruleSetSource(set: UciSection) {
+export function ruleSetSource(set: ConfigSection) {
   const type = ruleSetType(set)
   if (type === 'inline') return headlessSummary(set.rules)
   const value = type === 'remote' ? set.url : set.path
@@ -339,17 +338,17 @@ export const inboundsQuery = queryOptions({
 
 // what uses a rule set, which keeps it from being deleted: the rules and the
 // conditions naming it, the DNS rules, and the routes of tun
-function nativeChildUsesSet(profile: Profile, section: UciSection, tag: string) {
+function nativeChildUsesSet(profile: Profile, section: ConfigSection, tag: string) {
   if (section['.type'] !== 'route_subrule' || !section.json) return false
   const child = readRouteChild(profile, section)
   return !child || ruleTree(child).some((node) => names(node.rule_set).includes(tag))
 }
 
-export function ruleSetUsers(profile: Profile, inbounds: UciSection[], set: UciSection) {
+export function ruleSetUsers(profile: Profile, inbounds: ConfigSection[], set: ConfigSection) {
   const refers = (refs: string | string[] | undefined) => list(refs).some((ref) => ref === set['.name'] || ref === set.tag)
   const users: string[] = []
   let dns = nativeRuleUsers(profile, set)
-  const rule = (section: UciSection) => {
+  const rule = (section: ConfigSection) => {
     const text = ruleText(profile, section)
     return `规则：${section.comment || `${text.type} ${text.value}`}`
   }
@@ -384,7 +383,7 @@ export type RuleSetValues = {
   http_client: string
 }
 
-export function ruleSetValues(section: UciSection | null): RuleSetValues {
+export function ruleSetValues(section: ConfigSection | null): RuleSetValues {
   const text = (key: string) => typeof section?.[key] === 'string' ? section[key] : ''
   return {
     type: section ? ruleSetType(section) : 'remote',
@@ -401,7 +400,7 @@ export function ruleSetValues(section: UciSection | null): RuleSetValues {
 
 // a rule set saved. What named it by its tag names it by its section then, so
 // that a new tag leaves it as it is
-export async function saveRuleSet(profile: Profile, section: UciSection | null, values: RuleSetValues) {
+export async function saveRuleSet(profile: Profile, section: ConfigSection | null, values: RuleSetValues) {
   const { config } = profile
   const tag = values.tag.trim()
   if (values.type === 'inline') {
@@ -444,15 +443,15 @@ export async function saveRuleSet(profile: Profile, section: UciSection | null, 
 }
 
 // a rule set nothing uses deleted
-export async function deleteRuleSet(profile: Profile, section: UciSection) {
+export async function deleteRuleSet(profile: Profile, section: ConfigSection) {
   await applying(profile.config, async () => {
     const inbounds = await deviceInbounds()
     if (ruleSetUsers(profile, inbounds, section).length) throw new Error('规则集仍在使用')
-    await deleteSections(profile, [section], inbounds)
+    await deleteSections(profile, [section])
   })
 }
 
-export async function setRuleEnabled(profile: Profile, section: UciSection, enabled: boolean) {
+export async function setRuleEnabled(profile: Profile, section: ConfigSection, enabled: boolean) {
   requireEditableRule(section)
   await applying(profile.config, async () => {
     if (enabled) await deleteOptions(profile.config, section['.name'], ['enabled'])
@@ -461,7 +460,7 @@ export async function setRuleEnabled(profile: Profile, section: UciSection, enab
 }
 
 // the rules in a new order, in the places they had among the sections
-export async function reorderRules(profile: Profile, custom: UciSection[], names: string[]) {
+export async function reorderRules(profile: Profile, custom: ConfigSection[], names: string[]) {
   custom.forEach(requireEditableRule)
   const slots = new Set(custom.map((section) => section['.name']))
   if (names.length !== slots.size || new Set(names).size !== slots.size || names.some((id) => !slots.has(id))) {
@@ -506,7 +505,7 @@ export function routeValues(profile: Profile): RouteValues {
 export async function saveRoute(profile: Profile, values: RouteValues) {
   const { config } = profile
   if (!values.resolverFields) throw new Error('默认域名解析器配置格式错误')
-  // Keep the server as a UCI reference. A resolver with no overrides stays a tag.
+  // Keep the server as a form reference. A resolver with no overrides stays a tag.
   const resolver = { ...values.resolverFields }
   delete resolver.server
   if (!resolver.disable_cache) delete resolver.disable_cache

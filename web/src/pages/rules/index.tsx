@@ -11,7 +11,7 @@ import { profileQuery } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { loadRouteDefaults, replaceRouteRules, routeDefaultsProblem, splitRouteRules } from '@/lib/route-rule-data'
 import { fixedRouteRule, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { cn } from '@/lib/utils'
 import { BuiltinRulesDialog } from '@/pages/rules/builtin-rules-dialog'
 import { RuleDialog } from '@/pages/rules/rule-dialog'
@@ -20,7 +20,7 @@ import { RuleSetList } from '@/pages/rules/rule-sets'
 import { RouteSettings } from '@/pages/rules/route-settings'
 import { DeleteRuleDialog } from '@/pages/rules/small-dialogs'
 
-type Opened = { kind: RuleKind; section: UciSection | null }
+type Opened = { kind: RuleKind; section: ConfigSection | null }
 
 type Tab = 'rules' | 'sets' | 'route'
 
@@ -49,7 +49,7 @@ export function RulesPage() {
   const [selected, setSelected] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [opened, setOpened] = useState<Opened | null>(null)
-  const [deleting, setDeleting] = useState<UciSection | null>(null)
+  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
   // the order dragged to, until the profile read again has it
   const [moved, setMoved] = useState<string[] | null>(null)
 
@@ -88,7 +88,7 @@ export function RulesPage() {
   })
 
   const toggle = useMutation({
-    mutationFn: ({ section, enabled }: { section: UciSection; enabled: boolean }) => untilApplied(() => setRuleEnabled(profile!, section, enabled)),
+    mutationFn: ({ section, enabled }: { section: ConfigSection; enabled: boolean }) => untilApplied(() => setRuleEnabled(profile!, section, enabled)),
     onSuccess: ({ effect }, { enabled }) => {
       effectToast(enabled ? '已启用规则' : '已停用规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -98,7 +98,7 @@ export function RulesPage() {
 
   const busy = reorder.isPending || toggle.isPending || restore.isPending
   const byName = new Map(custom.map((section) => [section['.name'], section]))
-  const ordered = moved ? moved.map((name) => byName.get(name)).filter((section): section is UciSection => !!section) : custom
+  const ordered = moved ? moved.map((name) => byName.get(name)).filter((section): section is ConfigSection => !!section) : custom
 
   const rows = ordered.map((section) => {
     const text = ruleText(profile!, section)

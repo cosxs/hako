@@ -20,7 +20,7 @@ import {
 } from '@/lib/core'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { DeleteSectionDialog, OptionField, SectionTable, SingBoxDocs } from '@/pages/core/fields'
 import { FieldSection } from '@/pages/rules/form'
 
@@ -30,11 +30,11 @@ export function HttpClientsTab({ profile }: { profile: Profile }) {
   const clients = sectionsOf(profile, 'http_client')
   const canDelete = clients.length > 1
   const queryClient = useQueryClient()
-  const [opened, setOpened] = useState<{ section: UciSection | null } | null>(null)
-  const [deleting, setDeleting] = useState<UciSection | null>(null)
+  const [opened, setOpened] = useState<{ section: ConfigSection | null } | null>(null)
+  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
 
   const remove = useMutation({
-    mutationFn: (section: UciSection) => untilApplied(() => deleteProfileSection(profile, section)),
+    mutationFn: (section: ConfigSection) => untilApplied(() => deleteProfileSection(profile, section)),
     onSuccess: ({ effect }, section) => {
       effectToast(`已删除 HTTP 客户端 ${label(section)}`, effect)
       setDeleting(null)
@@ -104,7 +104,7 @@ function clientErrors(value: HttpClientValues, others: string[]) {
   return { first, errors }
 }
 
-function HttpClientDialog({ profile, section, onOpenChange }: { profile: Profile; section: UciSection | null; onOpenChange: (open: boolean) => void }) {
+function HttpClientDialog({ profile, section, onOpenChange }: { profile: Profile; section: ConfigSection | null; onOpenChange: (open: boolean) => void }) {
   const [tab, setTab] = useState<Tab>('basic')
   const others = sectionsOf(profile, 'http_client').filter((other) => other !== section).map(label)
   const save = useSaveSection(

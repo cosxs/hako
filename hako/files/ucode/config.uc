@@ -42,6 +42,35 @@ function tun_route(config) {
   return first_inbound(config, (inbound) => inbound.type == 'tun' && inbound.auto_route === true);
 }
 
+// The TUN config and the firewall must use the same six-byte source MACs.
+// Validate again when reading a running config before emitting nft syntax.
+function tun_mac_filter(tun) {
+  if (!tun)
+    return null;
+  let selection = null;
+  for (let key in [ 'include_mac_address', 'exclude_mac_address' ]) {
+    const value = tun[key];
+    if (!length(value))
+      continue;
+    if (selection) {
+      warn('hako: include_mac_address and exclude_mac_address are mutually exclusive\n');
+      exit(1);
+    }
+    const macs = [];
+    for (let entry in (type(value) == 'array' ? value : [ value ])) {
+      const mac = type(entry) == 'string' ? lc(trim(entry)) : '';
+      if (!match(mac, /^([0-9a-f]{12}|([0-9a-f]{2}:){5}[0-9a-f]{2}|([0-9a-f]{2}-){5}[0-9a-f]{2}|([0-9a-f]{4}\.){2}[0-9a-f]{4})$/)) {
+        warn(`hako: invalid MAC address in ${key}\n`);
+        exit(1);
+      }
+      const hex = replace(mac, /[:.-]/g, '');
+      push(macs, join(':', map([ 0, 2, 4, 6, 8, 10 ], (offset) => substr(hex, offset, 2))));
+    }
+    selection = { key: key, addresses: uniq(macs) };
+  }
+  return selection;
+}
+
 // the route table, rule priority, input and output marks and fallback rule
 // priority of that tun inbound, or sing-box's defaults; marks may be written
 // as numbers or hex strings, ip prints them in hex
@@ -103,4 +132,4 @@ function bypass_ids(entries, ids) {
   return uniq(result);
 }
 
-export { tproxy_inbound, dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services, bypass_ids };
+export { tproxy_inbound, dns_inbound, tun_route, tun_mac_filter, tun_route_params, router_users, router_groups, router_services, bypass_ids };

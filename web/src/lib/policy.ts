@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { getConfig, getSection, type UciSection } from '@/lib/uci'
+import { getConfig, type ConfigSection } from '@/lib/config'
 import { call } from '@/lib/ubus'
 
 // what the policy page shows: the groups and nodes of the profile in use,
@@ -29,22 +29,22 @@ export const NODE_PROTOCOLS: Record<string, string> = {
 
 export const NODE_TYPES: Record<string, string> = { ...NODE_PROTOCOLS, direct: 'Direct' }
 
-export function isGroup(section: UciSection) {
+export function isGroup(section: ConfigSection) {
   return typeof section.type === 'string' && section.type in GROUP_TYPES
 }
 
-export function label(section: UciSection) {
+export function label(section: ConfigSection) {
   return (section.tag as string) || section['.name']
 }
 
 export type Profile = {
-  // the UCI package of the profile in use
+  // The profile identifier used for batched form edits
   config: string
   // the outbound mode chosen, as main.mode or else the default of the clash API
   mode: string
-  outbounds: UciSection[]
+  outbounds: ConfigSection[]
   // every section of the profile, which may refer to an outbound
-  sections: UciSection[]
+  sections: ConfigSection[]
   // the outbound the clash API downloads its panel through
   clashDetour: string | null
   // the group the Global mode sends everything to, by section name
@@ -54,9 +54,10 @@ export type Profile = {
 export const profileQuery = queryOptions({
   queryKey: ['hako', 'profile'],
   queryFn: async (): Promise<Profile> => {
-    const main = await getSection('hako', 'main')
-    const clashApi = await getSection('hako', 'clash_api').catch(() => null)
-    const config = `hako_${main.profile || 'default'}`
+    const device = await getConfig('hako')
+    const main = device.find(s => s['.name'] === 'main')!
+    const clashApi = device.find(s => s['.name'] === 'clash_api')
+    const config = `profile:${main.profile || 'default'}`
     const sections = await getConfig(config)
     const outbounds = sections.filter((section) => section['.type'] === 'outbound')
 

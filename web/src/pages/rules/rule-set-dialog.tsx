@@ -19,7 +19,7 @@ import {
   validRuleSetHours,
   type RuleSetValues,
 } from '@/lib/rules'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { FieldSection } from '@/pages/rules/form'
 import { NativeRuleList } from '@/pages/rules/rule-matches'
@@ -28,7 +28,7 @@ const types = { remote: 'remote', local: 'local', inline: 'inline' }
 const width = 'w-full @min-[20rem]:w-[calc(100%-10rem)]'
 const absolutePath = (value: string) => value.startsWith('/') && value.length > 1 && !/[\r\n]/.test(value)
 
-export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Profile; section: UciSection | null; onOpenChange: (open: boolean) => void }) {
+export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Profile; section: ConfigSection | null; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const others = ruleSets(profile)
     .filter((set) => set !== section)

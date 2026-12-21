@@ -2,7 +2,7 @@ import { duration } from '@/lib/client-fields'
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { ACTION_FIELDS } from '@/lib/route-actions'
 import { call } from '@/lib/ubus'
-import { deleteSection, setOptions, type UciSection } from '@/lib/uci'
+import { deleteSection, type ConfigSection } from '@/lib/config'
 
 // editing the outbounds of a profile, groups and nodes alike. A reference to
 // an outbound is its section name or its tag, as the generator looks one up
@@ -17,7 +17,7 @@ export function findOutbound(profile: Profile, ref: string) {
   return profile.outbounds.find((section) => section['.name'] === ref) ?? profile.outbounds.find((section) => section.tag === ref)
 }
 
-function refers(value: string | string[] | undefined, section: UciSection) {
+function refers(value: string | string[] | undefined, section: ConfigSection) {
   return list(value).some((ref) => ref === section['.name'] || ref === label(section))
 }
 
@@ -26,9 +26,9 @@ function refers(value: string | string[] | undefined, section: UciSection) {
 // every group not hidden. One of them listed by the group makes a loop
 export function groupContainers(profile: Profile, name: string | null) {
   const groups = profile.outbounds.filter(isGroup)
-  const contains = (group: UciSection, member: UciSection) =>
+  const contains = (group: ConfigSection, member: ConfigSection) =>
     group !== member && (refers(group.outbounds, member) || refers(group.include_other_group, member) || (group['.name'] === 'global' && member.hidden !== '1'))
-  const containers = new Set<UciSection>()
+  const containers = new Set<ConfigSection>()
   const self = groups.find((group) => group['.name'] === name)
   if (!self) return containers
 
@@ -47,7 +47,7 @@ export function groupContainers(profile: Profile, name: string | null) {
 // deleting it leaves without it, and the rest by where it is, which keep it
 // from being deleted: a rule or anything connecting through it would go
 // elsewhere unnoticed
-export function outboundUsers(profile: Profile, section: UciSection) {
+export function outboundUsers(profile: Profile, section: ConfigSection) {
   const groups = profile.outbounds.filter(
     (group) => isGroup(group) && group !== section && (refers(group.outbounds, section) || refers(group.include_other_group, section) || refers(group.default, section)),
   )
@@ -78,7 +78,7 @@ const SECTION_NAMES: Record<string, string> = { dns_server: 'DNS 服务器', ntp
 const RULE_OPTIONS = new Set(['action', ...ACTION_FIELDS, 'builtin', 'hidden', 'enabled', 'comment', 'type', 'mode', 'id', 'invert'])
 
 // a rule as its comment, or else its first condition
-export function describeRule(rule: UciSection) {
+export function describeRule(rule: ConfigSection) {
   if (rule.comment) return String(rule.comment)
   const key = Object.keys(rule).find((key) => !key.startsWith('.') && !RULE_OPTIONS.has(key))
   if (!key) return '没有条件的规则'
@@ -97,56 +97,15 @@ function dialDetour(json: string) {
 
 // The router checks the proposed tag against the latest subscription cache
 // before committing the node, even if a download finished during editing.
-export async function saveNode(profile: string, section: UciSection | null, values: Record<string, string | string[]>) {
+export async function saveNode(profile: string, section: ConfigSection | null, values: Record<string, string | string[]>) {
   const name = section?.['.name'] ?? `node_${Date.now()}`
   const response = await call<{ result: boolean; error?: string }>('luci.hako', 'node_save', { profile, name, values: JSON.stringify(values) })
   if (!response.result) throw new Error(response.error || '节点保存失败')
 }
 
-// UCI names an anonymous section by its position among all sections of the
-// package and a hash of its type, cfg%02x%04x: deleting a section renames the
-// anonymous ones after it, one position down for each deleted before it. Old
-// name to new
-export function shiftedNames(sections: UciSection[], deleted: UciSection[]) {
-  const names = new Map<string, string>()
-  for (const section of sections) {
-    const match = /^cfg([0-9a-f]+)([0-9a-f]{4})$/.exec(section['.name'])
-    const shift = deleted.filter((other) => other['.index'] < section['.index']).length
-    if (section['.anonymous'] && shift && !deleted.includes(section) && match)
-      names.set(section['.name'], `cfg${(parseInt(match[1], 16) - shift).toString(16).padStart(2, '0')}${match[2]}`)
-  }
-  return names
-}
-
-// sections deleted: what refers to an anonymous section after them takes its
-// new name, here and in the device config, as it has once committed. Not
-// applied
-export async function deleteSections(profile: Profile, deleted: UciSection[], inbounds: UciSection[]) {
-  const { config } = profile
-  const names = shiftedNames(profile.sections, deleted)
-  const rename = (ref: string) => names.get(ref) ?? ref
-
-  for (const other of profile.sections) {
-    if (deleted.includes(other)) continue
-    const changed: Record<string, string | string[]> = {}
-    for (const [key, value] of Object.entries(other)) {
-      if (key.startsWith('.')) continue
-      if (Array.isArray(value)) {
-        if (value.some((ref) => names.has(ref))) changed[key] = value.map(rename)
-      } else if (typeof value !== 'string') continue
-      else if (names.has(value)) changed[key] = rename(value)
-      else if (key === 'dial_fields' && dialDetour(value) && names.has(dialDetour(value)!))
-        changed[key] = JSON.stringify({ ...JSON.parse(value), detour: rename(dialDetour(value)!) }, null, 2)
-    }
-    if (Object.keys(changed).length) await setOptions(config, other['.name'], changed)
-  }
-  if (profile.clashDetour && names.has(profile.clashDetour)) await setOptions('hako', 'clash_api', { external_ui_download_detour: rename(profile.clashDetour) })
-  // the rule sets the routes of tun name
-  for (const inbound of inbounds)
-    for (const key of ['route_address_set', 'route_exclude_address_set'])
-      if (list(inbound[key]).some((ref) => names.has(ref))) await setOptions('hako', inbound['.name'], { [key]: list(inbound[key]).map(rename) })
-
-  for (const section of deleted) await deleteSection(config, section['.name'])
+// Native section identities are independent of a row's position.
+export async function deleteSections(profile: Profile, deleted: ConfigSection[]) {
+  for (const section of deleted) await deleteSection(profile.config, section['.name'])
 }
 
 // a name not taken by any outbound, for a copy

@@ -33,7 +33,7 @@ user_agent() {
   echo "${sing_box:+sing-box/$sing_box }Hako/${hako:-unknown}"
 }
 
-# Internal command called by group.uc, which already holds the lock.
+# Internal command called by manage.uc, which already holds the lock.
 if [ "$1" = fetch ]; then
   agent=$(cat "$2/agent")
   [ -n "$agent" ] || agent=$(user_agent)
@@ -48,49 +48,19 @@ if ! flock -n 9; then
   exit 1
 fi
 
-# rpcd owns and removes its temporary directory. The cron path creates one
-# per group and reloads the active profile at most once.
 if [ "$1" != due ]; then
-  exec ucode "$APP/ucode/group.uc" "$@"
+  exec ucode "$APP/ucode/manage.uc" "$@"
 fi
 
-due_one() {
-  local pkg="hako_$1" interval seconds last temp
-  [ "$(uci -q get "$pkg.$2.enabled")" != 0 ] || return 0
-  [ -n "$(uci -q get "$pkg.$2.policy_path")" ] || return 0
-  interval=$(uci -q get "$pkg.$2.update_interval")
-  seconds=$(duration_seconds "${interval:-24h}") || return 0
-  [ "$seconds" -gt 0 ] || return 0
-  last=$(uci -q get "$pkg.$2.last_update")
-  case "$last" in '' | *[!0-9]*) last=0 ;; esac
-  [ $(($(date +%s) - last + DUE_SLACK)) -ge "$seconds" ] || return 0
-
-  temp=$(mktemp -d /tmp/hako-source.XXXXXX) || return 1
-  if ucode "$APP/ucode/group.uc" update "$1" "$2" "$temp" > "$temp/result"; then
-    if grep -q '"changed": *true' "$temp/result"; then
-      log "group: $1/$2 updated"
-      [ "$1" != "$current" ] || changed=1
-    fi
+ucode "$APP/ucode/due.uc" | while read -r action profile id interval last; do
+  seconds=$(duration_seconds "$interval") || continue
+  [ "$seconds" -gt 0 ] || continue
+  [ $(($(date +%s) - last + DUE_SLACK)) -ge "$seconds" ] || continue
+  work=$(mktemp -d /tmp/hako-source.XXXXXX) || exit 1
+  if ucode "$APP/ucode/manage.uc" "$action" "$profile" "$id" "$work" > "$work/result"; then
+    log "updated: $profile/$id"
   else
-    log "group: $1/$2 update failed, retained previous data"
-    uci set "$pkg.$2.last_error=更新失败，已保留上次下载"
-    uci commit "$pkg"
+    log "update failed: $profile/$id, retained previous data"
   fi
-  rm -r "$temp"
-}
-
-current=$(uci -q get hako.main.profile)
-current=${current:-default}
-changed=
-for file in /etc/config/hako_*; do
-  [ -f "$file" ] || continue
-  profile=${file#/etc/config/hako_}
-  case "$profile" in '' | *[!a-z0-9_]*) continue ;; esac
-  for id in $(uci -q -X show "hako_$profile" |
-    sed -n "s/^hako_$profile\.\([A-Za-z0-9_]*\)\.policy_path=.*/\1/p"); do
-    due_one "$profile" "$id"
-  done
+  rm -r "$work"
 done
-if [ -n "$changed" ] && /etc/init.d/hako running; then
-  /etc/init.d/hako reload 9>&-
-fi

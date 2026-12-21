@@ -2,17 +2,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Suspense, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
+import { AddTile, Section, SectionAction, Tile } from '@/components/tiles'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
 import { groupAction, groupStateQuery } from '@/lib/groups'
 import { statusQuery } from '@/lib/hako'
 import { GROUP_TYPES, isGroup, label, NODE_PROTOCOLS, NODE_TYPES, type DelayTarget, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import { applying, setOptions, type ConfigSection } from '@/lib/config'
 import { Members } from '@/pages/policy/members'
 import { usePolicyRuntime } from '@/pages/policy/runtime'
 import { DeleteOutboundDialog } from '@/pages/policy/delete-outbound-dialog'
 import { GroupDialog, NodeDialog } from '@/pages/policy/lazy-dialogs'
-import { AddTile, LatencyText, Section, SectionAction, Tile } from '@/pages/policy/tile'
+import { LatencyText } from '@/pages/policy/latency-badge'
 
 function TestItem({ target, testingAll = false }: { target: DelayTarget; testingAll?: boolean }) {
   const { runtime, group, testing, test } = usePolicyRuntime()
@@ -36,10 +37,17 @@ export function NodesSection({ profile }: { profile: Profile | undefined }) {
   const { group, delay, testing, test } = usePolicyRuntime()
   // the dialog, mounted anew each time it opens: section null to add one,
   // copy to add one like it
-  const [dialog, setDialog] = useState<{ section: UciSection | null; copy: boolean } | null>(null)
-  const [deleting, setDeleting] = useState<UciSection | null>(null)
-  const openDialog = (section: UciSection | null, copy = false) => setDialog({ section, copy })
+  const [dialog, setDialog] = useState<{ section: ConfigSection | null; copy: boolean } | null>(null)
+  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
+  const openDialog = (section: ConfigSection | null, copy = false) => setDialog({ section, copy })
   const nodes = useMemo(() => profile?.outbounds.filter((section) => !isGroup(section) && section.hidden !== '1') ?? [], [profile])
+  const client = useQueryClient()
+  const toggle = useMutation({
+    mutationFn: (node: ConfigSection) => applying(profile!.config, () =>
+      setOptions(profile!.config, node['.name'], { enabled: node.enabled === '0' ? '1' : '0' })),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['hako'] }),
+    onError: (error: Error) => toast.error(error.message),
+  })
   const all = globalTag(profile)
   const busy = all ? testing(all) : false
 
@@ -57,7 +65,7 @@ export function NodesSection({ profile }: { profile: Profile | undefined }) {
           key={node['.name']}
           caption={NODE_TYPES[node.type as string] ?? String(node.type)}
           name={label(node)}
-          foot={<LatencyText delay={delay(label(node))} testing={busy || testing(label(node))} />}
+          foot={node.enabled === '0' ? '已停用' : <LatencyText delay={delay(label(node))} testing={busy || testing(label(node))} />}
         >
           {/* a protocol the dialog has no fields for is left as it is */}
           <DropdownMenuItem disabled={!(String(node.type) in NODE_PROTOCOLS)} onClick={() => openDialog(node)}>
@@ -65,6 +73,9 @@ export function NodesSection({ profile }: { profile: Profile | undefined }) {
           </DropdownMenuItem>
           <DropdownMenuItem disabled={!(String(node.type) in NODE_PROTOCOLS)} onClick={() => openDialog(node, true)}>
             创建副本
+          </DropdownMenuItem>
+          <DropdownMenuItem disabled={toggle.isPending} onClick={() => toggle.mutate(node)}>
+            {node.enabled === '0' ? '启用节点' : '停用节点'}
           </DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onClick={() => setDeleting(node)}>
             删除节点…
@@ -102,7 +113,7 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
   const state = useQuery(groupStateQuery(profile?.config ?? ''))
   const providers = profile?.outbounds.filter((item) => isGroup(item) && item.policy_path && item.enabled !== '0') ?? []
   const update = useMutation({
-    mutationFn: async (items: UciSection[]) => {
+    mutationFn: async (items: ConfigSection[]) => {
       for (const item of items) {
         try {
           const result = await groupAction('update', profile!.config, item['.name'])
@@ -117,13 +128,13 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
   const { group, test, testing } = usePolicyRuntime()
   // the dialog, mounted anew each time it opens: section null to add one,
   // copy to add one like it
-  const [dialog, setDialog] = useState<{ section: UciSection | null; copy: boolean } | null>(null)
-  const [deleting, setDeleting] = useState<UciSection | null>(null)
-  const openDialog = (section: UciSection | null, copy = false) => setDialog({ section, copy })
+  const [dialog, setDialog] = useState<{ section: ConfigSection | null; copy: boolean } | null>(null)
+  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
+  const openDialog = (section: ConfigSection | null, copy = false) => setDialog({ section, copy })
   const mode = (status?.running && status.clash_api?.mode) || profile?.mode || ''
 
   const groups = useMemo(() => {
-    if (!profile) return [] as UciSection[]
+    if (!profile) return [] as ConfigSection[]
     const global = mode.toLowerCase() === 'global' ? profile.globalGroup : null
     const shown = profile.outbounds.filter((section) => isGroup(section) && (section['.name'] === 'global' ? section['.name'] === global : showHidden || section.hidden !== '1'))
     return [...shown.filter((section) => section['.name'] === global), ...shown.filter((section) => section['.name'] !== global)]

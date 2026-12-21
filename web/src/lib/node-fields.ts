@@ -5,7 +5,7 @@ import { httpErrors, httpVersion, NODE_TRANSPORT_FIELDS, nodeTransportErrors } f
 import { durationField, list } from '@/lib/outbounds'
 import { NODE_PROTOCOLS } from '@/lib/policy'
 import { hopping, initQuicNode, QUIC_NODE_FIELDS, QUIC_NODES, quicNodeErrors, usesRealm } from '@/lib/quic-nodes'
-import { flag, type UciSection } from '@/lib/uci'
+import { flag, type ConfigSection } from '@/lib/config'
 import { V2RAY_FIELDS, V2RAY_NODES } from '@/lib/v2ray-transport'
 
 // One form for all protocols. Switches use UCI's '1' or '', lists are
@@ -207,7 +207,7 @@ export function fieldTab(field: NodeField, values: NodeValues): Tab {
 const TLS_SCALARS = ['tls_enabled', 'tls_server_name', 'tls_insecure', 'tls_utls_fingerprint',
   'tls_reality_enabled', 'tls_reality_public_key', 'tls_reality_short_id']
 
-export function nodeValues(section: UciSection | null, type = String(section?.type || 'shadowsocks')): NodeValues {
+export function nodeValues(section: ConfigSection | null, type = String(section?.type || 'shadowsocks')): NodeValues {
   const values: NodeValues = {}
   for (const field of NODE_FIELDS) {
     const value = field.option ? section?.[field.option] : undefined
@@ -282,7 +282,7 @@ export function multiplexPatch(value: ClientOptions): NodeValues {
 
 // Match generate.uc: tls_fields takes precedence over legacy scalar options.
 // The shared form keeps the complete object, including keys without controls.
-function loadNodeTls(values: NodeValues, section: UciSection | null) {
+function loadNodeTls(values: NodeValues, section: ConfigSection | null) {
   const saved = parseOptions(str(values, 'tls_fields'))
   if (!saved) return
   const tls: ClientOptions = { enabled: flag(section?.tls_enabled) }

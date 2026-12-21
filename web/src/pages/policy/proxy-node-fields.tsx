@@ -11,7 +11,7 @@ import {
 import { httpErrors, nodeTransportErrors, nodeTransportOptions, nodeTransportPatch } from '@/lib/node-transport'
 import type { Profile } from '@/lib/policy'
 import { hopping, QUIC_NODES, usesRealm } from '@/lib/quic-nodes'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { cn } from '@/lib/utils'
 import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { NaiveTlsFields } from '@/pages/policy/naive-tls-fields'
@@ -79,7 +79,7 @@ const messages: Record<string, string> = {
 export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldProps & {
   tab: Tab
   profile: Profile
-  editing: UciSection | null
+  editing: ConfigSection | null
 }) {
   const { values, invalid, onChange } = props
   const type = String(values.type)

@@ -1,0 +1,124 @@
+#!/usr/bin/ucode
+// One-way import of v8. Install all documents before changing the UCI
+// version. Retain a private, restorable copy outside /etc/config.
+'use strict';
+import { cursor } from 'uci';
+import { lsdir, readfile, stat, unlink } from 'fs';
+import { valid_name, current_profile } from 'hako.profile';
+import { refs_for, form_item } from 'hako.forms';
+import { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, profile_file, ensure_dir, replace_file,
+  load_document, save_extras, assemble, seed, set_profile, array } from 'hako.native';
+
+const base = getenv('HAKO_CONFDIR') || '/etc/config';
+const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
+if (!uci.load('hako')) die('无法读取 Hako 设置');
+ensure_dir(ROOT);
+ensure_dir(PROFILES);
+const backup = ROOT + '/backup-v8';
+const active = current_profile(uci);
+const files = filter(lsdir(base) ?? [], (f) => match(f, /^hako_[a-z0-9_]+$/));
+const upgrade = +(uci.get('hako', 'main', 'config_version') || 1) < 9;
+function backup_file(name) {
+  ensure_dir(backup);
+  if (!stat(backup + '/' + name))
+    replace_file(backup + '/' + name, readfile(base + '/' + name));
+}
+
+if (upgrade) {
+  backup_file('hako');
+  const device = [];
+  uci.foreach('hako', null, (s) => {
+    if (s['.type'] in [ 'inbound', 'experimental' ]) push(device, s);
+  });
+  for (let file in files) {
+    const name = substr(file, 5);
+    if (!valid_name(name) || !uci.load(file)) die(`无法迁移 ${file}`);
+    backup_file(file);
+    const rows = [];
+    uci.foreach(file, null, (s) => push(rows, s));
+    const refs = refs_for(rows);
+    let items = [];
+    for (let row in rows) {
+      const k = row['.type'];
+      if (k in [ 'profile', 'route_subrule' ]) continue;
+      if (k in [ 'log', 'service' ]) {
+        if (name == active && (k != 'service' || +row.listen_port > 0)) push(device, row);
+        continue;
+      }
+      const item = form_item(row, refs, rows);
+      if (k == 'dns_rule' && row.json && row.invert == '1') item.value.invert = true;
+      if (k == 'route_rule' && !item.extra.builtin && row['.anonymous']) {
+        const v = item.value;
+        if (length(keys(v)) == 1 && v.action == 'sniff') item.extra.builtin = 'sniff';
+        if (length(keys(v)) == 2 && v.action == 'hijack-dns' && join(',', array(v.protocol)) == 'dns')
+          item.extra.builtin = 'hijack_dns';
+        if (length(keys(v)) == 2 && v.clash_mode == v.outbound && v.clash_mode in [ 'Direct', 'Global' ])
+          item.extra.builtin = 'mode_' + lc(v.clash_mode);
+      }
+      if (k == 'route_rule' && item.value.type == 'logical' && !length(item.value.rules)) {
+        warn('hako: skipping legacy logical rule without conditions\n');
+        continue;
+      }
+      push(items, item);
+    }
+    const legacy = uci.get(file, 'dns', 'custom_rules');
+    if (legacy) {
+      let at = length(items);
+      for (let i, item in items)
+        if (item.kind == 'dns_rule' && item.value.action == 'evaluate') { at = i; break; }
+      for (let i, value in array(json(legacy)))
+        splice(items, at++, 0, { kind: 'dns_rule', id: `legacy_${i}`, value, extra: {} });
+    }
+    // The v8 generator emitted nodes first, then groups.
+    const ordered = filter(items, (i) => i.kind != 'outbound' || !(i.value.type in [ 'selector', 'urltest' ]));
+    push(ordered, ...filter(items, (i) => i.kind == 'outbound' && i.value.type in [ 'selector', 'urltest' ]));
+    for (let pin in [ 'hijack_dns', 'sniff' ]) {
+      const pos = index(map(ordered, (i) => i.extra.builtin), pin);
+      if (pos >= 0) {
+        const item = ordered[pos];
+        splice(ordered, pos, 1);
+        unshift(ordered, item);
+      }
+    }
+    const doc = assemble({ '$schema': 'https://sing-box.sagernet.org/schema.json' }, ordered, false);
+    doc.http_clients ??= [];
+    doc.dns ??= {};
+    doc.dns.servers ??= [];
+    doc.dns.rules ??= [];
+    doc.route ??= {};
+    doc.route.rules ??= [];
+    doc.route.rule_set ??= [];
+    for (let rule in doc.route.rule_set)
+      if (rule.http_client && !(rule.http_client in map(doc.http_clients, (c) => c.tag)))
+        delete rule.http_client;
+    set_profile(uci, name, uci.get(file, 'profile', 'title') || name);
+    save_extras(uci, name, ordered);
+    replace_file(profile_file(name), sprintf('%.J\n', doc));
+    if (name == active) {
+      const local = map(device, (row) => form_item(row, refs, rows));
+      save_extras(uci, '@device', local);
+      replace_file(DEVICE_FILE, sprintf('%.J\n', assemble({ route: { auto_detect_interface: true } }, local, true)));
+    }
+  }
+  if (length(files) && !stat(profile_file(active))) die('当前配置不存在，已停止迁移');
+  for (let row in device)
+    if (row['.type'] in [ 'inbound', 'experimental' ]) uci.delete('hako', row['.name']);
+  uci.set('hako', 'main', 'config_version', '9');
+}
+
+if (!stat(DEVICE_FILE)) {
+  const site = load_document(TEMPLATES + '/sing-box.json');
+  seed(uci, '@device', site);
+  replace_file(DEVICE_FILE, sprintf('%.J\n', site));
+}
+if (!stat(profile_file(active))) {
+  if (active != 'default') die('找不到当前配置');
+  const doc = load_document(TEMPLATES + '/default.json');
+  set_profile(uci, active, '默认配置');
+  seed(uci, active, doc);
+  replace_file(profile_file(active), sprintf('%.J\n', doc));
+}
+if (!uci.commit('hako')) die('Hako 设置保存失败');
+if (upgrade)
+  for (let file in files)
+    unlink(base + '/' + file);

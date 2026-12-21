@@ -16,7 +16,7 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import { groupAction } from '@/lib/groups'
 import { outboundUsers } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 
 // deleting a group or a node: the groups listing it no longer do; one still
 // used anywhere else is not deleted, and the dialog says where
@@ -27,13 +27,13 @@ export function DeleteOutboundDialog({
   onOpenChange,
 }: {
   profile: Profile | undefined
-  section: UciSection | null
+  section: ConfigSection | null
   kind: '策略组' | '节点'
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (target: UciSection) => untilApplied(() => groupAction('delete', profile!.config, target['.name'])),
+    mutationFn: (target: ConfigSection) => untilApplied(() => groupAction('delete', profile!.config, target['.name'])),
     onSuccess: ({ effect }, target) => {
       effectToast(`已删除 ${label(target)}`, effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })

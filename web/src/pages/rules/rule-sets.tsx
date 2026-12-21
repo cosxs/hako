@@ -20,7 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
 import { deleteRuleSet, inboundsQuery, RULE_SET_TYPES, ruleSetFormat, ruleSets, ruleSetSource, ruleSetType, ruleSetUsers } from '@/lib/rules'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { RuleSetDialog } from '@/pages/rules/rule-set-dialog'
 
 // the rule sets of the profile, which rules name by their tags: selected by
@@ -30,17 +30,17 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
   const inboundsResult = useQuery(inboundsQuery)
   const inbounds = inboundsResult.data ?? []
   const [selected, setSelected] = useState<string | null>(null)
-  const [opened, setOpened] = useState<{ section: UciSection | null } | null>(null)
-  const [deleting, setDeleting] = useState<UciSection | null>(null)
+  const [opened, setOpened] = useState<{ section: ConfigSection | null } | null>(null)
+  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
 
   const sets = profile ? ruleSets(profile) : []
   const query = search.trim().toLowerCase()
   const shown = sets.filter((set) => !query || [label(set), ruleSetSource(set)].some((part) => part.toLowerCase().includes(query)))
   const selectedSet = sets.find((set) => set['.name'] === selected) ?? null
-  const open = (set: UciSection) => setOpened({ section: set })
+  const open = (set: ConfigSection) => setOpened({ section: set })
   const ready = !!profile && inboundsResult.isSuccess
 
-  const keyDown = (event: KeyboardEvent, set: UciSection) => {
+  const keyDown = (event: KeyboardEvent, set: ConfigSection) => {
     if (event.key === 'Enter') {
       event.preventDefault()
       open(set)
@@ -138,13 +138,13 @@ function DeleteRuleSetDialog({
   onOpenChange,
 }: {
   profile: Profile
-  inbounds: UciSection[]
-  section: UciSection | null
+  inbounds: ConfigSection[]
+  section: ConfigSection | null
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (target: UciSection) => untilApplied(() => deleteRuleSet(profile, target)),
+    mutationFn: (target: ConfigSection) => untilApplied(() => deleteRuleSet(profile, target)),
     onSuccess: ({ effect }, target) => {
       effectToast(`已删除规则集 ${label(target)}`, effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })

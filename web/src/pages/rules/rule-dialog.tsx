@@ -24,7 +24,7 @@ import {
   type RuleKind,
 } from '@/lib/rules'
 import { routeMatches } from '@/lib/rule-matches'
-import type { UciSection } from '@/lib/uci'
+import type { ConfigSection } from '@/lib/config'
 import { ConditionList } from '@/pages/rules/condition-list'
 import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 import { SubruleList } from '@/pages/rules/rule-matches'
@@ -32,7 +32,7 @@ import { RouteActionFields } from '@/pages/rules/route-action-fields'
 
 const MODES = { and: 'AND', or: 'OR' }
 
-function matchRows(profile: Profile, section: UciSection | null): ConditionOptions[] {
+function matchRows(profile: Profile, section: ConfigSection | null): ConditionOptions[] {
   if (!section) return []
   if (section.type !== 'logical') return standardConditions(section)
   return subrulesOf(profile, section).map((sub) => {
@@ -51,7 +51,7 @@ export function RuleDialog({
 }: {
   kind: RuleKind
   profile: Profile
-  section: UciSection | null
+  section: ConfigSection | null
   insertBefore?: string
   onOpenChange: (open: boolean) => void
 }) {

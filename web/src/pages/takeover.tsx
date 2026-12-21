@@ -1,297 +1,153 @@
-import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { LockKeyholeIcon } from 'lucide-react'
+import { useState } from 'react'
 import { toast } from 'sonner'
-import { z } from 'zod'
 
-import { ListField } from '@/components/list-input'
-import { Field, FieldContent, FieldLabel } from '@/components/ui/field'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { AddTile, Section, Tile } from '@/components/tiles'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { effectToast, untilApplied } from '@/lib/hako'
-import { profileQuery, type Profile } from '@/lib/policy'
+import { Spinner } from '@/components/ui/spinner'
+import { effectToast, statusQuery, untilApplied } from '@/lib/hako'
+import { label, profileQuery } from '@/lib/policy'
 import {
-  deviceQuery,
-  items,
-  proxyPort,
-  ruleSetChoices,
-  saveTakeover,
-  takeoverValues,
-  validCidr,
-  validCidr4,
-  validCidr6,
-  validPort,
-  type Device,
-  type TakeoverMode,
-  type TakeoverValues,
+  deleteInbound, deviceQuery, editableInbound, inboundEnabled, inboundGroups, saveInbound, setInboundEnabled,
+  type Inbound, type InboundValues,
 } from '@/lib/takeover'
-import { cn } from '@/lib/utils'
-import { SaveButton, TextInput } from '@/pages/core/fields'
-import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
+import type { ConfigSection } from '@/lib/config'
+import { DeleteSectionDialog, SingBoxDocs } from '@/pages/core/fields'
+import { InboundDialog } from '@/pages/inbound-dialog'
 
-const MODES: Record<TakeoverMode, string> = { tun: 'TUN', tproxy: 'TProxy' }
+const names: Record<string, string> = { tun: 'TUN', tproxy: 'TProxy', direct: 'Direct', mixed: 'Mixed' }
 
-function invalid(meta: { isTouched: boolean; isValid: boolean }) {
-  return meta.isTouched && !meta.isValid
+function endpoint(section: ConfigSection) {
+  if (section.type === 'tun') return String(section.interface_name || '自动分配接口')
+  const address = String(section.listen || '::')
+  if (!section.listen_port) return address
+  const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address
+  return `${host}:${section.listen_port}`
 }
 
-// the proxy port is checked where there is one
-const schema = (hasMixed: boolean) =>
-  z
-    .object({
-      mode: z.enum(['tun', 'tproxy']),
-      ipv6: z.boolean(),
-      tunName: z.string(),
-      tunAddress: z.array(z.string()),
-      tunMtu: z.string(),
-      tunBypassSets: z.array(z.string()),
-      tproxyPort: z.string(),
-      mixed: z.boolean(),
-      lan: z.array(z.string()),
-      bypass4: z.array(z.string()),
-      bypass6: z.array(z.string()),
-      mixedPort: z.string(),
-      username: z.string(),
-      password: z.string(),
-    })
-    .superRefine((value, context) => {
-      const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
-      if (value.mode === 'tun') {
-        const name = value.tunName.trim()
-        if (!name || name.length > 15 || /[\s/]/.test(name)) fail('tunName')
-        if (!items(value.tunAddress).length || !value.tunAddress.every(validCidr)) fail('tunAddress')
-        if (value.tunMtu.trim() && !(/^\d+$/.test(value.tunMtu.trim()) && Number(value.tunMtu) >= 1280 && Number(value.tunMtu) <= 65535)) fail('tunMtu')
-      } else {
-        if (!validPort(value.tproxyPort)) fail('tproxyPort')
-        if (!value.lan.length) fail('lan')
-      }
-      if (!value.bypass4.every(validCidr4)) fail('bypass4')
-      if (!value.bypass6.every(validCidr6)) fail('bypass6')
-      if (hasMixed && value.mixed && !validPort(value.mixedPort)) fail('mixedPort')
-      if (hasMixed && value.mixed && value.username.trim() && !value.password) fail('password')
-    })
-
-// the takeover of the LAN and the router while sing-box runs, by TUN or
-// TProxy, and the proxy port for devices set up by hand. FakeIP is a DNS
-// server of the profile, set under Core settings › DNS
-export function TakeoverPage() {
-  const profileResult = useQuery(profileQuery)
-  const deviceResult = useQuery(deviceQuery)
-  const error = profileResult.error?.message ?? deviceResult.error?.message
-
-  useEffect(() => {
-    if (error) toast.error(`读取配置失败：${error}`, { id: 'takeover-error' })
-  }, [error])
-
-  const profile = profileResult.data
-  const device = deviceResult.data
-  if (!profile || !device)
-    return (
-      <div className="flex w-full max-w-[1120px] flex-col gap-6">
-        <Skeleton className="h-64 w-full rounded-lg" />
-      </div>
-    )
-
-  // a form of the settings read, again once they are saved
-  const values = takeoverValues(device)
-  return <TakeoverForm key={JSON.stringify(values)} profile={profile} device={device} values={values} />
-}
-
-// several of the items chosen; none chosen shows as such
-function MultiSelect({
-  id,
-  items,
-  value,
-  invalid,
-  onChange,
-}: {
-  id: string
-  items: Record<string, string>
-  value: string[]
-  invalid?: boolean
-  onChange: (value: string[]) => void
+function InboundStatus({ enabled, stopped, pending, managed }: {
+  enabled: boolean
+  stopped: boolean
+  pending: boolean
+  managed: boolean
 }) {
-  const all = { ...items, ...Object.fromEntries(value.filter((item) => !(item in items)).map((item) => [item, item])) }
+  if (pending) return <Spinner className="size-3.5" />
+  const state = !enabled ? '已停用' : stopped ? '服务未运行' : '已启用'
+  const description = managed ? `${state}，由 Hako 自动管理` : state
   return (
-    <Select multiple items={all} value={value} onValueChange={(next) => onChange(next as string[])}>
-      <SelectTrigger id={id} aria-invalid={invalid} className="w-full bg-background font-mono text-[13px]">
-        <SelectValue className={cn('min-w-0 truncate', !value.length && 'text-muted-foreground')}>
-          {(chosen: string[]) => (chosen.length ? chosen.map((item) => all[item] ?? item).join(', ') : '无')}
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent className="max-h-80">
-        {Object.entries(all).map(([item, text]) => (
-          <SelectItem key={item} value={item} className="font-mono text-[13px]">
-            {text}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <span className="inline-flex shrink-0 items-center gap-1.5" title={description}>
+      {managed && <LockKeyholeIcon className="size-3.5" aria-hidden="true" />}
+      <span className={`size-2 rounded-full ${!enabled ? 'border border-muted-foreground/60' : stopped ? 'bg-warning' : 'bg-success'}`} />
+      <span className="sr-only">{description}</span>
+    </span>
   )
 }
 
-function TakeoverForm({ profile, device, values }: { profile: Profile; device: Device; values: TakeoverValues }) {
-  const queryClient = useQueryClient()
-  const save = useMutation({
-    mutationFn: (next: TakeoverValues) => untilApplied(() => saveTakeover(device, next)),
-    onSuccess: ({ effect }) => {
-      effectToast('已保存接管设置', effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
+type Change =
+  | { action: 'toggle'; section: Inbound; on: boolean }
+  | { action: 'save'; section: Inbound | null; values: InboundValues }
+  | { action: 'delete'; section: Inbound }
+
+export function TakeoverPage() {
+  const client = useQueryClient()
+  const profile = useQuery(profileQuery)
+  const device = useQuery(deviceQuery)
+  const status = useQuery(statusQuery)
+  const [editor, setEditor] = useState<{ section: Inbound | null } | null>(null)
+  const [deleting, setDeleting] = useState<Inbound | null>(null)
+
+  const mutation = useMutation({
+    mutationFn: (change: Change) => untilApplied(async () => {
+      if (!device.data) throw new Error('未读取到设备配置')
+      if (change.action === 'toggle') {
+        await setInboundEnabled(device.data, change.section, change.on)
+        return `已${change.on ? '启用' : '停用'} ${label(change.section)}`
+      }
+      if (change.action === 'delete') {
+        await deleteInbound(change.section)
+        return `已删除 ${label(change.section)}`
+      }
+      await saveInbound(device.data, change.section, change.values)
+      return `已${change.section ? '保存' : '添加'} ${change.values.tag.trim()}`
+    }),
+    onSuccess: ({ result, effect }) => {
+      effectToast(result, effect)
+      setEditor(null)
+      setDeleting(null)
+      return client.invalidateQueries({ queryKey: ['hako'] })
     },
-    onError: (error: Error) => toast.error(`保存失败：${error.message}`),
+    onError: (error: Error) => toast.error(error.message),
   })
 
-  const form = useForm({
-    defaultValues: values,
-    validationLogic: revalidateLogic(),
-    validators: { onDynamic: schema(!!proxyPort(device)) },
-    onSubmit: ({ value }) => save.mutate(value),
-  })
+  const failure = profile.error ?? device.error
+  if (failure) return <p role="alert" className="text-sm text-destructive">读取入站失败，{failure.message}</p>
+  if (!device.data || !profile.data) return <Skeleton className="h-48 w-full rounded-xl" />
 
-  const mode = useStore(form.store, (state) => state.values.mode)
-  const mixed = useStore(form.store, (state) => state.values.mixed)
-  const username = useStore(form.store, (state) => state.values.username)
-  // once saved, the items in error show as such
-  const submitted = useStore(form.store, (state) => state.submissionAttempts > 0)
-  const hasMixed = !!proxyPort(device)
+  const busy = mutation.isPending
+  const { builtin, custom } = inboundGroups(device.data)
 
-  type Name = keyof TakeoverValues
-  type ListName = 'tunAddress' | 'bypass4' | 'bypass6'
-  const text = (name: Name, title: string, mono = true) => (
-    <form.Field name={name}>
-      {(field) => (
-        <FieldRow label={title} htmlFor={`takeover-${name}`} wide>
-          <TextInput
-            id={`takeover-${name}`}
-            mono={mono}
-            value={field.state.value as string}
-            invalid={invalid(field.state.meta)}
-            onChange={(next) => field.handleChange(next as never)}
-          />
-        </FieldRow>
-      )}
-    </form.Field>
-  )
-  const list = (name: ListName, title: string, check: (item: string) => boolean) => (
-    <form.Field name={name}>
-      {(field) => (
-        <ListField
-          id={`takeover-${name}`}
-          label={title}
-          value={field.state.value}
-          itemLabel="地址"
-          invalid={(item) => (submitted || field.state.meta.isTouched) && !check(item)}
-          onChange={field.handleChange}
-        />
-      )}
-    </form.Field>
-  )
+  const tile = (section: ConfigSection) => {
+    const name = label(section)
+    const caption = names[String(section.type)] ?? String(section.type)
+    const address = endpoint(section)
+    const enabled = inboundEnabled(section)
+    const editable = editableInbound(section)
+    const pending = busy && mutation.variables?.section?.['.name'] === section['.name']
+    // A transparent inbound is replaced by enabling its counterpart. Mixed
+    // listeners are independent and can be stopped individually.
+    const switchTo = enabled && section.type !== 'mixed'
+      ? builtin.find((other) => other.type !== section.type && editableInbound(other))
+      : section
+    return (
+      <Tile
+        key={section['.name']}
+        caption={caption}
+        name={name}
+        status={<InboundStatus enabled={enabled} stopped={status.data?.running === false} pending={pending} managed={!editable} />}
+        foot={<span title={address} className="truncate font-mono text-[13px] text-foreground">{address}</span>}
+      >
+        {editable && (
+          <>
+            <DropdownMenuItem disabled={busy} onClick={() => setEditor({ section })}>编辑入站…</DropdownMenuItem>
+            {switchTo && editableInbound(switchTo) && (
+              <DropdownMenuItem
+                disabled={busy}
+                onClick={() => mutation.mutate({ action: 'toggle', section: switchTo, on: switchTo !== section || !enabled })}
+              >
+                {switchTo !== section ? `切换至 ${names[switchTo.type]}` : enabled ? '停用入站' : '启用入站'}
+              </DropdownMenuItem>
+            )}
+            {section.type === 'mixed' && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" disabled={busy} onClick={() => setDeleting(section)}>删除入站…</DropdownMenuItem>
+              </>
+            )}
+          </>
+        )}
+      </Tile>
+    )
+  }
 
   return (
-    <form
-      noValidate
-      className="flex w-full max-w-[1120px] flex-col gap-6"
-      onSubmit={(event) => {
-        event.preventDefault()
-        form.handleSubmit()
-      }}
-    >
-      <div className="grid items-start gap-6 xl:grid-cols-2">
-        <div className="flex flex-col gap-6">
-          <FieldSection title="接管设置">
-            <form.Field name="mode">
-              {(field) => (
-                <Field orientation="horizontal" className="items-center gap-4 py-2.5 has-[>[data-slot=field-content]]:items-center">
-                  <FieldContent className="min-w-0 gap-0.5">
-                    <FieldLabel htmlFor="takeover-mode" className="font-normal">
-                      方式
-                    </FieldLabel>
-                  </FieldContent>
-                  <Tabs value={field.state.value} onValueChange={(next) => field.handleChange(next as TakeoverMode)}>
-                    <TabsList id="takeover-mode" className="bg-input/70">
-                      {Object.entries(MODES).map(([value, name]) => (
-                        <TabsTrigger key={value} value={value} className="px-2.5">
-                          {name}
-                        </TabsTrigger>
-                      ))}
-                    </TabsList>
-                  </Tabs>
-                </Field>
-              )}
-            </form.Field>
-          </FieldSection>
-
-          <FieldSection title="绕过的地址">
-            {list('bypass4', 'IPv4', validCidr4)}
-            {list('bypass6', 'IPv6', validCidr6)}
-          </FieldSection>
-        </div>
-
-        <div className="flex flex-col gap-6">
-          {mode === 'tun' ? (
-            <FieldSection title="TUN">
-              {text('tunName', '接口名')}
-              {list('tunAddress', '地址', validCidr)}
-              {text('tunMtu', 'MTU', false)}
-              <form.Field name="tunBypassSets">
-                {(field) => (
-                  <FieldRow label="绕过的规则集" htmlFor="takeover-tunBypassSets" wide>
-                    <MultiSelect id="takeover-tunBypassSets" items={ruleSetChoices(profile)} value={field.state.value} onChange={field.handleChange} />
-                  </FieldRow>
-                )}
-              </form.Field>
-            </FieldSection>
-          ) : (
-            <FieldSection title="TProxy">
-              {text('tproxyPort', '端口', false)}
-              <form.Field name="ipv6">
-                {(field) => <SwitchRow id="takeover-ipv6" label="接管 IPv6" checked={field.state.value} onCheckedChange={field.handleChange} />}
-              </form.Field>
-              <form.Field name="lan">
-                {(field) => (
-                  <FieldRow label="局域网接口" htmlFor="takeover-lan" wide>
-                    <MultiSelect
-                      id="takeover-lan"
-                      items={Object.fromEntries(device.interfaces.map((name) => [name, name]))}
-                      value={field.state.value}
-                      invalid={invalid(field.state.meta)}
-                      onChange={field.handleChange}
-                    />
-                  </FieldRow>
-                )}
-              </form.Field>
-            </FieldSection>
-          )}
-
-          {hasMixed && (
-            <FieldSection title="代理端口设置">
-              <form.Field name="mixed">
-                {(field) => <SwitchRow id="takeover-mixed" label="系统代理" checked={field.state.value} onCheckedChange={field.handleChange} />}
-              </form.Field>
-              {mixed && text('mixedPort', '端口', false)}
-              {mixed && text('username', '用户名', false)}
-              {mixed && username.trim() && (
-                <form.Field name="password">
-                  {(field) => (
-                    <FieldRow label="密码" htmlFor="takeover-password" wide>
-                      <TextInput
-                        id="takeover-password"
-                        type="password"
-                        value={field.state.value}
-                        invalid={invalid(field.state.meta)}
-                        onChange={field.handleChange}
-                      />
-                    </FieldRow>
-                  )}
-                </form.Field>
-              )}
-            </FieldSection>
-          )}
-        </div>
-      </div>
-
-      <SaveButton pending={save.isPending} />
-    </form>
+    <div className="flex min-w-0 flex-col gap-9">
+      <Section title="内置入站" action={<SingBoxDocs page="inbound" />}>
+        {builtin.map(tile)}
+      </Section>
+      <Section title="自定义入站">
+        {custom.map(tile)}
+        <AddTile label="添加入站" showLabel onClick={busy ? undefined : () => setEditor({ section: null })} />
+      </Section>
+      {editor && (
+        <InboundDialog {...editor} device={device.data} profile={profile.data} pending={busy}
+          onSave={(section, values) => mutation.mutate({ action: 'save', section, values })}
+          onClose={() => setEditor(null)} />
+      )}
+      <DeleteSectionDialog kind="入站" name={deleting ? label(deleting) : ''} users={[]}
+        open={!!deleting} pending={busy} onDelete={() => deleting && mutation.mutate({ action: 'delete', section: deleting })}
+        onOpenChange={(open) => { if (!open && !busy) setDeleting(null) }} />
+    </div>
   )
 }

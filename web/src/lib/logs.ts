@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { call } from '@/lib/ubus'
-import { apply, getSection, revert, setOptions } from '@/lib/uci'
+import { applying, getSection, setOptions } from '@/lib/config'
 
 // the logs of today, app.log of Hako and core.log of sing-box, through
 // luci.hako, and how long the dated logs of the days before are kept
@@ -33,11 +33,7 @@ export function validDays(input: string) {
 }
 
 export async function saveLogSettings(values: LogSettings) {
-  try {
-    await setOptions('hako', 'logs', { auto_clean: values.autoClean ? '1' : '0', retention_days: values.retentionDays.trim() })
-    await apply()
-  } catch (error) {
-    await revert('hako').catch(() => {})
-    throw error
-  }
+  await applying('hako', () => setOptions('hako', 'logs', {
+    auto_clean: values.autoClean ? '1' : '0', retention_days: values.retentionDays.trim(),
+  }))
 }

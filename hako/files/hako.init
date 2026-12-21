@@ -28,6 +28,7 @@ set_cron() {
 }
 
 start_service() {
+	umask 077
 	mkdir -p "$RUN_DIR" "$LOG_DIR"
 	rotate_logs
 
@@ -108,12 +109,19 @@ takeover_core() {
 	core_service_off
 }
 
-# called by hotplug when an interface comes up: its device may have changed
+uses_tun_include() {
+	ucode "$INSPECT" "$RUN_CONFIG" uses_tun_include
+}
+
+# An explicit TUN include list may name a trusted device outside the LAN list.
 refresh_firewall() {
 	[ -f "$FIREWALL_STATE" ] || return 0
 
 	if [ -n "$1" ] && ! uci -q get hako.firewall.interface | grep -qw "$1"; then
-		return 0
+		uses_tun_include || return 0
+		if ucode "$FIREWALL" "$RUN_CONFIG" 2>/dev/null | cmp -s - "$RUN_DIR/firewall.nft"; then
+			return 0
+		fi
 	fi
 
 	firewall_up
@@ -163,5 +171,8 @@ service_stopped() {
 # tenth of a second after the last one: a save commits both at once
 service_triggers() {
 	PROCD_RELOAD_DELAY=100
-	procd_add_reload_trigger hako "hako_$(uci -q get hako.main.profile)"
+	procd_add_reload_trigger hako
+	if uses_tun_include; then
+		procd_add_reload_trigger firewall
+	fi
 }

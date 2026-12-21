@@ -3,7 +3,7 @@ import { durationField, findOutbound, list } from '@/lib/outbounds'
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { outboundText } from '@/lib/rules'
 import { DEFAULT_TEST_URL } from '@/lib/settings'
-import { flag, type UciSection } from '@/lib/uci'
+import { flag, type ConfigSection } from '@/lib/config'
 
 const testDefaults = { interval: '3', tolerance: '50', idle_timeout: '30' }
 export const groupTypes = { selector: 'selector', urltest: 'urltest' }
@@ -12,7 +12,7 @@ function tolerance(input: string) {
   return Number(input) === 0 ? testDefaults.tolerance : input.trim()
 }
 
-export function groupFields(section: UciSection | null, tag: string) {
+export function groupFields(section: ConfigSection | null, tag: string) {
   const text = (key: string) => typeof section?.[key] === 'string' ? section[key] as string : ''
   return {
     tag,
@@ -97,7 +97,7 @@ function duration(input: string, unit: 'h' | 'm', previous?: string | string[]) 
   return value ? `${value}m` : ''
 }
 
-export function groupOptions(value: GroupFields, section: UciSection | null): GroupOptions {
+export function groupOptions(value: GroupFields, section: ConfigSection | null): GroupOptions {
   const auto = value.type === 'urltest'
   const source = value.policy_path.trim()
   return {
@@ -119,7 +119,7 @@ export function groupOptions(value: GroupFields, section: UciSection | null): Gr
 }
 
 // Use the saved subscription when suggesting selector defaults.
-export function defaultChoices(profile: Profile, state: GroupState | undefined, section: UciSection | null,
+export function defaultChoices(profile: Profile, state: GroupState | undefined, section: ConfigSection | null,
   value: GroupFields) {
   const result: Record<string, string> = { '': '第一个成员' }
   const filter = pattern(value.policy_regex_filter)

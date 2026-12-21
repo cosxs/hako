@@ -45,12 +45,15 @@ export const devicesQuery = queryOptions({
   queryKey: ['hako', 'devices'],
   queryFn: async () => {
     const result = await call<{ interface?: { interface: string; l3_device?: string; device?: string }[] }>('network.interface', 'dump')
-    const devices = new Map<string, string>()
+    const devices = new Map<string, string[]>()
     for (const item of result.interface ?? []) {
-      const device = item.l3_device ?? item.device
-      if (device && device !== 'lo' && !devices.has(device)) devices.set(device, `${device}（${item.interface}）`)
+      const device = item.l3_device || item.device
+      if (!device || device === 'lo') continue
+      const names = devices.get(device) ?? []
+      names.push(item.interface)
+      devices.set(device, names)
     }
-    return [...devices]
+    return [...devices].map(([device, names]): [string, string] => [device, `${device}（${names.join(' / ')}）`])
   },
 })
 

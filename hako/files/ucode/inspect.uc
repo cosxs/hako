@@ -19,6 +19,9 @@ switch (ARGV[1]) {
 case 'uses_tproxy':
   exit(tproxy_inbound(config) ? 0 : 1);
 
+case 'uses_tun_include':
+  exit(length(tun_route(config)?.include_interface) ? 0 : 1);
+
 case 'uses_tun_route':
   exit(tun_route(config) ? 0 : 1);
 

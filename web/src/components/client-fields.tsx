@@ -1,13 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { FieldsDialog, FieldsDialogRow } from '@/components/fields-dialog'
 import { dialErrors, isObject, resolverErrors, resolverTag, tlsErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
 import { STRATEGIES } from '@/lib/core'
 import { devicesQuery } from '@/lib/hako'
 import { OptionField, SingBoxDocs } from '@/pages/core/fields'
-import { FieldRow, FieldSection } from '@/pages/rules/form'
+import { FieldSection } from '@/pages/rules/form'
 
 type Choices = Record<string, string>
 type FieldsProps = {
@@ -220,13 +219,13 @@ export function RouteOptionRows(props: FieldsProps) {
 
 export function DomainResolverDialog(props: Omit<FieldsProps, 'errors'> & { id: string }) {
   return (
-    <ClientFieldsDialog {...props} label="default_domain_resolver" validate={resolverErrors}>
+    <FieldsDialog {...props} label="default_domain_resolver" validate={resolverErrors}>
       {(fields) => (
         <FieldSection title="default_domain_resolver" action={<SingBoxDocs page="shared/dial" />}>
           <ResolverRows {...fields} />
         </FieldSection>
       )}
-    </ClientFieldsDialog>
+    </FieldsDialog>
   )
 }
 
@@ -262,17 +261,17 @@ type RowProps = {
 
 export function TlsFieldsRow({ hideEnabled, ...props }: RowProps & { hideEnabled?: boolean }) {
   return (
-    <ClientFieldsRow {...props} label="TLS" option="tls_fields" validate={tlsErrors}>
+    <FieldsDialogRow {...props} label="TLS" option="tls_fields" validate={tlsErrors}>
       {(fields) => <TlsFields {...fields} hideEnabled={hideEnabled} />}
-    </ClientFieldsRow>
+    </FieldsDialogRow>
   )
 }
 
 export function DialFieldsRow({ outbounds, resolvers, ...props }: RowProps & DialChoices) {
   return (
-    <ClientFieldsRow {...props} label="拨号字段" option="dial_fields" validate={dialErrors}>
+    <FieldsDialogRow {...props} label="拨号字段" option="dial_fields" validate={dialErrors}>
       {(fields) => <DialFields {...fields} outbounds={outbounds} resolvers={resolvers} />}
-    </ClientFieldsRow>
+    </FieldsDialogRow>
   )
 }
 
@@ -322,72 +321,5 @@ export function MultiplexFields(props: FieldsProps) {
         </FieldSection>
       )}
     </div>
-  )
-}
-
-type EditorProps = {
-  label: string
-  validate: (options: ClientOptions) => OptionErrors
-  children: (fields: FieldsProps) => ReactNode
-}
-
-function ClientFieldsRow({ id, value, invalid, option, label, ...props }: RowProps & EditorProps & { option: string }) {
-  return (
-    <FieldRow label={label} htmlFor={id} wide>
-      {value ? (
-        <div className="flex items-center justify-end gap-2">
-          {invalid && <span role="alert" className="text-xs text-destructive">请检查{label}</span>}
-          <ClientFieldsDialog id={id} label={label} value={value} {...props} />
-        </div>
-      ) : (
-        <p role="alert" className="text-destructive">{label}格式错误，请检查配置文件中的 {option}。</p>
-      )}
-    </FieldRow>
-  )
-}
-
-// A draft is committed to the parent form only on Done. The parent still
-// owns Save, so cancelling the dialog never writes to the router.
-function ClientFieldsDialog({ id, value, onChange, label, validate, children }: EditorProps & Omit<FieldsProps, 'errors'> & { id: string }) {
-  const [draft, setDraft] = useState<ClientOptions | null>(null)
-  const [tried, setTried] = useState(false)
-  const errors = draft && tried ? validate(draft) : undefined
-
-  return (
-    <Dialog
-      open={draft !== null}
-      onOpenChange={(open) => {
-        setDraft(open ? value : null)
-        setTried(false)
-      }}
-    >
-      <DialogTrigger id={id} render={<Button type="button" variant="outline" size="sm" className="bg-background" />}>
-        配置…
-      </DialogTrigger>
-      <DialogContent showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] w-[min(960px,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
-        <DialogTitle className="sr-only">{label}</DialogTitle>
-        <DialogDescription className="sr-only">点击完成后，回到页面保存设置。</DialogDescription>
-        <form
-          noValidate
-          className="flex min-h-0 flex-col"
-          onSubmit={(event) => {
-            event.preventDefault()
-            event.stopPropagation()
-            setTried(true)
-            if (!draft || Object.keys(validate(draft)).length) return
-            onChange(draft)
-            setDraft(null)
-          }}
-        >
-          <div className="@container min-h-0 overflow-y-auto px-6 py-5">
-            {draft && children({ value: draft, onChange: setDraft, errors })}
-          </div>
-          <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
-            <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
-            <Button type="submit">完成</Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   )
 }
