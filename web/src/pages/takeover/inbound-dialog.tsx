@@ -18,6 +18,7 @@ import { devicesQuery } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
 import { inboundErrors, inboundLabel, inboundValues, ruleSetChoices, TPROXY_NETWORKS, tunAddressErrors, type Device, type Inbound, type InboundValues } from '@/lib/takeover'
 import { udpNatErrors } from '@/lib/udp-nat'
+import { cn } from '@/lib/utils'
 
 const ADDRESS_FIELDS = {
   tunAddress: 'address',
@@ -135,7 +136,10 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose() }}>
-      <DialogContent showCloseButton={!pending} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[680px]">
+      <DialogContent showCloseButton={!pending} className={cn(
+        'flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0',
+        tun ? 'sm:max-w-[680px]' : 'sm:max-w-[min(960px,calc(100%-2rem))]',
+      )}>
         <form noValidate className="flex min-h-0 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
           <DialogHeader className="gap-3.5 border-b px-5 py-4">
             <DialogTitle className="truncate pr-8">{section ? `编辑入站 · ${inboundLabel(section)}` : '添加入站'}</DialogTitle>
@@ -188,10 +192,8 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
                 errors={submitted && value.users ? authUserErrors(value.users) : undefined} />
             )}
             {tab === 'listen' && (
-              <FieldSection title="监听字段" action={<SingBoxDocs page="shared/listen" />}>
-                <ListenFields value={value.listener} advanced="visible" showUdpTimeout={mixed} inputWidth={width}
-                  errors={errors.listener} onChange={(next) => change('listener', next)} />
-              </FieldSection>
+              <ListenFields value={value.listener} timeoutFormat={value.timeoutFormat}
+                errors={errors.listener} onChange={(next) => change('listener', next)} />
             )}
             {tab === 'routes' && (
               <FieldSection title="路由地址">

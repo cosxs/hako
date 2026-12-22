@@ -20,12 +20,12 @@ type Page = {
 }
 
 export const PAGES: Page[] = [
-  { path: '/activity', label: '活动', icon: ActivityIcon },
-  { path: '/takeover', label: '接管', icon: RouteIcon },
-  { path: '/policy', label: '策略', icon: WaypointsIcon },
-  { path: '/rules', label: '规则', icon: ListFilterIcon },
+  { path: '/activity', label: '运行状态', icon: ActivityIcon },
+  { path: '/takeover', label: '入站配置', icon: RouteIcon },
+  { path: '/policy', label: '出站策略', icon: WaypointsIcon },
+  { path: '/rules', label: '路由规则', icon: ListFilterIcon },
   { path: '/core', label: '内核设置', icon: CpuIcon },
   { path: '/profiles', label: '配置文件', icon: FileStackIcon },
-  { path: '/logs', label: '日志', icon: ScrollTextIcon },
-  { path: '/settings', label: '设置', icon: SettingsIcon },
+  { path: '/logs', label: '运行日志', icon: ScrollTextIcon },
+  { path: '/settings', label: '插件设置', icon: SettingsIcon },
 ]

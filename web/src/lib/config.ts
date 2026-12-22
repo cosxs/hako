@@ -89,6 +89,12 @@ export function addItem(kind: Kind, value: NativeObject, extra?: ExtraEdit, id =
   return { action: 'add', kind, id, value, extra }
 }
 
+type Singleton = 'log' | 'ntp' | 'clash_api' | 'cache_file' | 'dns' | 'route'
+export function singletonEdit<K extends Singleton>(source: Source, kind: K, before: ConfigValues[K], after: ConfigValues[K]): Edit {
+  const item = first(source, kind)
+  return item ? editItem(item, before, after) : addItem(kind, after, undefined, kind)
+}
+
 export function deleteItem({ kind, id }: Item): Edit {
   return { action: 'delete', kind, id }
 }

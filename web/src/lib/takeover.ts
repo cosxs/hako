@@ -3,11 +3,12 @@ import { z } from 'zod'
 
 import { authUserErrors, readAuthUsers } from '@/lib/auth-users'
 import { applyNativeEdits, itemsOf, list, readNative, readSource, sameValue, type ConfigItem, type NativeSnapshot } from '@/lib/config'
-import { listenErrors, listenOptions, listenValues, type ListenErrors } from '@/lib/listen'
+import { listenErrors, listenOptions, listenValues, type ListenErrors, type TimeoutFormat } from '@/lib/listen'
 import { macList, normalizeMac } from '@/lib/mac-addresses'
 import { label, type Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
 import { udpNatErrors, udpNatOptions, udpNatValues } from '@/lib/udp-nat'
+import { udpTimeoutSeconds } from '@/lib/udp-timeout'
 import type { InboundOptions } from '@/sing-box/inbound'
 
 // The device owns its inbounds. Only TUN manages transparent routing.
@@ -62,16 +63,6 @@ export function routerExcluded(device: Device) {
   return (included.length > 0 && !included.includes('lo')) || list(tun.value.exclude_interface).includes('lo')
 }
 
-function inboundListener(options?: InboundOptions, port = String(options?.listen_port ?? '')) {
-  const timeout = options?.type === 'mixed' ? String(options.udp_timeout ?? '') : ''
-  return listenValues({
-    ...options,
-    listen: options?.listen || '::',
-    listen_port: port,
-    udp_timeout: /^\d+$/.test(timeout) ? timeout + 's' : timeout,
-  })
-}
-
 export function inboundValues(device: Device, section: Inbound | null, create: 'mixed' | 'tproxy' = 'mixed') {
   const options = section?.value
   const type = options?.type ?? create
@@ -85,10 +76,21 @@ export function inboundValues(device: Device, section: Inbound | null, create: '
     while (other.some(s => s.value.listen_port === port)) port++
     listenPort = String(port)
   }
+  const timeoutFormat: TimeoutFormat = type === 'tproxy' ? 'seconds' : 'duration'
+  let timeout = tun ? '' : String(options?.udp_timeout ?? '')
+  if (type === 'tproxy') timeout = udpTimeoutSeconds(timeout)
+  if (type === 'mixed' && /^\d+$/.test(timeout)) timeout += 's'
+  const listener = listenValues({
+    ...options,
+    listen: options?.listen || '::',
+    listen_port: listenPort,
+    udp_timeout: timeout,
+  })
   return {
     type,
     tag,
-    listener: inboundListener(options, listenPort),
+    listener,
+    timeoutFormat,
     network: tproxyNetwork(options?.network),
     users: readAuthUsers(options?.users),
     udpNat: udpNatValues(options),
@@ -169,7 +171,7 @@ export function inboundErrors(device: Device, section: Inbound | null, value: In
     else if (tag === 'dns-in' || others.some(s => inboundLabel(s) === tag)) errors.tag = '入站标签已被使用'
     if (type === 'mixed' && (!value.users || Object.keys(authUserErrors(value.users)).length))
       errors.users = '请检查用户列表'
-    const listener = listenErrors(value.listener) ?? {}
+    const listener = listenErrors(value.listener, value.timeoutFormat)
     if (!listener.listen && !listener.listen_port) {
       const conflict = others.find((s) => s.value.listen_port === Number(value.listener.listen_port)
         && (inboundEnabled(s) || !section) && overlapping(value.listener.listen.trim(), s.value.listen || '::'))
@@ -213,8 +215,8 @@ async function ensureUnused(device: Device, section: Inbound) {
   const ref = device.items.find(s => s.value.detour === tag)
   if (ref) throw new Error(`入站 ${inboundLabel(ref)} 的 detour 仍在使用 ${tag}`)
   const { profiles } = await call<{ profiles: { name: string; title: string }[] }>('luci.hako', 'profiles')
-  const { names, ruleTree } = await import('@/lib/dns-rule-data')
-  const refers = (rule: Record<string, unknown>) => ruleTree(rule).some((part) => names(part.inbound).includes(tag))
+  const { ruleTree } = await import('@/lib/rule-references')
+  const refers = (rule: Record<string, unknown>) => ruleTree(rule).some((part) => list(part.inbound).includes(tag))
   for (const profile of profiles) {
     const source = await readSource(profile.name)
     if ([...itemsOf(source, 'route_rule'), ...itemsOf(source, 'dns_rule')].some(item => refers(item.value)))
@@ -244,7 +246,7 @@ function editableOptions(draft: InboundValues): Partial<InboundOptions> {
       ...udpNatOptions(draft.udpNat),
     }
   }
-  const listener = { tag: draft.tag.trim(), ...listenOptions(draft.listener) }
+  const listener = { tag: draft.tag.trim(), ...listenOptions(draft.listener, draft.timeoutFormat) }
   if (draft.type === 'tproxy') {
     return { ...listener, network: draft.network || undefined, ...udpNatOptions(draft.udpNat) }
   }

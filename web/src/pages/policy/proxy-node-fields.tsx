@@ -1,8 +1,10 @@
-import { DialFields, Http2Fields, MultiplexFields, QuicFields, TlsFields, UdpOverTcpFields } from '@/components/client-fields'
+import { Http2Fields, MultiplexFields, QuicFields, TlsFields, UdpOverTcpFields } from '@/components/client-fields'
+import { DialFields } from '@/components/dial-fields'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { V2RayTransportFields } from '@/components/v2ray-transport-fields'
-import { dialErrors, isObject, multiplexErrors, udpOverTcpErrors } from '@/lib/client-fields'
-import { dialChoices } from '@/lib/dns'
+import { isObject, multiplexErrors, udpOverTcpErrors } from '@/lib/client-fields'
+import { dialErrors } from '@/lib/dial'
+import { dialChoices } from '@/lib/dns-choices'
 import { nodeInput, nodePatch, type Tab } from '@/lib/node-draft'
 import {
   NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors,

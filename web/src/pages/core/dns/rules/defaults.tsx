@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
 import { BuiltinRulesDialog } from '@/components/rules/builtin-rules-dialog'
-import type { BuiltinDnsRow, DnsRow } from '@/lib/dns-rule-data'
-import { actionOf, dnsRulesError, matchSummary } from '@/lib/dns-rules'
 import type { Profile } from '@/lib/policy'
+import type { BuiltinDnsRow, DnsRow } from '@/pages/core/dns/rules/config'
+import { actionOf, dnsRulesError, matchSummary } from '@/pages/core/dns/rules/editor'
 
 export function DnsRuleDefaults({ profile, builtin, defaults, count, pending, onEdit, onRestore, onClose, children }: {
   profile: Profile

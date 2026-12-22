@@ -6,7 +6,7 @@ import { cursor } from 'uci';
 import { readfile, writefile } from 'fs';
 import { current_profile, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
 import { router_users, bypass_ids, tun_mac_filter, tun_route } from 'hako.config';
-import { array, GROUPS, DEVICE_FILE, profile_file, load_document, read_items, assemble } from 'hako.native';
+import { array, GROUPS, DEVICE_FILE, profile_file, load_document, read_items, assemble, has_api_listener } from 'hako.native';
 
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
 uci.load('hako');
@@ -32,7 +32,8 @@ for (let name in [ 'clash_api', 'cache_file' ]) {
   else delete config.experimental[name];
 }
 const services = filter(config.services ?? [], (s) => s.type != 'api');
-if (length(device.services)) push(services, ...device.services);
+for (let service in device.services ?? [])
+  if (has_api_listener(service)) push(services, service);
 if (length(services) || config.services != null) config.services = services;
 
 const users = bypass_ids(uci.get('hako', 'router', 'bypass_user'), router_users());

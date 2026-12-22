@@ -2,11 +2,14 @@ import { z } from 'zod'
 
 import { dnsMapError, DNS_SERVER_MAPS } from '@/lib/address-conditions'
 import { conditionGroups, ruleSets } from '@/lib/conditions'
+import { list } from '@/lib/config'
+import { dnsConfigServerChoices, dnsServers } from '@/lib/dns-choices'
 import { parseRcode, RCODE_ERROR } from '@/lib/dns-rcode'
-import { dnsConfigServerChoices, dnsServers, names, ruleTree, type DnsRow, type DnsRule } from '@/lib/dns-rule-data'
 import { duration } from '@/lib/duration'
 import { label, type Profile } from '@/lib/policy'
 import { childrenOf, createMatches } from '@/lib/rule-matches'
+import { ruleTree } from '@/lib/rule-references'
+import type { DnsRow, DnsRule } from '@/pages/core/dns/rules/config'
 
 const DNS_GROUPS = [
   ['query_type', 'query_client_subnet', 'query_dnssec', 'preferred_by', ...DNS_SERVER_MAPS],
@@ -96,8 +99,8 @@ export function dnsRulesError(profile: Profile, rows: DnsRow[]) {
       if (ref === true && !unnamed) return prefix + '前面需要启用一条未命名的 evaluate 规则'
       if (typeof ref === 'string' && !tags.has(ref)) return prefix + `前面缺少标签为 ${ref} 的 evaluate 规则`
       if (evaluating && !ref && addressFields.some((key) => child[key])) return prefix + '匹配响应 IP 需要 match_response'
-      for (const name of names(child.rule_set)) if (!sets.has(name)) return prefix + `规则集 ${name} 不存在或已停用`
-      for (const name of names(child.preferred_by)) {
+      for (const name of list(child.rule_set)) if (!sets.has(name)) return prefix + `规则集 ${name} 不存在或已停用`
+      for (const name of list(child.preferred_by)) {
         if (!Object.hasOwn(configServers, name)) return prefix + `DNS 服务器 ${name} 不可用或不支持 preferred_by`
       }
       const mapError = dnsMapError(child, configServers)

@@ -7,13 +7,15 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Spinner } from '@/components/ui/spinner'
+import { list } from '@/lib/config'
+import { dnsConfigServerChoices, dnsServers } from '@/lib/dns-choices'
 import { parseRcode } from '@/lib/dns-rcode'
-import { dnsConfigServerChoices, dnsServers, names, type DnsRow, type DnsRule } from '@/lib/dns-rule-data'
+import { label, type Profile } from '@/lib/policy'
+import type { DnsRow, DnsRule } from '@/pages/core/dns/rules/config'
 import {
   actionFields, actionOf, changeAction, DNS_ACTIONS, dnsMatches, dnsRowError,
   dnsRulesError, RECORD_FIELDS, responseChoices, SWITCH_FIELDS,
-} from '@/lib/dns-rules'
-import { label, type Profile } from '@/lib/policy'
+} from '@/pages/core/dns/rules/editor'
 
 const width = 'w-full @min-[20rem]:w-[calc(100%-13rem)] @min-[26rem]:w-1/2'
 const choices = (values: string[]): Record<string, string> => Object.fromEntries(values.map((v) => [v, v]))
@@ -53,7 +55,7 @@ function DnsAction({ rule, servers, onChange }: {
       )
     }
     const fallback = key === 'action' ? actionOf(rule) : key === 'method' ? 'default' : ''
-    const value = SWITCH_FIELDS.includes(key) ? !!rule[key] : RECORD_FIELDS.includes(key) ? names(rule[key]) : String(rule[key] ?? fallback)
+    const value = SWITCH_FIELDS.includes(key) ? !!rule[key] : RECORD_FIELDS.includes(key) ? list(rule[key]) : String(rule[key] ?? fallback)
     return (
       <OptionField key={key} id={`dns-rule-${key}`} label={key} width={width} value={value} invalid={false}
         choices={selects[key]} itemLabel="记录" inputType={key === 'rewrite_ttl' ? 'number' : undefined}
@@ -104,7 +106,7 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
     }
     for (const key of RECORD_FIELDS) {
       if (!Array.isArray(result[key])) continue
-      const lines = names(result[key]).map((line) => line.trim()).filter(Boolean)
+      const lines = list(result[key]).map((line) => line.trim()).filter(Boolean)
       if (lines.length) result[key] = lines
       else delete result[key]
     }

@@ -1,4 +1,5 @@
-import { resolverErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
+import type { ClientOptions, OptionErrors } from '@/lib/client-fields'
+import { resolverErrors } from '@/lib/dial'
 import { list, type Item } from '@/lib/config'
 import { duration } from '@/lib/duration'
 

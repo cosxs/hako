@@ -16,7 +16,7 @@ export function UdpNatFields({ id, value: draft, onChange: update, errors }: Udp
         id={`${id}-${key}`}
         label={key}
         width="w-full @min-[25rem]:w-[calc(100%-10rem)]"
-        value={draft[key]}
+        value={draft[key] ?? ''}
         choices={choice ? UDP_NAT_BEHAVIORS : undefined}
         inputType={choice ? undefined : 'number'}
         unit={key === 'udp_timeout' ? '秒' : undefined}
@@ -28,7 +28,7 @@ export function UdpNatFields({ id, value: draft, onChange: update, errors }: Udp
   }
   return (
     <FieldSection title="UDP NAT 字段" action={<SingBoxDocs page="shared/udp-nat" />}>
-      {row('udp_timeout')}
+      {draft.udp_timeout != null && row('udp_timeout')}
       {row('udp_mapping')}
       {row('udp_filtering')}
       {row('udp_nat_max')}

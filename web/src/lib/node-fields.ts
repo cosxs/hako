@@ -1,8 +1,9 @@
 import {
-  byteSize, dialErrors, dialValues, headerError, headerOptions, headerRows, isObject, multiplexErrors, tlsErrors, tlsOptions,
+  byteSize, headerError, headerOptions, headerRows, isObject, multiplexErrors, tlsErrors, tlsOptions,
   udpOverTcpErrors, type ClientOptions, type OptionErrors,
 } from '@/lib/client-fields'
 import { addItem, applyEdits, editItem, list, mergeDraft, text } from '@/lib/config'
+import { dialErrors, dialValues } from '@/lib/dial'
 import { durationField } from '@/lib/duration'
 import { nestedFields, nodeInput, nodePatch, type NodeField, type NodeValues, type Tab } from '@/lib/node-draft'
 import { httpErrors, httpVersion, NODE_TRANSPORT_FIELDS, nodeTransportErrors } from '@/lib/node-transport'

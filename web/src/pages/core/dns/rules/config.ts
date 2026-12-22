@@ -1,7 +1,5 @@
-import { DNS_SERVER_MAPS } from '@/lib/address-conditions'
-import { isObject } from '@/lib/client-fields'
-import { addItem, applyEdits, deleteItem, itemsOf, list, newId, patchItem, type Edit, type Item } from '@/lib/config'
-import { label, type Profile } from '@/lib/policy'
+import { addItem, applyEdits, deleteItem, itemsOf, newId, patchItem, type Edit, type Item } from '@/lib/config'
+import type { Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
 import type { NativeObject } from '@/sing-box/config'
 
@@ -14,14 +12,6 @@ export type DnsRow = {
   comment: string
 }
 export type BuiltinDnsRow = { row: DnsRow; index: number }
-
-export function dnsServers(profile: Profile) {
-  return itemsOf(profile, 'dns_server').filter(item => item.extra.enabled)
-}
-
-export function dnsConfigServerChoices(profile: Profile): Record<string, string> {
-  return Object.fromEntries(dnsServers(profile).filter(s => s.value.type === 'local').map(s => [label(s), label(s)]))
-}
 
 function dnsRow({ id, value, extra }: Item<'dns_rule'>): DnsRow {
   return { id, rule: value, builtin: extra.builtin, enabled: extra.enabled, comment: extra.comment ?? '' }
@@ -53,21 +43,6 @@ export function reorderCustomDnsRows(rows: DnsRow[], custom: DnsRow[], ids: stri
     throw new Error('DNS 规则列表已变化，请重新排序')
   let i = 0
   return rows.map(row => visible.has(row.id) ? visible.get(ids[i++])! : row)
-}
-
-export function ruleTree(rule: DnsRule): DnsRule[] {
-  return [rule, ...(Array.isArray(rule.rules) ? rule.rules.filter(isObject).flatMap(ruleTree) : [])]
-}
-
-export const names = list
-
-export function nativeRuleUsers(profile: Profile, target: Item<'dns_server' | 'rule_set'>) {
-  const tag = label(target)
-  return itemsOf(profile, 'dns_rule').filter(({ value }) => ruleTree(value).some(rule => {
-    if (target.kind === 'rule_set') return list(rule.rule_set).includes(tag)
-    return rule.server === tag || list(rule.preferred_by).includes(tag)
-      || DNS_SERVER_MAPS.some(key => isObject(rule[key]) && Object.hasOwn(rule[key], tag))
-  })).length
 }
 
 // Keep the execution order of the full array, including built-ins hidden in

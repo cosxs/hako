@@ -44,7 +44,7 @@ edit([
   { kind: 'log', id: log.id, action: 'set', value: { timestamp: false } },
   { kind: 'ntp', id: 'ntp', action: 'set', value: { enabled: false, server_port: 125, tcp_fast_open: true } },
   { kind: 'cache_file', id: 'cache_file', action: 'set', value: { buffer_size: 2097152 } },
-  { kind: 'service', id: 'api', action: 'add', value: { type: 'api', listen_port: 9091,
+  { kind: 'service', id: 'api', action: 'add', value: { type: 'api', listen: '127.0.0.1', listen_port: 9091,
       dashboard: { enabled: true, http_client: 'HTTP Client', extra_test_key: false } }, extra: { enabled: false } },
 ]);
 if (site.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
@@ -110,6 +110,17 @@ if (doc.ntp.domain_resolver != 'lan' || doc.route.default_domain_resolver.server
     doc.route.default_http_client != 'changed-client' || site.services[0].dashboard.http_client != 'changed-client' ||
     site.services[0].dashboard.extra_test_key !== false || doc.http_clients[0].headers.http_client != 'HTTP Client')
   die('native DNS and client references');
+for (let key in [ 'listen', 'listen_port' ])
+  rejected({ action: 'set', kind: 'service', id: 'api', unset: [ key ] });
+rejected({ action: 'add', kind: 'service', id: 'blank', value: { type: 'api' } });
+rejected({ action: 'set', kind: 'service', id: 'api', value: { listen_port: 0 } });
+edit([ { action: 'add', kind: 'service', id: 'second', value: { type: 'api', listen: '::1', listen_port: 9001 } } ]);
+edit([ { action: 'delete', kind: 'service', id: 'api' } ]);
+if (length(site.services) != 1 || site.services[0].listen_port != 9001 || !items('service')[0].extra.enabled)
+  die('deleting one API must keep the other service and its metadata');
+edit([ { action: 'delete', kind: 'service', id: 'second' } ]);
+if (exists(site, 'services') || length(items('service'))) die('deleted API survived in the device file');
+rejected({ action: 'delete', kind: 'log', id: log.id });
 change_settings(db, { logs: { retention_days: '12' }, router: { bypass_user: [ 'dnsmasq', 'nobody' ] } });
 const prefs = settings(db);
 if (prefs.logs.retention_days !== '12' || length(prefs.router.bypass_user) != 2 || prefs.main)

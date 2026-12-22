@@ -341,7 +341,7 @@ export function ActivityPage() {
                           <span className="flex flex-wrap items-center gap-2">
                             <Badge variant="destructive-light">{coreProblem}</Badge>
                             <Link to="/settings" className="text-primary hover:underline">
-                              前往设置
+                              前往插件设置
                             </Link>
                           </span>
                         ),

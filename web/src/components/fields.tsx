@@ -1,5 +1,5 @@
 import { ExternalLinkIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { ListInput } from '@/components/list-input'
@@ -21,6 +21,14 @@ export function FieldSection({ title, action, children }: { title: string; actio
       </div>
       <div className="divide-y rounded-lg bg-muted px-3.5">{children}</div>
     </section>
+  )
+}
+
+export function FieldPair({ children }: { children: ReactNode }) {
+  return (
+    <div className="grid gap-x-8 divide-y *:min-w-0 *:py-2 @min-[44rem]:grid-cols-2 @min-[44rem]:divide-y-0">
+      {children}
+    </div>
   )
 }
 
@@ -85,6 +93,8 @@ export function SingBoxDocs({ page }: { page: string }) {
   )
 }
 
+type TextInputProps = Pick<ComponentProps<'input'>, 'inputMode' | 'autoComplete' | 'spellCheck'>
+
 export function TextInput({
   id,
   value,
@@ -93,6 +103,7 @@ export function TextInput({
   type,
   placeholder,
   describedBy,
+  inputProps,
   onChange,
 }: {
   id: string
@@ -102,10 +113,12 @@ export function TextInput({
   type?: string
   placeholder?: string
   describedBy?: string
+  inputProps?: TextInputProps
   onChange: (value: string) => void
 }) {
   return (
     <Input
+      {...inputProps}
       id={id}
       type={type}
       placeholder={placeholder}
@@ -145,8 +158,10 @@ export function UnitInput({
   )
 }
 
+export const OPTION_FIELD_WIDTH = 'w-full @min-[20rem]:w-[calc(100%-13.5rem)] @min-[34rem]:w-3/5'
+
 export function OptionField({
-  id, label, value, onChange, invalid, error, choices, clearLabel, unit, placeholder, width, itemLabel = '来源', multiline = false, inputType,
+  id, label, value, onChange, invalid, error, choices, clearLabel, unit, placeholder, width = OPTION_FIELD_WIDTH, itemLabel = '来源', multiline = false, inputType, inputProps,
 }: {
   id: string
   label: string
@@ -158,10 +173,11 @@ export function OptionField({
   clearLabel?: string
   unit?: string
   placeholder?: string
-  width: string
+  width?: string
   itemLabel?: string
   multiline?: boolean
   inputType?: 'number' | 'text' | 'password'
+  inputProps?: TextInputProps
 }) {
   return (
     <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
@@ -189,6 +205,7 @@ export function OptionField({
             <UnitInput id={id} unit={unit} numeric={inputType === 'number'} value={value} invalid={invalid} onChange={onChange} />
           ) : (
             <TextInput
+              inputProps={inputProps}
               id={id}
               type={inputType ?? (label === 'secret' ? 'password' : 'text')}
               mono={label !== 'secret'}

@@ -1,11 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
-import { useId, type ReactNode } from 'react'
+import { useId } from 'react'
 
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
-import { FieldsDialog, FieldsDialogRow } from '@/components/fields-dialog'
-import { dialErrors, isObject, resolverErrors, resolverTag, tlsErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
-import { STRATEGIES } from '@/lib/dns'
-import { devicesQuery } from '@/lib/hako'
+import { FieldsDialogRow } from '@/components/fields-dialog'
+import { changeOption, isObject, tlsErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
 
 type Choices = Record<string, string>
 type FieldsProps = {
@@ -21,7 +18,6 @@ function choices(...items: string[]) {
 const TLS_VERSIONS = choices('1.0', '1.1', '1.2', '1.3')
 const FINGERPRINTS = choices('chrome', 'firefox', 'edge', 'safari', '360', 'qq', 'ios', 'android', 'random', 'randomized',
   'chrome_psk', 'chrome_psk_shuffle', 'chrome_padding_psk_shuffle', 'chrome_pq', 'chrome_pq_psk')
-export const CLIENT_FIELD_WIDTH = 'w-full @min-[20rem]:w-[calc(100%-13.5rem)] @min-[34rem]:w-3/5'
 const COLUMNS = 'grid items-start gap-5 @min-[44rem]:grid-cols-2'
 const fragmentModes = choices('segment', 'disorder', 'record')
 const spoofMethods = choices('wrong-sequence', 'wrong-checksum', 'wrong-ack', 'wrong-md5', 'wrong-timestamp')
@@ -29,50 +25,34 @@ const networkStrategies = { '': '不指定', default: 'default', hybrid: 'hybrid
 
 type Control = 'text' | 'switch' | 'lines' | 'number' | 'mbps' | Choices
 
-// Read and update only the selected key. A resolver can be a tag or a
-// { server, ... } object; changing its server must retain its other settings.
 function useRows({ value, onChange, errors }: FieldsProps) {
   const id = useId()
   return function row(key: string, control: Control = 'text', parent?: string, itemLabel?: string) {
     const path = parent ? `${parent}.${key}` : key
     const group = parent ? value[parent] : value
     const fields = isObject(group) ? group : {}
-    const raw = key === 'domain_resolver' ? resolverTag(value) : fields[key]
+    const raw = fields[key]
     const text = Array.isArray(raw) ? raw.join('\n') : String(raw ?? '')
     const current = control === 'switch' ? raw === true
       : itemLabel ? (Array.isArray(raw) ? raw.map(String) : text ? [text] : [])
       : text
 
     function change(input: string | boolean | string[]) {
-      const next = { ...fields }
-      if (input === '' || (Array.isArray(input) && !input.length)) {
-        delete next[key]
-      } else if (key === 'domain_resolver' && isObject(value.domain_resolver)) {
-        next[key] = { ...value.domain_resolver, server: input }
-      } else if ((control === 'number' || control === 'mbps') && typeof input === 'string' && /^\d+$/.test(input)) {
-        next[key] = Number(input)
-      } else {
-        next[key] = input
-      }
+      const next = changeOption(fields, key, input, control === 'number' || control === 'mbps')
       if (!parent) return onChange(next)
-      if (parent === 'domain_resolver' && typeof group === 'string') next.server = group
-      const updated = { ...value }
-      if (Object.keys(next).length) updated[parent] = next
-      else delete updated[parent]
-      onChange(updated)
+      onChange(changeOption(value, parent, Object.keys(next).length ? next : ''))
     }
 
     return (
       <OptionField
         id={`${id}-${path}`}
         label={key}
-        width={key === 'certificate_public_key_sha256' ? 'w-full @min-[34rem]:w-1/2' : CLIENT_FIELD_WIDTH}
+        width={key === 'certificate_public_key_sha256' ? 'w-full @min-[34rem]:w-1/2' : undefined}
         value={current}
         itemLabel={itemLabel}
         unit={control === 'mbps' ? 'Mbps' : undefined}
         inputType={control === 'mbps' ? 'number' : undefined}
         choices={typeof control === 'object' ? control : undefined}
-        clearLabel={key === 'detour' ? '清空 detour' : undefined}
         multiline={control === 'lines'}
         invalid={!!errors?.[path]}
         error={errors?.[path]}
@@ -169,34 +149,6 @@ export function TlsFields({ hideEnabled = false, ...props }: FieldsProps & { hid
   )
 }
 
-type DialChoices = {
-  outbounds: Choices
-  resolvers: Choices
-}
-
-function pair(left: ReactNode, right: ReactNode) {
-  return (
-    <div className="grid gap-x-8 divide-y *:min-w-0 *:py-2 @min-[44rem]:grid-cols-2 @min-[44rem]:divide-y-0">
-      {left}
-      {right}
-    </div>
-  )
-}
-
-const resolverStrategies = { '': '默认', ...STRATEGIES }
-
-export function ResolverRows({ nested, ...props }: FieldsProps & { nested?: boolean }) {
-  const row = useRows(props)
-  const parent = nested ? 'domain_resolver' : undefined
-  return (
-    <>
-      {pair(row('strategy', resolverStrategies, parent), row('timeout', 'text', parent))}
-      {pair(row('disable_cache', 'switch', parent), row('disable_optimistic_cache', 'switch', parent))}
-      {pair(row('rewrite_ttl', 'number', parent), row('client_subnet', 'text', parent))}
-    </>
-  )
-}
-
 export function RouteOptionRows(props: FieldsProps) {
   const row = useRows(props)
   return (
@@ -216,41 +168,6 @@ export function RouteOptionRows(props: FieldsProps) {
   )
 }
 
-export function DomainResolverDialog(props: Omit<FieldsProps, 'errors'> & { id: string }) {
-  return (
-    <FieldsDialog {...props} label="default_domain_resolver" validate={resolverErrors}>
-      {(fields) => (
-        <FieldSection title="default_domain_resolver" action={<SingBoxDocs page="shared/dial" />}>
-          <ResolverRows {...fields} />
-        </FieldSection>
-      )}
-    </FieldsDialog>
-  )
-}
-
-export function DialFields({ outbounds, resolvers, ...props }: FieldsProps & DialChoices) {
-  const row = useRows(props)
-  const { data: devices } = useQuery(devicesQuery)
-  const interfaces = Object.fromEntries([['', '不指定'], ['lo', 'lo'], ...(devices ?? [])])
-  return (
-    <div className="@container flex min-w-0 flex-col gap-5">
-      <FieldSection title="拨号字段" action={<SingBoxDocs page="shared/dial" />}>
-        {pair(row('detour', outbounds), row('domain_resolver', resolvers))}
-        {pair(row('connect_timeout'), row('bind_interface', interfaces))}
-        {pair(row('inet4_bind_address'), row('inet6_bind_address'))}
-        {pair(row('routing_mark', 'number'), row('netns'))}
-        {pair(row('bind_address_no_port', 'switch'), row('reuse_addr', 'switch'))}
-        {pair(row('tcp_fast_open', 'switch'), row('tcp_multi_path', 'switch'))}
-        {pair(row('disable_tcp_keep_alive', 'switch'), row('udp_fragment', 'switch'))}
-        {pair(row('tcp_keep_alive'), row('tcp_keep_alive_interval'))}
-      </FieldSection>
-      {props.value.domain_resolver != null && (
-        <FieldSection title="domain_resolver"><ResolverRows nested {...props} /></FieldSection>
-      )}
-    </div>
-  )
-}
-
 type RowProps = {
   id: string
   value: ClientOptions
@@ -262,14 +179,6 @@ export function TlsFieldsRow({ hideEnabled, ...props }: RowProps & { hideEnabled
   return (
     <FieldsDialogRow {...props} label="TLS" validate={tlsErrors}>
       {(fields) => <TlsFields {...fields} hideEnabled={hideEnabled} />}
-    </FieldsDialogRow>
-  )
-}
-
-export function DialFieldsRow({ outbounds, resolvers, ...props }: RowProps & DialChoices) {
-  return (
-    <FieldsDialogRow {...props} label="拨号字段" validate={dialErrors}>
-      {(fields) => <DialFields {...fields} outbounds={outbounds} resolvers={resolvers} />}
     </FieldsDialogRow>
   )
 }

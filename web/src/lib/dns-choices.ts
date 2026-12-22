@@ -1,0 +1,36 @@
+import { itemsOf, type Item } from '@/lib/config'
+import { label, type Profile } from '@/lib/policy'
+
+export const STRATEGIES: Record<string, string> = {
+  prefer_ipv4: '优先 IPv4',
+  prefer_ipv6: '优先 IPv6',
+  ipv4_only: '仅 IPv4',
+  ipv6_only: '仅 IPv6',
+}
+
+export const DNS_TYPES: Record<string, string> = {
+  local: 'local', udp: 'UDP', tcp: 'TCP', tls: 'TLS', quic: 'QUIC', https: 'HTTPS', h3: 'HTTP/3',
+}
+
+export function dnsServers(profile: Profile) {
+  return itemsOf(profile, 'dns_server').filter(item => item.extra.enabled)
+}
+
+export function dnsConfigServerChoices(profile: Profile): Record<string, string> {
+  return Object.fromEntries(dnsServers(profile).filter(s => s.value.type === 'local').map(s => [label(s), label(s)]))
+}
+
+// Dial and route selectors offer supported transports only. Imported servers
+// remain available to DNS rules through dnsServers.
+export function activeDnsServers(profile: Profile) {
+  return dnsServers(profile).filter(s => s.value.type === 'fakeip' || Object.hasOwn(DNS_TYPES, s.value.type))
+}
+
+export function dialChoices(profile: Profile, exclude?: Item | null) {
+  const outbounds = profile.outbounds.filter(s => s !== exclude && s.value.type !== 'direct' && s.id !== 'global' && s.extra.enabled)
+  const resolvers = activeDnsServers(profile).filter(s => s !== exclude && s.value.type !== 'fakeip')
+  return {
+    outbounds: Object.fromEntries(outbounds.map(s => [label(s), label(s)])),
+    resolvers: Object.fromEntries([['', '默认'], ...resolvers.map(s => [label(s), label(s)])]),
+  }
+}

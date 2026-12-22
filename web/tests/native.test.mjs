@@ -14,12 +14,20 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => 'tes
 
 const config = await import('@/lib/config')
 const policy = await import('@/lib/policy')
-const core = await import('@/lib/core')
-const dns = await import('@/lib/dns')
-const clients = await import('@/lib/http-clients')
+const logConfig = await import('@/pages/core/log/config')
+const ntpConfig = await import('@/pages/core/ntp/config')
+const api = await import('@/pages/core/api/config')
+const { listenValues, listenOptions, listenErrors, advancedListenErrors } = await import('@/lib/listen')
+const { dialValues, dialErrors, resolverTag } = await import('@/lib/dial')
+const experimental = await import('@/pages/core/experimental/config')
+const dns = await import('@/pages/core/dns/config')
+const dnsRules = await import('@/pages/core/dns/rules/config')
+const { dnsRulesError } = await import('@/pages/core/dns/rules/editor')
+const { dialChoices, dnsConfigServerChoices } = await import('@/lib/dns-choices')
+const servers = await import('@/pages/core/dns/servers/config')
+const clients = await import('@/pages/core/http-clients/config')
 const rules = await import('@/lib/rules')
 const sets = await import('@/lib/rule-sets')
-const dnsRules = await import('@/lib/dns-rule-data')
 const conditions = await import('@/lib/conditions')
 const groups = await import('@/lib/group-fields')
 const nodes = await import('@/lib/node-fields')
@@ -106,22 +114,181 @@ test('native node options keep nested values, flags and numeric types separate',
   assert.equal(nodes.nodeOptions(ss).multiplex, undefined)
 })
 
+test('NTP displays minutes and only rewrites the interval when edited', async () => {
+  assert.equal(ntpConfig.ntpValues(source()).interval, '30')
+  const profile = source(item('ntp', 'ntp', { interval: '1h30s' }))
+  const draft = ntpConfig.ntpValues(profile)
+  assert.equal(draft.interval, '60.5')
+  const [other] = await submitted(() => ntpConfig.saveNtp(profile, { ...draft, enabled: true }))
+  assert.deepEqual(other.value, { enabled: true })
+  const [changed] = await submitted(() => ntpConfig.saveNtp(profile, { ...draft, interval: '30' }))
+  assert.deepEqual(changed.value, { interval: '30m' })
+  const [cleared] = await submitted(() => ntpConfig.saveNtp(profile, { ...draft, interval: '' }))
+  assert.deepEqual(cleared.unset, ['interval'])
+})
+
+test('socket fields round trip through both editors while detour and timeouts stay separate', () => {
+  const shared = {
+    bind_interface: 'lo', routing_mark: 42, netns: 'ns1', reuse_addr: true,
+    tcp_fast_open: true, tcp_multi_path: true, disable_tcp_keep_alive: true,
+    tcp_keep_alive: '2m', tcp_keep_alive_interval: '30s', udp_fragment: true,
+  }
+  const inbound = { ...shared, detour: 'other-in', udp_timeout: '6m' }
+  const outbound = { ...shared, detour: 'other-out', connect_timeout: '1s' }
+  assert.deepEqual(listenOptions(listenValues({ ...inbound, connect_timeout: '1s' })), inbound)
+  assert.deepEqual(dialValues({ ...outbound, udp_timeout: '6m' }), outbound)
+  for (const values of [shared, { ...shared, routing_mark: '0x100000000', tcp_keep_alive: 'bad' }]) {
+    assert.deepEqual(advancedListenErrors(listenValues(values)), dialErrors(dialValues(values)))
+  }
+})
+
+test('dial and listener forms own distinct fields and preserve explicit zero and false', () => {
+  const resolver = { server: 'local', rewrite_ttl: 0, disable_cache: false, future_option: true }
+  const dial = {
+    detour: 'Proxy', bind_interface: 'wan0', domain_resolver: resolver, connect_timeout: '5s',
+    inet4_bind_address: '192.0.2.1', inet6_bind_address: '2001:db8::1', routing_mark: 0, netns: 'blue',
+    reuse_addr: false, disable_tcp_keep_alive: false, tcp_keep_alive: '1m', tcp_keep_alive_interval: '30s',
+    tcp_fast_open: false, tcp_multi_path: true, bind_address_no_port: false, udp_fragment: false,
+  }
+  const native = { ...dial, listen: '::', listen_port: 7890, udp_timeout: '2m', future: 'untouched' }
+  assert.deepEqual(dialValues(native), dial)
+  assert.equal(resolverTag(dial), 'local')
+  assert.equal(resolverTag(dialValues({ domain_resolver: 'local' })), 'local')
+  assert.deepEqual(dialErrors(dial), {})
+  assert.deepEqual(listenValues(native), {
+    listen: '::', listen_port: '7890', detour: 'Proxy', bind_interface: 'wan0', routing_mark: '0', netns: 'blue',
+    reuse_addr: false, disable_tcp_keep_alive: false, tcp_keep_alive: '1m', tcp_keep_alive_interval: '30s',
+    tcp_fast_open: false, tcp_multi_path: true, udp_fragment: false, udp_timeout: '2m',
+  })
+  assert.deepEqual(dialValues(), {})
+  assert.deepEqual(listenOptions(listenValues({})), {})
+})
+
+test('bind_interface is optional and can be cleared without changing other socket options', async () => {
+  assert.equal(listenValues({}).bind_interface, '')
+  assert.equal(Object.hasOwn(listenOptions(listenValues({})), 'bind_interface'), false)
+  assert.equal(Object.hasOwn(dialValues({}), 'bind_interface'), false)
+  const socket = { bind_interface: 'pppoe-wan2', routing_mark: 42 }
+  const ntp = item('ntp', 'ntp', { server: 'time.apple.com', ...socket })
+  const service = item('service', 'api', { type: 'api', listen: '::1', listen_port: 9091, ...socket })
+  const profile = source(ntp, service)
+  const dial = ntpConfig.ntpValues(profile)
+  const apiDraft = api.serviceValues(service)
+  assert.equal(dial.dial.bind_interface, 'pppoe-wan2')
+  assert.equal(apiDraft.listener.bind_interface, 'pppoe-wan2')
+  delete dial.dial.bind_interface
+  apiDraft.listener.bind_interface = ''
+  const [a] = await submitted(() => ntpConfig.saveNtp(profile, dial))
+  const [b] = await submitted(() => api.saveService(profile, service, apiDraft))
+  for (const op of [a, b]) {
+    assert.deepEqual(op.value, {})
+    assert.deepEqual(op.unset, ['bind_interface'])
+  }
+})
+
+test('advanced listener validation ignores the address and port on the parent form', () => {
+  const draft = listenValues({ listen: 'invalid', listen_port: 0 })
+  assert.deepEqual(advancedListenErrors(draft), {})
+  draft.routing_mark = '0x100000000'
+  draft.udp_timeout = '15'
+  assert.deepEqual(Object.keys(advancedListenErrors(draft)), ['routing_mark', 'udp_timeout'])
+  assert.deepEqual(Object.keys(advancedListenErrors(draft, 'seconds')), ['routing_mark'])
+  assert.deepEqual(Object.keys(listenErrors(draft)), ['listen', 'listen_port', 'routing_mark', 'udp_timeout'])
+})
+
+test('API starts empty, requires a complete listener and writes no Hako enable flag', async () => {
+  const blank = listenValues({})
+  assert.equal(blank.listen, '')
+  assert.equal(blank.listen_port, '')
+  assert.deepEqual(Object.keys(listenErrors(blank)), ['listen', 'listen_port'])
+  const draft = api.serviceValues(null)
+  assert.deepEqual(draft, {
+    listener: blank, secret: '', origins: [], privateNetwork: false, dashboard: false,
+    dashboardPath: '', dashboardUrl: '', dashboardClient: '', dashboardInterval: '',
+  })
+  assert.deepEqual(api.serviceListenErrors(draft.listener), {})
+  const before = writes.length
+  await api.saveService(source(), null, draft)
+  draft.listener.listen = '  '
+  draft.dashboard = true
+  await api.saveService(source(), null, draft)
+  draft.listener.listen_port = '9091'
+  await assert.rejects(api.saveService(source(), null, draft), /监听地址/)
+  draft.listener.listen = '127.0.0.1'
+  draft.listener.listen_port = ''
+  await assert.rejects(api.saveService(source(), null, draft), /监听端口/)
+  draft.listener.listen_port = '0'
+  await assert.rejects(api.saveService(source(), null, draft), /端口范围/)
+  assert.equal(writes.length, before)
+  draft.listener.listen_port = '9091'
+  const [created] = await submitted(() => api.saveService(source(), null, draft))
+  assert.deepEqual(created.value, { type: 'api', listen: '127.0.0.1', listen_port: 9091, dashboard: { enabled: true } })
+  assert.equal(created.extra, undefined)
+})
+
+test('clearing an API listener does not delete the service until explicitly confirmed', async () => {
+  const service = item('service', 'api', { type: 'api', listen: '::1', listen_port: 9999, secret: 'test' })
+  const profile = source(service)
+  const draft = api.serviceValues(service)
+  draft.listener.listen = ''
+  draft.listener.listen_port = ' '
+  assert(api.emptyListener(draft.listener))
+  const before = writes.length
+  await api.saveService(profile, service, draft)
+  assert.equal(writes.length, before)
+  const [op] = await submitted(() => api.deleteService(profile, service))
+  assert.deepEqual(op, { kind: 'service', id: 'api', action: 'delete' })
+})
+
+test('a legacy disabled API can be reactivated by explicitly saving its listener', async () => {
+  const service = item('service', 'old', { type: 'api', listen: '::1', listen_port: 8888 }, { enabled: false })
+  const draft = api.serviceValues(service)
+  assert.equal(Object.hasOwn(draft, 'enabled'), false)
+  assert.equal(service.extra.enabled, false)
+  const [op] = await submitted(() => api.saveService(source(service), service, draft))
+  assert.deepEqual(op.value, {})
+  assert.deepEqual(op.extra, { enabled: true })
+})
+
+test('Mixed and TProxy still require listeners and supply their own defaults', () => {
+  const blank = listenValues({})
+  const data = { items: [], revision: 'test-revision' }
+  assert.deepEqual(device.inboundValues(data, null, 'mixed').listener, { ...blank, listen: '::', listen_port: '7890' })
+  assert.deepEqual(device.inboundValues(data, null, 'tproxy').listener, {
+    ...blank, listen: '::', listen_port: '7893', udp_timeout: '300',
+  })
+})
+
+test('editing an existing API listener preserves custom settings and emits only the changed fields', async () => {
+  const service = item('service', 'api', { type: 'api', listen: '::1', listen_port: 8081, reuse_addr: true, future: 1 })
+  const draft = api.serviceValues(service)
+  assert.equal(draft.listener.listen, '::1')
+  assert.equal(draft.listener.listen_port, '8081')
+  draft.listener.listen_port = '65536'
+  assert(listenErrors(draft.listener).listen_port)
+  draft.listener.listen_port = '8082'
+  draft.listener.reuse_addr = false
+  const [op] = await submitted(() => api.saveService(source(service), service, draft))
+  assert.deepEqual(op.value, { listen_port: 8082 })
+  assert.deepEqual(op.unset, ['reuse_addr'])
+})
+
 test('NTP, log, dashboard and experimental edits preserve unowned and omitted properties', async () => {
   const log = item('log', 'log', { level: 'info', output: 'untouched', timestamp: false })
   const ntp = item('ntp', 'ntp', { enabled: false, server: 'ntp.test', domain_resolver: { server: 'local', rewrite_ttl: 0 } })
-  const service = item('service', 'api', { type: 'api', listen_port: 9091, tls: { enabled: false },
+  const service = item('service', 'api', { type: 'api', listen: '127.0.0.1', listen_port: 9091, tls: { enabled: false },
     dashboard: { enabled: true, other: true, http_client: 'client', update_interval: '2h' } })
   const profile = source(log, ntp, service, item('clash_api', 'clash_api', { default_mode: 'Rule', secret: 'test' }),
     item('cache_file', 'cache_file', { enabled: true, store_dns: true, buffer_size: 2048 }))
-  const [a] = await submitted(() => core.saveLog(profile, { ...core.logValues(profile), disabled: true }))
+  const [a] = await submitted(() => logConfig.saveLog(profile, { ...logConfig.logValues(profile), disabled: true }))
   assert.deepEqual(a.value, { disabled: true })
-  const [b] = await submitted(() => core.saveNtp(profile, { ...core.ntpValues(profile), server_port: '124', enabled: true }))
+  const [b] = await submitted(() => ntpConfig.saveNtp(profile, { ...ntpConfig.ntpValues(profile), server_port: '124', enabled: true }))
   assert.deepEqual(b.value, { enabled: true, server_port: 124 })
-  const [c] = await submitted(() => core.saveService(profile, service, { ...core.serviceValues(service), enabled: false, dashboardInterval: '3' }))
+  const [c] = await submitted(() => api.saveService(profile, service, { ...api.serviceValues(service), dashboardInterval: '3' }))
   assert.deepEqual(c.value, { dashboard: { ...service.value.dashboard, update_interval: '3h' } })
-  assert.deepEqual(c.extra, { enabled: false })
-  const [d, e] = await submitted(() => core.saveExperimental(profile, {
-    ...core.experimentalValues(profile), origins: ['https://example.org'], bufferSize: '1024', storeDns: false,
+  assert.equal(c.extra, undefined)
+  const [d, e] = await submitted(() => experimental.saveExperimental(profile, {
+    ...experimental.experimentalValues(profile), origins: ['https://example.org'], bufferSize: '1024', storeDns: false,
   }))
   assert.deepEqual(d.value, { access_control_allow_origin: ['https://example.org'] })
   assert.deepEqual(e.value, { buffer_size: 1024, store_dns: false })
@@ -135,7 +302,7 @@ test('DNS and HTTP edits preserve resolver objects, header multiplicity and impl
   const profile = source(base, server, client)
   const [a] = await submitted(() => dns.saveDns(profile, { ...dns.dnsValues(profile), optimistic_timeout: '1d' }))
   assert.deepEqual(a.value, { optimistic: { ...base.value.optimistic, timeout: '1d' } })
-  const [b] = await submitted(() => dns.saveDnsServer(profile, server, { ...dns.dnsServerValues(server), server_port: '8443' }))
+  const [b] = await submitted(() => servers.saveDnsServer(profile, server, { ...servers.dnsServerValues(server), server_port: '8443' }))
   assert.deepEqual(b.value, { server_port: 8443 })
   const draft = clients.httpClientValues(client)
   draft.headers.push('X-Test: c:d')
@@ -177,6 +344,23 @@ test('rule tree, maps, list types and tagged evaluate responses are real JSON, n
   inline.rules = [{ type: 'logical', mode: 'and', rules: [{ port: [443] }, { network: ['tcp'] }] }]
   const [patch] = await submitted(() => sets.saveRuleSet(profile, rs, inline))
   assert.deepEqual(patch.value, { rules: inline.rules })
+})
+
+test('DNS editor, dial selectors and rule-set references share native tags across modules', () => {
+  const local = item('dns_server', 'server_1', { type: 'local', tag: 'LAN' })
+  const remote = item('dns_server', 'server_2', { type: 'https', tag: 'Secure' })
+  const sites = item('rule_set', 'set_1', { type: 'inline', tag: 'Sites' })
+  const profile = source(local, remote, sites,
+    item('dns_server', 'server_3', { type: 'fakeip', tag: 'Fake' }),
+    item('dns_server', 'server_4', { type: 'local', tag: 'Off' }, { enabled: false }),
+    item('dns_rule', 'rule_1', { type: 'logical', mode: 'and', server: 'Secure',
+      rules: [{ preferred_by: 'LAN' }, { rule_set: ['Sites'] }] }))
+
+  assert.deepEqual(dnsConfigServerChoices(profile), { LAN: 'LAN' })
+  assert.deepEqual(dialChoices(profile, remote).resolvers, { '': '默认', LAN: 'LAN' })
+  assert.equal(dnsRulesError(profile, dnsRules.readDnsRows(profile)), undefined)
+  assert.deepEqual(servers.dnsServerUsers(profile, local), ['DNS 规则 1 条'])
+  assert.deepEqual(sets.ruleSetUsers(profile, [], sites), ['DNS 规则 1 条'])
 })
 
 test('DNS insertion precedes FakeIP and metadata changes never overwrite rule content', async () => {
@@ -228,6 +412,56 @@ test('inbound sparse patches do not expand imported singletons or erase implicit
   }
 })
 
+test('TProxy owns udp_timeout in the listener and keeps the other UDP NAT options independent', async () => {
+  const proxy = item('inbound', 'tproxy_test', {
+    type: 'tproxy', tag: 'tp', listen_port: 7893, udp_timeout: '5m30s', udp_nat_max: 128,
+  })
+  const data = { items: [proxy], revision: 'test-revision' }
+  const draft = device.inboundValues(data, proxy)
+  assert.equal(draft.listener.udp_timeout, '330')
+  assert(!Object.hasOwn(draft.udpNat, 'udp_timeout'))
+  draft.udpNat.udp_mapping = 'address_dependent'
+  const [nat] = await submitted(() => device.saveInbound(data, proxy, draft))
+  assert.deepEqual(nat.value, { udp_mapping: 'address_dependent' })
+  assert.deepEqual(nat.unset, [])
+
+  const edited = device.inboundValues(data, proxy)
+  edited.listener.udp_timeout = '-1'
+  const errors = device.inboundErrors(data, proxy, edited)
+  assert(errors.listener.udp_timeout)
+  assert.equal(errors.udpNat, undefined)
+  edited.listener.udp_timeout = '360.5'
+  const [timeout] = await submitted(() => device.saveInbound(data, proxy, edited))
+  assert.deepEqual(timeout.value, { udp_timeout: '360.5s' })
+  assert.deepEqual(timeout.unset, [])
+  for (const value of ['', '300']) {
+    edited.listener.udp_timeout = value
+    const [reset] = await submitted(() => device.saveInbound(data, proxy, edited))
+    assert.deepEqual(reset.unset, ['udp_timeout'])
+  }
+
+  const fresh = device.inboundValues(data, null, 'tproxy')
+  assert.equal(fresh.listener.udp_timeout, '300')
+  const [created] = await submitted(() => device.saveInbound(data, null, fresh))
+  assert(!Object.hasOwn(created.value, 'udp_timeout'))
+})
+
+test('TUN keeps its timeout in UDP NAT and Mixed accepts duration strings in its listener', async () => {
+  const tun = item('inbound', 'tun', { type: 'tun', address: ['172.19.0.1/30'], udp_timeout: 360 })
+  const mixed = item('inbound', 'mixed_test', { type: 'mixed', tag: 'm', listen_port: 7890, udp_timeout: 360 })
+  const data = { items: [tun, mixed], revision: 'test-revision' }
+  const t = device.inboundValues(data, tun)
+  assert.equal(t.udpNat.udp_timeout, '360')
+  t.udpNat.udp_timeout = '45'
+  const [edit] = await submitted(() => device.saveInbound(data, tun, t))
+  assert.deepEqual(edit.value, { udp_timeout: '45s' })
+  const m = device.inboundValues(data, mixed)
+  assert.equal(m.listener.udp_timeout, '360s')
+  m.listener.udp_timeout = '8m'
+  const [change] = await submitted(() => device.saveInbound(data, mixed, m))
+  assert.deepEqual(change.value, { udp_timeout: '8m' })
+})
+
 test('protocol-specific fields are included when building a new node from a populated draft', () => {
   for (const raw of testNodes) {
     // Compare the actual JSON payload, including maps with no JS prototype.
@@ -246,11 +480,11 @@ test('protocol-specific fields are included when building a new node from a popu
 
 test('an absent sibling stays absent and a protocol switch uses only the new fields', async () => {
   const profile = source(item('cache_file', 'cache_file', { enabled: true, path: '/tmp/cache.db' }))
-  const [cache] = await submitted(() => core.saveExperimental(profile, { ...core.experimentalValues(profile), storeDns: true }))
+  const [cache] = await submitted(() => experimental.saveExperimental(profile, { ...experimental.experimentalValues(profile), storeDns: true }))
   assert.equal(cache.kind, 'cache_file')
   assert.deepEqual(cache.value, { store_dns: true })
   const old = item('dns_server', 'test', { type: 'https', tag: 'Remote', server: '192.0.2.123', tls: { server_name: 'dns.example' }, path: '/query' })
-  const [newServer] = await submitted(() => dns.saveDnsServer(source(old), old, { ...dns.dnsServerValues(old), type: 'local' }))
+  const [newServer] = await submitted(() => servers.saveDnsServer(source(old), old, { ...servers.dnsServerValues(old), type: 'local' }))
   assert.deepEqual(newServer.unset.sort(), ['path', 'server', 'tls'])
   assert.deepEqual(newServer.value, { type: 'local' })
 })
@@ -258,7 +492,7 @@ test('an absent sibling stays absent and a protocol switch uses only the new fie
 test('failed writes release the queue and never leak operations into a later save', async () => {
   const fetch = globalThis.fetch
   const profile = source(item('log', 'log', { level: 'warn' }))
-  const write = () => core.saveLog(profile, { ...core.logValues(profile), level: 'info' })
+  const write = () => logConfig.saveLog(profile, { ...logConfig.logValues(profile), level: 'info' })
   try {
     globalThis.fetch = async () => Response.json({ result: [0, { result: false, error: 'conflict' }] })
     const pending = write()

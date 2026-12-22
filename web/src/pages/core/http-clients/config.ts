@@ -1,7 +1,10 @@
-import { dialValues, headerOptions, headerRows, tlsOptions, transportKeys, transportOptions, type ClientOptions } from '@/lib/client-fields'
+import { headerOptions, headerRows, tlsOptions, transportKeys, transportOptions, type ClientOptions } from '@/lib/client-fields'
 import { addItem, applyEdits, editItem, first, itemsOf, type Item } from '@/lib/config'
+import { dialValues } from '@/lib/dial'
 import { label, type Profile } from '@/lib/policy'
 import type { ConfigValues } from '@/sing-box/config'
+
+export const HTTP_VERSIONS = { '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }
 
 export type HttpClientValues = {
   tag: string

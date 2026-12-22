@@ -11,7 +11,7 @@ export type MixedInbound = ListenOptions & {
   set_system_proxy?: boolean
 }
 
-export type TProxyInbound = ListenOptions & UdpNatOptions & {
+export type TProxyInbound = ListenOptions & Omit<UdpNatOptions, 'udp_timeout'> & {
   type: 'tproxy'
   tag?: string
   network?: string | string[]

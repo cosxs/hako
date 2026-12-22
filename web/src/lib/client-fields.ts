@@ -1,12 +1,19 @@
-import { z } from 'zod'
-
 import { duration } from '@/lib/duration'
-import type { DialOptions, Headers } from '@/sing-box/shared/dial'
+import type { Headers } from '@/sing-box/shared/dial'
 
 // JSON keys stay in sing-box spelling. Nested groups edit one child object
 // at a time, leaving keys that don't have a control untouched.
 export type ClientOptions = Record<string, unknown>
 export type OptionErrors = Record<string, string>
+
+// Keep partial numbers editable. Empty controls remove only their own key.
+export function changeOption(fields: ClientOptions, key: string, input: unknown, numeric = false) {
+  const next = { ...fields }
+  if (input === '' || (Array.isArray(input) && !input.length)) delete next[key]
+  else if (numeric && typeof input === 'string' && /^\d+$/.test(input)) next[key] = Number(input)
+  else next[key] = input
+  return next
+}
 
 export function udpOverTcpErrors(options: ClientOptions): OptionErrors {
   if (options.enabled && !['1', '2'].includes(String(options.version ?? 2)))
@@ -66,16 +73,6 @@ export function byteSize(input: string) {
   return /^\d+$/.test(value) ? Number(value) : value || undefined
 }
 
-const DIAL_KEYS = [
-  'detour', 'domain_resolver', 'connect_timeout', 'bind_interface', 'inet4_bind_address', 'inet6_bind_address',
-  'routing_mark', 'netns', 'bind_address_no_port', 'reuse_addr', 'tcp_fast_open', 'tcp_multi_path',
-  'disable_tcp_keep_alive', 'udp_fragment', 'tcp_keep_alive', 'tcp_keep_alive_interval',
-] satisfies (keyof DialOptions)[]
-
-export function dialValues(value?: ClientOptions) {
-  return Object.fromEntries(DIAL_KEYS.filter(key => value?.[key] != null).map(key => [key, value?.[key]]))
-}
-
 export function isObject(value: unknown): value is ClientOptions {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -86,11 +83,6 @@ const QUIC_KEYS = ['initial_packet_size', 'disable_path_mtu_discovery']
 export function transportKeys(version: string) {
   if (version === '1') return []
   return version === '3' ? [...HTTP2_KEYS, ...QUIC_KEYS] : HTTP2_KEYS
-}
-
-export function resolverTag(options: ClientOptions) {
-  const resolver = options.domain_resolver
-  return isObject(resolver) ? resolver.server : resolver
 }
 
 // Only normalize list rows owned by the TLS controls, never arbitrary nested JSON.
@@ -120,10 +112,8 @@ export function transportOptions(options: ClientOptions, version: string) {
 }
 
 const size = /^\d+(?: *[kmgtpe]b?| *b)?$/i
-const ipv4 = z.union([z.ipv4(), z.cidrv4()])
-const ipv6 = z.union([z.ipv6(), z.cidrv6()])
 
-function durations(options: ClientOptions, keys: string[], errors: OptionErrors) {
+export function validateDurations(options: ClientOptions, keys: string[], errors: OptionErrors) {
   for (const key of keys) {
     const value = options[key]
     if (value != null && value !== '' && !duration.test(String(value).trim())) errors[key] = '请填写带单位的时间，如 30s 或 5m'
@@ -133,7 +123,7 @@ function durations(options: ClientOptions, keys: string[], errors: OptionErrors)
 export function transportErrors(options: ClientOptions, version: string): OptionErrors {
   const errors: OptionErrors = {}
   if (version === '1') return errors
-  durations(options, ['idle_timeout', 'keep_alive_period'], errors)
+  validateDurations(options, ['idle_timeout', 'keep_alive_period'], errors)
   for (const key of ['stream_receive_window', 'connection_receive_window']) {
     if (options[key] && !size.test(String(options[key]).trim())) errors[key] = '请填写字节数或带单位的大小，如 6 MB'
   }
@@ -147,38 +137,9 @@ export function transportErrors(options: ClientOptions, version: string): Option
 
 export function tlsErrors(options: ClientOptions): OptionErrors {
   const errors: OptionErrors = {}
-  durations(options, ['handshake_timeout', 'fragment_fallback_delay'], errors)
+  validateDurations(options, ['handshake_timeout', 'fragment_fallback_delay'], errors)
   if (options.min_version && options.max_version && Number(options.max_version) < Number(options.min_version)) {
     errors.max_version = '最高版本不能低于最低版本'
-  }
-  return errors
-}
-
-export function resolverErrors(resolver: ClientOptions): OptionErrors {
-  const errors: OptionErrors = {}
-  const timeout = String(resolver.timeout ?? '').trim()
-  if (timeout && (!duration.test(timeout) || timeout.startsWith('-'))) errors.timeout = '请填写带单位的时间，如 10s 或 500ms'
-  const ttl = resolver.rewrite_ttl
-  if (ttl != null && (!Number.isInteger(ttl) || Number(ttl) < 0 || Number(ttl) > 0xffffffff)) {
-    errors.rewrite_ttl = '请填写 32 位无符号整数'
-  }
-  if (resolver.client_subnet && !ipv4.safeParse(resolver.client_subnet).success && !ipv6.safeParse(resolver.client_subnet).success) {
-    errors.client_subnet = '请填写 IP 地址或前缀'
-  }
-  return errors
-}
-
-export function dialErrors(options: ClientOptions): OptionErrors {
-  const errors: OptionErrors = {}
-  durations(options, ['connect_timeout', 'tcp_keep_alive', 'tcp_keep_alive_interval'], errors)
-  const mark = String(options.routing_mark ?? '').trim()
-  if (mark && (!/^(?:\d+|0x[\da-f]+)$/i.test(mark) || Number(mark) > 0xffffffff)) errors.routing_mark = '请填写 32 位无符号整数，支持十六进制'
-  if (options.inet4_bind_address && !ipv4.safeParse(options.inet4_bind_address).success) errors.inet4_bind_address = '请填写 IPv4 地址或前缀'
-  if (options.inet6_bind_address && !ipv6.safeParse(options.inet6_bind_address).success) errors.inet6_bind_address = '请填写 IPv6 地址或前缀'
-  const resolver = options.domain_resolver
-  if (isObject(resolver)) {
-    if (!resolver.server) errors.domain_resolver = '请选择 DNS 服务器'
-    for (const [key, error] of Object.entries(resolverErrors(resolver))) errors[`domain_resolver.${key}`] = error
   }
   return errors
 }

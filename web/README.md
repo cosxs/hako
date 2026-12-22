@@ -40,6 +40,23 @@ pnpm build
 
 `src/router.tsx` 注册路由，`src/components/app-shell.tsx` 提供页面框架。共享组件不导入页面，`lib` 不导入界面组件。Oxlint 检查这两项约束。
 
+### 内核设置
+
+`src/pages/core/index.tsx` 的 `TABS` 统一声明标签、顺序和组件。每个功能目录用 `index.tsx` 作为界面入口，`config.ts` 负责读取表单初值、转换输入和提交原生配置。仅供本页复用的保存与校验逻辑放在 `core/form.ts`。
+
+| 功能 | 相对 `src/pages/core/` 的目录 |
+| --- | --- |
+| 日志 | `log/` |
+| DNS 基础设置和 FakeIP | `dns/` |
+| DNS 服务器列表和编辑弹窗 | `dns/servers/` |
+| DNS 规则、内置规则和编辑弹窗 | `dns/rules/` |
+| NTP | `ntp/` |
+| HTTP 客户端列表和编辑弹窗 | `http-clients/` |
+| sing-box API、面板和监听设置 | `api/` |
+| Clash API 和缓存文件 | `experimental/` |
+
+跨页面的 DNS 选项和标签引用检查分别放在 `src/lib/dns-choices.ts` 和 `src/lib/rule-references.ts`。路由规则页和出站策略页直接使用这些函数，无需导入内核设置页面。
+
 ## 读取与保存
 
 `lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，调用 `config_write` 提交修改。
@@ -48,12 +65,14 @@ pnpm build
 | --- | --- |
 | `native:profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
 | `native:profile:<name>` | 指定配置的同类数据，用于跨配置引用检查 |
-| `native:inbound` | 全部入站，供接管页、活动页、规则集引用检查和本机接管设置共用 |
+| `native:inbound` | 全部入站，供入站配置页、运行状态页、规则集引用检查和本机接管设置共用 |
 | `settings` | Hako 自身的日志清理、测速和路由器接管设置，只接受白名单中的 UCI 选项 |
 
 原生快照包含 `items` 和 `revision`。每项的 `kind` 和 `id` 用于定位，`value` 是内核对象，`extra` 是 Hako 扩展。引用使用原生标签。DNS 服务器、DNS 规则、路由规则、规则集分别管理，不重复出现在基础设置对象中。逻辑规则的 `rules` 保留为嵌套数组。
 
 ### 表单开发
+
+拨号和监听分别在 `components/dial-fields.tsx` 和 `components/listen-fields.tsx` 中编排字段，读写和校验分别放在 `lib/dial.ts` 和 `lib/listen.ts`。两者复用 `sing-box/shared/socket.ts` 的原生类型和 `lib/socket.ts` 的公共校验。`detour` 在拨号中引用出站，在监听中引用入站。
 
 1. 在 `src/sing-box/` 定义原生类型。在表单边界处理未完成的数字输入、单位、请求头行等显示差异。TLS、拨号字段、匹配条件和子规则直接传递对象或数组。
 2. 用 `editItem` 比较初始草稿和当前草稿，将变化合回原始值。未编辑的字段保留原始类型和缺省状态。切换协议时重新构造对应协议的字段。

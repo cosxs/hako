@@ -1,7 +1,7 @@
 import { addressSummary } from '@/lib/address-conditions'
 import { isObject } from '@/lib/client-fields'
 import { CONDITIONS, CONDITION_GROUPS, MATCH_SOURCE, type ConditionOptions } from '@/lib/conditions'
-import { names } from '@/lib/dns-rule-data'
+import { list } from '@/lib/config'
 import { ACTION_FIELDS } from '@/lib/route-actions'
 
 export type MatchRule = Record<string, unknown>
@@ -55,7 +55,7 @@ export function createMatches(groups: string[][], actionKeys: Set<string>) {
         const item = rule[k]
         if (CONDITIONS[k]?.kind === 'map') return `${k} ${addressSummary(item)}`
         if (item === true) return k === 'match_response' ? 'match_response true' : k
-        const text = isObject(item) ? JSON.stringify(item) : names(item).join(', ')
+        const text = isObject(item) ? JSON.stringify(item) : list(item).join(', ')
         return `${k} ${text}${k === 'rule_set' && rule[MATCH_SOURCE] ? '（来源）' : ''}`
       })
     }

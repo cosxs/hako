@@ -17,6 +17,12 @@ function array(v) {
   return type(v) == 'array' ? v : (v == null || v === '' ? [] : [v]);
 }
 
+// An omitted or zero port would make sing-box allocate a temporary port.
+function has_api_listener(v) {
+  return type(v.listen) == 'string' && length(trim(v.listen)) &&
+    type(v.listen_port) == 'int' && v.listen_port >= 1 && v.listen_port <= 65535;
+}
+
 function profile_file(id) {
   if (!valid_name(id)) die('配置标识无效');
   return `${PROFILES}/${id}.json`;
@@ -201,7 +207,7 @@ function seed(uci, owner, doc) {
   return items;
 }
 
-export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, profile_file, load_document,
+export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, profile_file, load_document, has_api_listener,
   ensure_dir, replace_file, array, fingerprint, read_items, save_extras, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new
@@ -215,7 +221,9 @@ function assemble(doc, items, device) {
     const log = entries('log')[0];
     if (log) doc.log = log;
     put(doc, 'inbounds', entries('inbound'));
-    put(doc, 'services', entries('service'));
+    const services = entries('service');
+    if (length(services)) doc.services = services;
+    else delete doc.services;
     for (let key in [ 'cache_file', 'clash_api' ]) {
       const v = entries(key)[0];
       if (v) {

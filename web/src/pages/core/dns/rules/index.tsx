@@ -8,13 +8,13 @@ import { RuleTable } from '@/components/rules/rule-table'
 import { DeleteSectionDialog } from '@/components/section-table'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { loadDnsDefaults, readDnsRows, reorderCustomDnsRows, splitDnsRows, writeDnsRows, type DnsRow } from '@/lib/dns-rule-data'
-import { actionOf, dnsRulesError, matchRows, matchSummary, unhandledFields } from '@/lib/dns-rules'
-import { effectToast, untilApplied } from '@/lib/hako'
 import { applyEdits } from '@/lib/config'
+import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
-import { DnsRuleDefaults } from '@/pages/core/dns-rule-defaults'
-import { DnsRuleDialog, type DnsEditor } from '@/pages/core/dns-rule-dialog'
+import { loadDnsDefaults, readDnsRows, reorderCustomDnsRows, splitDnsRows, writeDnsRows, type DnsRow } from '@/pages/core/dns/rules/config'
+import { DnsRuleDefaults } from '@/pages/core/dns/rules/defaults'
+import { DnsRuleDialog, type DnsEditor } from '@/pages/core/dns/rules/dialog'
+import { actionOf, dnsRulesError, matchRows, matchSummary, unhandledFields } from '@/pages/core/dns/rules/editor'
 
 function matchCell({ rule }: DnsRow, summary: string) {
   const count = matchRows(rule).length + unhandledFields(rule).length

@@ -1,5 +1,5 @@
 import { addItem, applyEdits, editItem, list, mergeDraft, sameValue, text } from '@/lib/config'
-import { durationField } from '@/lib/duration'
+import { durationField, validMinutes } from '@/lib/duration'
 import type { GroupState } from '@/lib/groups'
 import { findOutbound } from '@/lib/outbounds'
 import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
@@ -39,11 +39,6 @@ export function groupFields(section: OutboundItem | null, tag: string) {
 
 export type GroupFields = ReturnType<typeof groupFields>
 type GroupErrors = Partial<Record<keyof GroupFields, string>>
-
-function validMinutes(value: string) {
-  const ns = Number(value) * 60e9
-  return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) && ns >= 1 && ns < 2 ** 63
-}
 
 function validUrl(value: string) {
   return /^https?:\/\/[^/\s?#]+\S*$/i.test(value) && URL.canParse(value)

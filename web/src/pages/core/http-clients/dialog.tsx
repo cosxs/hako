@@ -1,88 +1,28 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { toast } from 'sonner'
 
-import { DialFields, Http2Fields, QuicFields, TlsFields } from '@/components/client-fields'
+import { Http2Fields, QuicFields, TlsFields } from '@/components/client-fields'
+import { DialFields } from '@/components/dial-fields'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
-import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { dialErrors, headerError, tlsErrors, transportErrors, type OptionErrors } from '@/lib/client-fields'
-import { applyEdits, deleteItem, itemsOf, type Item } from '@/lib/config'
-import {
-  httpClientUsers,
-  httpClientValues,
-  saveHttpClient,
-  type HttpClientValues,
-} from '@/lib/http-clients'
-import { dialChoices } from '@/lib/dns'
-import { effectToast, untilApplied } from '@/lib/hako'
+import { headerError, tlsErrors, transportErrors, type OptionErrors } from '@/lib/client-fields'
+import { itemsOf, type Item } from '@/lib/config'
+import { dialErrors } from '@/lib/dial'
+import { dialChoices } from '@/lib/dns-choices'
 import { label, type Profile } from '@/lib/policy'
-
-const HTTP_VERSIONS = { '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }
-
-export function HttpClientsTab({ profile }: { profile: Profile }) {
-  const clients = itemsOf(profile, 'http_client')
-  const canDelete = clients.length > 1
-  const queryClient = useQueryClient()
-  const [opened, setOpened] = useState<{ section: Item<'http_client'> | null } | null>(null)
-  const [deleting, setDeleting] = useState<Item<'http_client'> | null>(null)
-
-  const remove = useMutation({
-    mutationFn: (section: Item<'http_client'>) => untilApplied(() => applyEdits(profile, deleteItem(section))),
-    onSuccess: ({ effect }, section) => {
-      effectToast(`已删除 HTTP 客户端 ${label(section)}`, effect)
-      setDeleting(null)
-      return queryClient.invalidateQueries({ queryKey: ['hako'] })
-    },
-    onError: (error: Error, section) => toast.error(`无法删除 HTTP 客户端 ${label(section)}：${error.message}`),
-  })
-
-  return (
-    <div className="flex w-full max-w-[1120px] flex-col gap-2">
-      <h3 className="px-0.5 text-[13px] font-semibold">HTTP 客户端</h3>
-      <SectionTable
-        label="HTTP 客户端"
-        columns={['名称', 'HTTP 版本', '出站']}
-        sections={clients}
-        cells={(section) => {
-          const values = httpClientValues(section)
-          const version = HTTP_VERSIONS[values.version as keyof typeof HTTP_VERSIONS] ?? values.version
-          return [label(section), version, String(values.dial?.detour || '—')]
-        }}
-        busy={remove.isPending}
-        onOpen={(section) => setOpened({ section })}
-        onDelete={canDelete ? setDeleting : undefined}
-      />
-      {opened && <HttpClientDialog profile={profile} section={opened.section} onOpenChange={(open) => !open && setOpened(null)} />}
-      <DeleteSectionDialog
-        kind="HTTP 客户端"
-        name={deleting ? label(deleting) : ''}
-        users={deleting ? httpClientUsers(profile, deleting) : []}
-        open={canDelete && !!deleting}
-        pending={remove.isPending}
-        onDelete={() => deleting && remove.mutate(deleting)}
-        onOpenChange={(open) => !open && setDeleting(null)}
-      />
-    </div>
-  )
-}
-
-function useSaveSection<T>(save: (values: T) => Promise<void>, done: string, onOpenChange: (open: boolean) => void) {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (values: T) => untilApplied(() => save(values)),
-    onSuccess: ({ effect }) => {
-      effectToast(done, effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-      onOpenChange(false)
-    },
-    onError: (error: Error) => toast.error(`保存失败：${error.message}`),
-  })
-}
+import { useSave } from '@/pages/core/form'
+import { HTTP_VERSIONS, httpClientValues, saveHttpClient, type HttpClientValues } from '@/pages/core/http-clients/config'
 
 type Tab = 'basic' | 'transport' | 'tls' | 'dial'
 
@@ -102,14 +42,14 @@ function clientErrors(value: HttpClientValues, others: string[]) {
   return { first, errors }
 }
 
-function HttpClientDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: Item<'http_client'> | null; onOpenChange: (open: boolean) => void }) {
+export function HttpClientDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: Item<'http_client'> | null; onOpenChange: (open: boolean) => void }) {
   const [profile] = useState(initialProfile)
   const [tab, setTab] = useState<Tab>('basic')
   const others = itemsOf(profile, 'http_client').filter((other) => other !== section).map(label)
-  const save = useSaveSection(
+  const save = useSave(
     (values: HttpClientValues) => saveHttpClient(profile, section, values),
     section ? '已保存 HTTP 客户端' : '已添加 HTTP 客户端',
-    onOpenChange,
+    () => onOpenChange(false),
   )
   const form = useForm({
     defaultValues: httpClientValues(section),

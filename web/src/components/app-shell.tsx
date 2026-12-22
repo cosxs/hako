@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { useEffect } from 'react'
 
 import { Badge } from '@/components/reui/badge'
 import {
@@ -37,6 +38,10 @@ function ServiceStatus() {
 export function AppShell() {
   const { pathname } = useLocation()
   const page = PAGES.find((item) => pathname.startsWith(item.path))
+
+  useEffect(() => {
+    document.title = page ? `${page.label} · Hako` : 'Hako'
+  }, [page])
 
   return (
     <SidebarProvider>

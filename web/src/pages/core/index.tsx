@@ -5,33 +5,39 @@ import { toast } from 'sonner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { profileQuery } from '@/lib/policy'
+import { ApiTab } from '@/pages/core/api'
 import { DnsTab } from '@/pages/core/dns'
-import { ApiTab, ExperimentalTab, LogTab, NtpTab } from '@/pages/core/forms'
+import { ExperimentalTab } from '@/pages/core/experimental'
 import { HttpClientsTab } from '@/pages/core/http-clients'
+import { LogTab } from '@/pages/core/log'
+import { NtpTab } from '@/pages/core/ntp'
 
-const TABS = { log: '日志', dns: 'DNS', ntp: 'NTP', http: 'HTTP 客户端', api: 'sing-box API', experimental: '实验性' }
+const TABS = {
+  log: { label: '日志', component: LogTab },
+  dns: { label: 'DNS', component: DnsTab },
+  ntp: { label: 'NTP', component: NtpTab },
+  http: { label: 'HTTP 客户端', component: HttpClientsTab },
+  api: { label: 'sing-box API', component: ApiTab },
+  experimental: { label: '实验性', component: ExperimentalTab },
+}
 type Tab = keyof typeof TABS
 
-// the core settings of the profile in use, a tab for each object of the
-// sing-box config the router uses, its settings shown at once
 export function CorePage() {
-  const profileResult = useQuery(profileQuery)
-  const profile = profileResult.data
-  const error = profileResult.error?.message
+  const { data: profile, error } = useQuery(profileQuery)
   const [tab, setTab] = useState<Tab>('log')
+  const ActiveTab = TABS[tab].component
 
-  // once for each failure, not again at each refetch failing as well
   useEffect(() => {
-    if (error) toast.error(`读取配置失败：${error}`, { id: 'core-error' })
+    if (error) toast.error(`读取配置失败：${error.message}`, { id: 'core-error' })
   }, [error])
 
   return (
     <div className="flex flex-col gap-5">
       <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)}>
         <TabsList className="max-w-full flex-wrap">
-          {(Object.keys(TABS) as Tab[]).map((key) => (
+          {Object.entries(TABS).map(([key, { label }]) => (
             <TabsTrigger key={key} value={key}>
-              {TABS[key]}
+              {label}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -41,18 +47,8 @@ export function CorePage() {
         <div className="flex w-full max-w-[1120px] flex-col gap-6">
           <Skeleton className="h-36 w-full rounded-lg" />
         </div>
-      ) : tab === 'experimental' ? (
-        <ExperimentalTab profile={profile} />
-      ) : tab === 'log' ? (
-        <LogTab profile={profile} />
-      ) : tab === 'dns' ? (
-        <DnsTab profile={profile} />
-      ) : tab === 'ntp' ? (
-        <NtpTab profile={profile} />
-      ) : tab === 'http' ? (
-        <HttpClientsTab profile={profile} />
       ) : (
-        <ApiTab profile={profile} />
+        <ActiveTab profile={profile} />
       )}
     </div>
   )

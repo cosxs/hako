@@ -1,9 +1,10 @@
-import { CLIENT_FIELD_WIDTH as width, ResolverRows, RouteOptionRows } from '@/components/client-fields'
-import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { RouteOptionRows } from '@/components/client-fields'
+import { ResolverRows } from '@/components/dial-fields'
+import { FieldSection, OPTION_FIELD_WIDTH as width, OptionField, SingBoxDocs } from '@/components/fields'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ClientOptions } from '@/lib/client-fields'
-import { activeDnsServers } from '@/lib/dns'
+import { activeDnsServers } from '@/lib/dns-choices'
 import { label, type Profile } from '@/lib/policy'
 import {
   changeRouteAction, PROTOCOLS, ROUTE_ACTIONS, routeActionErrors, usesRouteOptions,

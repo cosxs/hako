@@ -12,7 +12,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { dnsConfigServerChoices } from '@/lib/dns-rule-data'
+import { dnsConfigServerChoices } from '@/lib/dns-choices'
 import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
 import { routeActionErrors, type RouteActionValues } from '@/lib/route-actions'

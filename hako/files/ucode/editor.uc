@@ -2,7 +2,7 @@
 // manage.uc holds the write lock and commits all affected documents together.
 'use strict';
 import { read_items, save_extras, assemble, array, fingerprint, GROUPS, extension_keys,
-  template_items, load_document, TEMPLATES } from 'hako.native';
+  template_items, load_document, TEMPLATES, has_api_listener } from 'hako.native';
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
 const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'route', 'route_rule', 'rule_set' ];
@@ -326,7 +326,10 @@ function update_references(previous, source, local, endpoints) {
 
 function check_value(kind, item, old) {
   const v = item.value;
-  if (kind == 'service' && v.type != 'api') die('设备服务仅支持 API');
+  if (kind == 'service') {
+    if (v.type != 'api') die('设备服务仅支持 API');
+    if (!has_api_listener(v)) die('请填写监听地址和端口（1–65535）');
+  }
   if (kind in [ 'outbound', 'rule_set', 'http_client', 'dns_server' ] && (!old || old.tag !== v.tag)) {
     if (type(v.tag) != 'string' || !length(trim(v.tag)) || match(v.tag, /[\r\n]/) ||
         (kind == 'outbound' && v.tag == 'GLOBAL')) die('标签无效');
@@ -388,7 +391,7 @@ function change_profile(uci, name, doc, site, data) {
       if (!old) die('配置项已变化，请刷新');
       if (kind == 'route_rule' && old.extra.builtin) die('固定的内置路由规则不可修改');
       if (op.action == 'delete') {
-        if (kind in SINGLE || kind == 'service' || old.extra.builtin) die('内置配置不可删除');
+        if (kind in SINGLE || old.extra.builtin) die('内置配置不可删除');
         if (kind == 'http_client' && length(filter(items, (v) => v.kind == kind)) <= 1)
           die('至少需要保留一个 HTTP 客户端');
         splice(items, at, 1);
