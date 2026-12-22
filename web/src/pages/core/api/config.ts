@@ -1,5 +1,6 @@
 import { isObject } from '@/lib/client-fields'
 import { addItem, applyEdits, deleteItem, editItem, list, text, type Item } from '@/lib/config'
+import { durationField, hoursOption } from '@/lib/duration'
 import { listenErrors, listenOptions, listenValues, type ListenValues } from '@/lib/listen'
 import type { Profile } from '@/lib/policy'
 import type { ConfigValues } from '@/sing-box/config'
@@ -14,10 +15,6 @@ export type ServiceValues = {
   dashboardUrl: string
   dashboardClient: string
   dashboardInterval: string
-}
-
-export function validDuration(input: string) {
-  return /^(\d*|(\d+(ns|us|µs|ms|s|m|h|d))+)$/.test(input.trim())
 }
 
 export function emptyListener(listener: ListenValues) {
@@ -44,12 +41,11 @@ export function serviceValues(item: Item<'service'> | null): ServiceValues {
     dashboardPath: text(dashboard.path),
     dashboardUrl: text(dashboard.download_url),
     dashboardClient: text(dashboard.http_client),
-    dashboardInterval: text(dashboard.update_interval).replace(/^(\d+)h$/, '$1'),
+    dashboardInterval: durationField(text(dashboard.update_interval), 'h'),
   }
 }
 
 function serviceOptions(v: ServiceValues): ConfigValues['service'] {
-  const hours = v.dashboardInterval.trim()
   const origins = v.origins.flatMap(row => row.split(/[\s,]+/)).filter(Boolean)
   return {
     type: 'api',
@@ -62,7 +58,7 @@ function serviceOptions(v: ServiceValues): ConfigValues['service'] {
       path: v.dashboardPath.trim() || undefined,
       download_url: v.dashboardUrl.trim() || undefined,
       http_client: v.dashboardClient || undefined,
-      update_interval: /^\d+$/.test(hours) ? (Number(hours) ? hours + 'h' : undefined) : hours || undefined,
+      update_interval: hoursOption(v.dashboardInterval),
     } : undefined,
   }
 }

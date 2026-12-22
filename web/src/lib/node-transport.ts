@@ -37,7 +37,7 @@ export function nodeTransportErrors(values: NodeValues): OptionErrors {
   return transportErrors(nodeTransportOptions(values), transportVersion(values))
 }
 
-export function httpErrors(values: NodeValues, tlsEnabled: boolean): OptionErrors {
+export function httpErrors(values: NodeValues): OptionErrors {
   const errors: OptionErrors = {}
   const version = httpVersion(values)
   const path = String(values.path ?? '').trim()
@@ -45,11 +45,6 @@ export function httpErrors(values: NodeValues, tlsEnabled: boolean): OptionError
   else if (version !== '1') {
     if (path) errors.path = 'path 仅支持 HTTP/1，请清空或选择自动版本'
     if (hasHost(values)) errors.headers = 'Host 请求头仅支持 HTTP/1，请移除或选择自动版本'
-  }
-  if (!tlsEnabled) {
-    if (version === '3') errors.tls = 'HTTP/3 必须启用 TLS'
-    if (version === '2' && values.disable_version_fallback === true)
-      errors.tls = 'HTTP/2 禁止回退时必须启用 TLS'
   }
   return errors
 }

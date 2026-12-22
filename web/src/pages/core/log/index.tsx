@@ -1,4 +1,4 @@
-import { useForm } from '@tanstack/react-form'
+import { useForm, useStore } from '@tanstack/react-form'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { FieldRow, FieldSection, SaveButton, SwitchRow } from '@/components/fields'
@@ -14,6 +14,7 @@ export function LogTab({ profile }: { profile: Profile }) {
 function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
   const save = useSave((next: LogValues) => saveLog(profile, next), '已保存日志设置')
   const form = useForm({ defaultValues: values, onSubmit: ({ value }) => save.mutate(value) })
+  const disabled = useStore(form.store, state => state.values.disabled)
 
   return (
     <form
@@ -30,22 +31,26 @@ function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
           <form.Field name="disabled">
             {(field) => <SwitchRow id="log-disabled" label="关闭日志" checked={field.state.value} onCheckedChange={field.handleChange} />}
           </form.Field>
-          <form.Field name="level">
-            {(field) => (
-              <FieldRow label="级别" htmlFor="log-level" wide>
-                <ChoiceSelect
-                  id="log-level"
-                  mono
-                  items={Object.fromEntries(LOG_LEVELS.map((level) => [level, level]))}
-                  value={field.state.value}
-                  onChange={field.handleChange}
-                />
-              </FieldRow>
-            )}
-          </form.Field>
-          <form.Field name="timestamp">
-            {(field) => <SwitchRow id="log-timestamp" label="时间戳" checked={field.state.value} onCheckedChange={field.handleChange} />}
-          </form.Field>
+          {!disabled && (
+            <>
+              <form.Field name="level">
+                {(field) => (
+                  <FieldRow label="级别" htmlFor="log-level" wide>
+                    <ChoiceSelect
+                      id="log-level"
+                      mono
+                      items={Object.fromEntries(LOG_LEVELS.map((level) => [level, level]))}
+                      value={field.state.value}
+                      onChange={field.handleChange}
+                    />
+                  </FieldRow>
+                )}
+              </form.Field>
+              <form.Field name="timestamp">
+                {(field) => <SwitchRow id="log-timestamp" label="时间戳" checked={field.state.value} onCheckedChange={field.handleChange} />}
+              </form.Field>
+            </>
+          )}
         </FieldSection>
       </div>
       <SaveButton pending={save.isPending} />

@@ -10,9 +10,10 @@ import {
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { first, itemsOf, type Item } from '@/lib/config'
+import { validHours } from '@/lib/duration'
 import { label, type Profile } from '@/lib/policy'
 import {
-  deleteService, emptyListener, saveService, serviceListenErrors, serviceValues, validDuration, type ServiceValues,
+  deleteService, emptyListener, saveService, serviceListenErrors, serviceValues, type ServiceValues,
 } from '@/pages/core/api/config'
 import { API_INPUT_WIDTH, invalid, URL_PATTERN, useSave } from '@/pages/core/form'
 
@@ -51,7 +52,7 @@ function ApiForm({ profile, section, values }: { profile: Profile; section: Item
         const fail = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message })
         if (value.dashboardUrl.trim() && !URL_PATTERN.test(value.dashboardUrl.trim())) fail('dashboardUrl', '请输入 HTTP 或 HTTPS 地址')
         if (value.dashboardPath.trim() && !value.dashboardPath.trim().startsWith('/')) fail('dashboardPath', '请输入绝对路径')
-        if (!validDuration(value.dashboardInterval)) fail('dashboardInterval', '请输入有效的更新间隔')
+        if (!validHours(value.dashboardInterval)) fail('dashboardInterval', '请填写大于 0 的小时数')
       }),
     },
     onSubmit: ({ value }) => {
@@ -71,6 +72,7 @@ function ApiForm({ profile, section, values }: { profile: Profile; section: Item
           value={field.state.value}
           choices={name === 'dashboardClient' ? clients : undefined}
           unit={name === 'dashboardInterval' ? '小时' : undefined}
+          inputType={name === 'dashboardInterval' ? 'number' : undefined}
           invalid={invalid(field.state.meta)}
           error={field.state.meta.errors[0]?.message}
           onChange={field.handleChange}

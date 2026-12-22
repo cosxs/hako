@@ -1,9 +1,9 @@
-import { revalidateLogic, useForm } from '@tanstack/react-form'
+import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { z } from 'zod'
 
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
 import { label, type Profile } from '@/lib/policy'
-import { experimentalValues, saveExperimental, type ExperimentalValues } from '@/pages/core/experimental/config'
+import { controllerError, experimentalValues, saveExperimental, type ExperimentalValues } from '@/pages/core/experimental/config'
 import { API_INPUT_WIDTH, invalid, URL_PATTERN, useSave } from '@/pages/core/form'
 
 export function ExperimentalTab({ profile }: { profile: Profile }) {
@@ -13,11 +13,11 @@ export function ExperimentalTab({ profile }: { profile: Profile }) {
 
 function ExperimentalForm({ profile, values }: { profile: Profile; values: ExperimentalValues }) {
   const save = useSave((next: ExperimentalValues) => saveExperimental(profile, next), '已保存实验性设置')
-  // the outbound the panel downloads through; none is the default outbound
-  const outbounds: Record<string, string> = Object.fromEntries([
-    ['', '默认出站'],
-    ...profile.outbounds.filter((section) => !section.extra.hidden || section.value.type === 'direct').map((section) => [label(section), label(section)]),
-  ])
+  const outbounds = Object.fromEntries(
+    profile.outbounds
+      .filter((section) => !section.extra.hidden || section.value.type === 'direct')
+      .map((section) => [label(section), label(section)]),
+  )
   const form = useForm({
     defaultValues: values,
     validationLogic: revalidateLogic(),
@@ -36,17 +36,24 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
           cacheId: z.string(),
           storeFakeip: z.boolean(),
           storeDns: z.boolean(),
-          bufferSize: z.string().trim().regex(/^(?:\d+(?: *[kmgtpe]b?| *b)?)?$/i, '请填写字节数或带单位的大小，如 1MB'),
-          flushInterval: z.string().trim().regex(/^(?:0|(?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|s|m|h|d))*)$/, '请填写带单位的时间，如 30s 或 5m'),
+          bufferSize: z.string().trim(),
+          flushInterval: z.string().trim(),
         })
         .superRefine((value, context) => {
-          const fail = (path: string) => context.addIssue({ code: 'custom', path: [path], message: '' })
-          if (value.controller.trim() && !/^(\[[0-9a-fA-F:.]+\]|[0-9.]+|[\w.-]+):\d{1,5}$/.test(value.controller.trim())) fail('controller')
-          if (value.uiUrl.trim() && !URL_PATTERN.test(value.uiUrl.trim())) fail('uiUrl')
+          const error = controllerError(value.controller)
+          if (error) context.addIssue({ code: 'custom', path: ['controller'], message: error })
+          if (value.uiUrl.trim() && !URL_PATTERN.test(value.uiUrl.trim()))
+            context.addIssue({ code: 'custom', path: ['uiUrl'], message: '请输入 HTTP 或 HTTPS 地址' })
+          if (!value.cache) return
+          if (value.bufferSize && !/^\d+(?: *[kmgtpe]b?| *b)?$/i.test(value.bufferSize))
+            context.addIssue({ code: 'custom', path: ['bufferSize'], message: '请填写字节数或带单位的大小，如 1MB' })
+          if (!/^(?:0|(?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|s|m|h|d))*)$/.test(value.flushInterval))
+            context.addIssue({ code: 'custom', path: ['flushInterval'], message: '请填写带单位的时间，如 30s 或 5m' })
         }),
     },
     onSubmit: ({ value }) => save.mutate(value),
   })
+  const cacheEnabled = useStore(form.store, state => state.values.cache)
 
   const option = (name: keyof ExperimentalValues, key: string, width: string, placeholder?: string) => (
     <form.Field name={name}>
@@ -56,7 +63,9 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
           label={key}
           width={width}
           placeholder={placeholder}
+          inputProps={name === 'controller' ? { required: true, autoComplete: 'off', spellCheck: false } : undefined}
           choices={name === 'uiDetour' ? outbounds : undefined}
+          clearLabel={name === 'uiDetour' ? '清空 external_ui_download_detour' : undefined}
           value={field.state.value}
           invalid={invalid(field.state.meta)}
           error={field.state.meta.errors[0]?.message}
@@ -92,12 +101,16 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
         </FieldSection>
         <FieldSection title="缓存文件" action={<SingBoxDocs page="experimental/cache-file" />}>
           {cacheField('cache', 'enabled')}
-          {cacheField('cachePath', 'path', 'cache.db')}
-          {cacheField('cacheId', 'cache_id')}
-          {cacheField('storeFakeip', 'store_fakeip')}
-          {cacheField('storeDns', 'store_dns')}
-          {cacheField('bufferSize', 'buffer_size')}
-          {cacheField('flushInterval', 'flush_interval')}
+          {cacheEnabled && (
+            <>
+              {cacheField('cachePath', 'path', 'cache.db')}
+              {cacheField('cacheId', 'cache_id')}
+              {cacheField('storeFakeip', 'store_fakeip')}
+              {cacheField('storeDns', 'store_dns')}
+              {cacheField('bufferSize', 'buffer_size')}
+              {cacheField('flushInterval', 'flush_interval')}
+            </>
+          )}
         </FieldSection>
       </div>
       <SaveButton pending={save.isPending} />

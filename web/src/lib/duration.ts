@@ -22,3 +22,17 @@ export function durationField(value: string | string[] | undefined, unit: 's' | 
   return ms && Number.isFinite(ms)
     ? (ms / UNITS[unit]).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 15 }) : ''
 }
+
+export function validHours(input: string) {
+  const hours = input.trim()
+  return !hours || (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(hours) && Number.isFinite(Number(hours)) && Number(hours) > 0)
+}
+
+export function hoursOption(input: string, previous?: string) {
+  const hours = input.trim()
+  if (!hours) return undefined
+  // A duration such as 1s has no exact decimal representation in hours.
+  if (previous && hours === durationField(previous, 'h')) return previous
+  if (!validHours(hours)) throw new Error('请填写大于 0 的小时数')
+  return `${hours}h`
+}

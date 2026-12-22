@@ -9,6 +9,7 @@ import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import { validHours } from '@/lib/duration'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { headlessMatches, headlessRulesError } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
@@ -19,7 +20,6 @@ import {
   ruleSets,
   ruleSetValues,
   saveRuleSet,
-  validRuleSetHours,
   type RuleSetValues,
   type SetItem,
 } from '@/lib/rule-sets'
@@ -77,7 +77,7 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
         if (!/^https?:\/\/\S+$/i.test(source) || !URL.canParse(source)) fail('url', '请填写有效的 HTTP 或 HTTPS 地址')
         const initial = value.initial_path.trim()
         if (initial && !absolutePath(initial)) fail('initial_path', '请填写初始规则集文件的绝对路径')
-        if (!validRuleSetHours(value.update_interval)) fail('update_interval', '请填写大于 0 的小时数')
+        if (!validHours(value.update_interval)) fail('update_interval', '请填写大于 0 的小时数')
       } else if (!absolutePath(source)) {
         fail('path', '请填写本地规则集文件的绝对路径')
       }

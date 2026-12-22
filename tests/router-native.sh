@@ -51,6 +51,15 @@ cmp "$file" "$tmp/base-profile"
 cmp "$HAKO_ROOT/sing-box.json" "$tmp/base-site"
 cmp "$tmp/hako" "$tmp/base-index"
 echo 'ok   plugin settings allowlist and atomic rejection of a multi-document edit'
+# The raw device editor must not bypass the Clash API requirement.
+for body in '{}' '{"experimental":{"clash_api":{}}}' '{"experimental":{"clash_api":{"external_controller":"[::1]:65536"}}}'; do
+  arg=$(ucode -e 'print(sprintf("%J", {content: ARGV[0]}))' "$body")
+  if manage site default profile "$arg" >/dev/null; then exit 1; fi
+  grep -q external_controller "$tmp/reply"
+  cmp "$HAKO_ROOT/sing-box.json" "$tmp/base-site"
+  cmp "$tmp/hako" "$tmp/base-index"
+done
+echo 'ok   device JSON requires a valid Clash API listener'
 # Native writes use the same read snapshot, preflight and commit path as rpcd.
 inbound_revision() {
   ucode -e '

@@ -40,7 +40,7 @@ function useRows({ value, onChange, errors }: FieldsProps, nested = false) {
         value={control === 'switch' ? raw === true : Array.isArray(raw) ? raw.join('\n') : String(raw ?? '')}
         inputProps={key === 'bind_interface' ? { autoComplete: 'off', spellCheck: false } : undefined}
         choices={typeof control === 'object' ? control : undefined}
-        clearLabel={key === 'detour' ? '清空 detour' : undefined}
+        clearLabel={key === 'detour' || key === 'domain_resolver' ? `清空 ${key}` : undefined}
         invalid={!!errors?.[path]}
         error={errors?.[path]}
         onChange={change}
@@ -93,7 +93,7 @@ export function DialFields({ outbounds, resolvers, ...props }: FieldsProps & Dia
         <FieldPair>{row('tcp_fast_open', 'switch')}{row('tcp_multi_path', 'switch')}</FieldPair>
         <FieldPair>{row('bind_address_no_port', 'switch')}{row('udp_fragment', 'switch')}</FieldPair>
       </FieldSection>
-      {props.value.domain_resolver != null && (
+      {!!props.value.domain_resolver && (
         <FieldSection title="domain_resolver"><ResolverRows nested {...props} /></FieldSection>
       )}
     </div>

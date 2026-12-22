@@ -1,6 +1,6 @@
 import {
-  byteSize, headerError, headerOptions, headerRows, isObject, multiplexErrors, tlsErrors, tlsOptions,
-  udpOverTcpErrors, type ClientOptions, type OptionErrors,
+  byteSize, headerError, headerOptions, headerRows, isObject, multiplexErrors,
+  udpOverTcpErrors, type OptionErrors,
 } from '@/lib/client-fields'
 import { addItem, applyEdits, editItem, list, mergeDraft, text } from '@/lib/config'
 import { dialErrors, dialValues } from '@/lib/dial'
@@ -9,13 +9,14 @@ import { nestedFields, nodeInput, nodePatch, type NodeField, type NodeValues, ty
 import { httpErrors, httpVersion, NODE_TRANSPORT_FIELDS, nodeTransportErrors } from '@/lib/node-transport'
 import { NODE_PROTOCOLS, label, type OutboundItem, type Profile } from '@/lib/policy'
 import { hopping, QUIC_NODE_FIELDS, QUIC_NODES, quicNodeErrors, usesRealm } from '@/lib/quic-nodes'
+import { QUIC_TLS_GROUPS, tlsErrors, tlsOptions } from '@/lib/tls'
 import { V2RAY_FIELDS, V2RAY_NODES } from '@/lib/v2ray-transport'
 import type { Headers } from '@/sing-box/shared/dial'
 import type { Outbound } from '@/sing-box/config'
 
 export { NODE_PROTOCOLS }
 
-// The mandatory TLS protocols store their options without an enable switch.
+// These protocols always use TLS, independently of any transport settings.
 const TLS_REQUIRED = [...QUIC_NODES, 'anytls', 'naive']
 const MULTIPLEX_TYPES = ['shadowsocks', ...V2RAY_NODES]
 const UOT_TYPES = ['socks', 'shadowsocks', 'naive']
@@ -148,9 +149,16 @@ export const NODE_FIELDS: NodeField[] = [
   field('quic_session_receive_window', (v) => v.type === 'naive' && v.quic === true, { check: size }),
 ]
 
-// a protocol that always uses TLS shows it on
-export function tlsRequired(type: string) {
-  return TLS_REQUIRED.includes(type)
+// Derive HTTP requirements without overwriting the user's optional TLS toggle.
+export function tlsRequired(values: NodeValues) {
+  if (values.type !== 'http') return TLS_REQUIRED.includes(values.type)
+  const version = httpVersion(values)
+  return version === '3' || (version === '2' && values.disable_version_fallback === true)
+}
+
+export function nodeTlsGroups(values: NodeValues) {
+  const quic = QUIC_NODES.includes(values.type) || (values.type === 'http' && httpVersion(values) === '3')
+  return quic ? QUIC_TLS_GROUPS : undefined
 }
 
 export function fieldTab(field: NodeField, values: NodeValues): Tab {
@@ -164,7 +172,7 @@ export function nodeValues(item: OutboundItem | null, type = item?.value.type ??
   const v = item?.value
   const uot = v?.udp_over_tcp
   const tls = { ...v?.tls }
-  if (tlsRequired(type)) tls.enabled = true
+  if (TLS_REQUIRED.includes(type)) tls.enabled = true
   const draft: NodeValues = {
     type,
     tag: item ? label(item) : '',
@@ -217,12 +225,9 @@ export function switchProtocol(previous: NodeValues, type: string, port: string)
   return { ...next, tag: previous.tag, server: previous.server, dial: previous.dial, server_port: port || next.server_port }
 }
 
-export function nodeTlsErrors(tls: ClientOptions): OptionErrors {
-  if (!tls.enabled) return {}
-  const errors = tlsErrors(tls)
-  if (isObject(tls.reality) && tls.reality.enabled && !String(tls.reality.public_key ?? '').trim())
-    errors['reality.public_key'] = '请填写 Reality 公钥'
-  return errors
+export function nodeTlsErrors(draft: NodeValues): OptionErrors {
+  if (!tlsRequired(draft) && !draft.tls.enabled) return {}
+  return tlsErrors(draft.tls, nodeTlsGroups(draft))
 }
 
 const integerFields = new Set([
@@ -257,7 +262,7 @@ export function nodeOptions(draft: NodeValues): Outbound {
     const value = nativeField(draft, field)
     if (value !== undefined) Object.assign(options, nodePatch(options, field, value))
   }
-  if (TLS_TYPES.includes(draft.type) && (tlsRequired(draft.type) || draft.tls.enabled)) {
+  if (TLS_TYPES.includes(draft.type) && (tlsRequired(draft) || draft.tls.enabled)) {
     options.tls = { ...tlsOptions(draft.tls), enabled: true }
   }
   if (uot(draft)) options.udp_over_tcp = { enabled: true, version: Number(draft.udp_over_tcp.version ?? 2) }
@@ -310,11 +315,11 @@ export function nodeErrors(draft: NodeValues, taken: string[], subscribed?: Read
   }
   if (type === 'naive' && draft.quic && !['cubic', 'bbr', 'bbr2', 'reno'].includes(text(draft.quic_congestion_control)))
     errors.quic_congestion_control = '请选择有效值'
-  if (TLS_TYPES.includes(type) && Object.keys(nodeTlsErrors(draft.tls)).length) errors.tls = '请检查 TLS 字段'
+  if (TLS_TYPES.includes(type) && Object.keys(nodeTlsErrors(draft)).length) errors.tls = '请检查 TLS 字段'
   if (Object.keys(dialErrors(draft.dial)).length) errors.dial = '请检查拨号字段'
   if (uot(draft) && Object.keys(udpOverTcpErrors(draft.udp_over_tcp)).length) errors.udp_over_tcp = '请检查 UDP over TCP'
   if (multiplexOn(draft) && Object.keys(multiplexErrors(draft.multiplex)).length) errors.multiplex = '请检查多路复用'
-  if (type === 'http') Object.assign(errors, httpErrors(draft, draft.tls.enabled === true))
+  if (type === 'http') Object.assign(errors, httpErrors(draft))
   if (QUIC_NODES.includes(type)) Object.assign(errors, quicNodeErrors(draft))
   if (type === 'http' || QUIC_NODES.includes(type)) Object.assign(errors, nodeTransportErrors(draft))
   return errors

@@ -72,7 +72,9 @@ pnpm build
 
 ### 表单开发
 
-拨号和监听分别在 `components/dial-fields.tsx` 和 `components/listen-fields.tsx` 中编排字段，读写和校验分别放在 `lib/dial.ts` 和 `lib/listen.ts`。两者复用 `sing-box/shared/socket.ts` 的原生类型和 `lib/socket.ts` 的公共校验。`detour` 在拨号中引用出站，在监听中引用入站。
+拨号和监听分别在 `components/dial-fields.tsx` 和 `components/listen-fields.tsx` 中编排字段，读写和校验分别放在 `lib/dial.ts` 和 `lib/listen.ts`。两者复用 `sing-box/shared/socket.ts` 的原生类型和 `lib/socket.ts` 的公共校验。`detour` 在拨号中引用出站，在监听中引用入站。`ListenFields` 的 `hiddenFields` 可按字段名隐藏控件，默认展示全部参数。隐藏字段仍保留在草稿和原生配置中。
+
+`components/tls/` 分别维护 TLS 基础设置、连接、服务器证书、客户端证书、ECH、uTLS 和 Reality。`TlsFields` 与 `TlsFieldsRow` 接受相同的 `groups` 和 `required` 参数。基础设置始终展示，业务模块可通过 `groups` 隐藏其他分组。需要 TLS 时传入 `required`，使开关保持开启且不可操作。`groups` 只影响展示和可见字段的校验。生成原生 TLS 配置时不传分组信息，切换版本不会因分组隐藏而删除已填写的字段。
 
 1. 在 `src/sing-box/` 定义原生类型。在表单边界处理未完成的数字输入、单位、请求头行等显示差异。TLS、拨号字段、匹配条件和子规则直接传递对象或数组。
 2. 用 `editItem` 比较初始草稿和当前草稿，将变化合回原始值。未编辑的字段保留原始类型和缺省状态。切换协议时重新构造对应协议的字段。

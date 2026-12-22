@@ -7,7 +7,7 @@ import { readfile, writefile, unlink, stat, access } from 'fs';
 import { current_profile, valid_name, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
   load_document, read_items, save_extras, seed, set_profile, fingerprint } from 'hako.native';
-import { change_profile, change_settings, change_inbounds } from 'hako.editor';
+import { change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
 import { tun_route } from 'hako.config';
 
 const action = ARGV[0], name = ARGV[1], id = ARGV[2], work = ARGV[3];
@@ -167,6 +167,7 @@ function main() {
       if (key != 'auto_detect_interface') die('设备路由只支持 auto_detect_interface');
     for (let key in keys(next.experimental ?? {}))
       if (!(key in [ 'clash_api', 'cache_file' ])) die('设备不管理 ' + key);
+    check_clash_controller(next.experimental?.clash_api?.external_controller);
     if (length(filter(next.services ?? [], (s) => s.type != 'api'))) die('设备服务仅支持 API');
     const current = read_items(uci, '@device', load_document(DEVICE_FILE));
     const local = read_items(uci, '@device', next);

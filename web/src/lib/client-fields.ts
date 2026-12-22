@@ -85,19 +85,6 @@ export function transportKeys(version: string) {
   return version === '3' ? [...HTTP2_KEYS, ...QUIC_KEYS] : HTTP2_KEYS
 }
 
-// Only normalize list rows owned by the TLS controls, never arbitrary nested JSON.
-export function tlsOptions(options: ClientOptions) {
-  const next = { ...options }
-  for (const key of ['alpn', 'cipher_suites', 'curve_preferences', 'certificate_sha256', 'certificate_public_key_sha256']) {
-    const value = next[key]
-    if (!Array.isArray(value)) continue
-    const items = value.map(v => typeof v === 'string' ? v.trim() : v).filter(v => v !== '')
-    if (items.length) next[key] = items
-    else delete next[key]
-  }
-  return Object.keys(next).length ? next : undefined
-}
-
 export function transportOptions(options: ClientOptions, version: string) {
   const result: ClientOptions = {}
   for (const key of transportKeys(version)) {
@@ -131,15 +118,6 @@ export function transportErrors(options: ClientOptions, version: string): Option
     if (key === 'initial_packet_size' && version !== '3') continue
     const value = String(options[key] ?? '').trim()
     if (value && (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)))) errors[key] = '请填写非负整数'
-  }
-  return errors
-}
-
-export function tlsErrors(options: ClientOptions): OptionErrors {
-  const errors: OptionErrors = {}
-  validateDurations(options, ['handshake_timeout', 'fragment_fallback_delay'], errors)
-  if (options.min_version && options.max_version && Number(options.max_version) < Number(options.min_version)) {
-    errors.max_version = '最高版本不能低于最低版本'
   }
   return errors
 }

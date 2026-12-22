@@ -324,8 +324,34 @@ function update_references(previous, source, local, endpoints) {
   dial(endpoints);
 }
 
+// Both device JSON and visual edits must keep Hako's control endpoint usable.
+function check_clash_controller(address) {
+  if (type(address) != 'string' || !length(trim(address)))
+    die('external_controller 必填，请填写 Clash API 监听地址');
+  const colon = rindex(address, ':');
+  if (colon < 1) die('external_controller 请填写地址和端口，如 127.0.0.1:9090');
+  const host = substr(address, 0, colon);
+  const port = substr(address, colon + 1);
+  if (!match(port, /^[0-9]{1,5}$/) || +port < 1 || +port > 65535)
+    die('external_controller 端口范围为 1–65535');
+  if (index(host, ':') >= 0 || substr(host, 0, 1) == '[') {
+    const ipv6 = match(host, /^\[([0-9a-fA-F:.]+)\]$/);
+    if (!ipv6 || length(iptoarr(ipv6[1])) != 16)
+      die('external_controller 请填写有效的 IPv6 地址并加方括号，如 [::1]:9090');
+  } else if (match(host, /^[0-9.]+$/)) {
+    if (length(iptoarr(host)) != 4) die('external_controller 请填写有效的 IPv4 地址');
+  } else {
+    const name = replace(host, /\.$/, '');
+    if (length(name) > 253 || !length(name)) die('external_controller 主机名无效');
+    for (let label in split(name, '.'))
+      if (!match(label, /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/))
+        die('external_controller 请填写有效的 IP 地址或主机名');
+  }
+}
+
 function check_value(kind, item, old) {
   const v = item.value;
+  if (kind == 'clash_api') check_clash_controller(v.external_controller);
   if (kind == 'service') {
     if (v.type != 'api') die('设备服务仅支持 API');
     if (!has_api_listener(v)) die('请填写监听地址和端口（1–65535）');
@@ -430,4 +456,4 @@ function change_profile(uci, name, doc, site, data) {
   return { profileChanged, deviceChanged, previous, subscriptions, source };
 }
 
-export { inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile };
+export { inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

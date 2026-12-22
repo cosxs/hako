@@ -19,7 +19,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 | 字段 | 生成器 | 界面 | 说明 |
 | --- | --- | --- | --- |
-| `disabled` | 支持 | 内核设置 › 日志 | |
+| `disabled` | 支持 | 内核设置 › 日志 | 关闭日志时隐藏级别和时间戳，保存时保留原值。 |
 | `level` | 支持 | 内核设置 › 日志 | |
 | `timestamp` | 支持 | 内核设置 › 日志 | |
 | `output` | 支持 | 不做 | 内核日志由 Hako 写入 `/var/log/hako/core.log`，运行日志页读取和按天轮转都依赖它；设了 `output` 之后 sing-box 不再输出到控制台 |
@@ -32,7 +32,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | --- | --- | --- |
 | `final`、`strategy`、`optimistic`、`optimistic.timeout`、`timeout`、`reverse_mapping`、`client_subnet` | 已实现 | 内核设置 › DNS。默认开启 `optimistic`。开启时显示 `optimistic.timeout`，默认 `3d`，与查询超时 `timeout`（默认 `10s`）分别设置。新模板只预置 `local` 和 `fakeip`，省略 `final` 时使用第一台服务器 `local`。 |
 | `disable_cache`、`disable_expire`、`cache_capacity` | 已实现 | 关闭 `optimistic` 后显示。开启时保存会清除这三项。 |
-| DNS 服务器：`udp`、`tcp`、`tls`、`quic`、`https`、`h3`、`local`、`fakeip` | 已实现 | 内核设置 › DNS。七种可编辑类型和 NTP 共用拨号字段弹窗。`local` 支持 `prefer_go` 和 `neighbor_domain`。UDP 和 TCP 的默认端口为 `53`，TLS 和 QUIC 为 `853`，HTTPS 和 HTTP/3 为 `443`，后两者的默认路径为 `/dns-query`，请求头复用 HTTP 客户端的列表输入。四种加密类型均提供 TLS 弹窗，隐藏顶层 `enabled`。`fakeip` 仅在独立卡片中管理，可配置 `tag`、`inet4_range` 和 `inet6_range`。IPv4 前缀长度最多为 30，IPv6 最多为 126，至少配置一个地址段。 |
+| DNS 服务器：`udp`、`tcp`、`tls`、`quic`、`https`、`h3`、`local`、`fakeip` | 已实现 | 内核设置 › DNS。七种可编辑类型和 NTP 共用拨号字段弹窗。`local` 支持 `prefer_go` 和 `neighbor_domain`。UDP 和 TCP 的默认端口为 `53`，TLS 和 QUIC 为 `853`，HTTPS 和 HTTP/3 为 `443`，后两者的默认路径为 `/dns-query`，请求头复用 HTTP 客户端的列表输入。四种加密类型的 TLS 弹窗均显示已开启且不可关闭的 `enabled`。`fakeip` 仅在独立卡片中管理，可配置 `tag`、`inet4_range` 和 `inet6_range`。IPv4 前缀长度最多为 30，IPv6 最多为 126，至少配置一个地址段。 |
 | DNS 服务器：`dhcp`、`hosts`、`resolved`、`tailscale` 等其他类型 | 未实现 | 暂无专用表单，原生 JSON 中的服务器由内核检查。 |
 | 默认 DNS 分流 | 已实现 | HTTPS 和 SVCB 返回 `NOTIMP`，A 和 AAAA 返回 FakeIP，其他查询由 `dns.final` 决定。模板不预设 `evaluate` 和路由 `resolve`。 |
 | DNS 规则 | 已实现 | 内核设置 › DNS。主表仅展示自定义规则，支持普通规则和逻辑规则、复制、搜索、启停及拖动排序。条件编辑器与路由共用，可按指定接口或默认接口的地址匹配。`dns_server_address` 和 `dns_search_domain` 按已启用的本地 DNS 服务器标签分组。支持六种 DNS 动作，检查服务器、规则集和预查询响应依赖。`rcode` 和 `response_rcode` 支持名称和十进制数值。`preferred_by` 仅列出已启用的 `local` 服务器。未提供控件的导入字段原样保留。 |
@@ -114,8 +114,8 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | `tag`、`version`、`disable_version_fallback`、`headers`、出站（拨号字段 `detour`） | 已实现 | |
-| HTTP/2 与 QUIC 字段 | 已实现 | HTTP/2 使用 5 个共享字段，HTTP/3 在 QUIC 页增加初始包长和路径 MTU 发现开关 |
-| 客户端 TLS 与拨号字段 | 已实现 | 使用通用字段表单。出站和 DNS 服务器按标签选择 |
+| HTTP/2 与 QUIC 字段 | 已实现 | 「基本」左侧为 HTTP 客户端，HTTP/3 时在其下方展示 QUIC。右侧在 HTTP/2 和 HTTP/3 时展示 5 个共享字段，HTTP/1.1 时留空。 |
+| 客户端 TLS 与拨号字段 | 已实现 | TLS 页保留原生 `enabled` 开关，默认关闭，其他字段可直接编辑。未配置参数或仅有 `enabled: false` 时，保存时省略 `tls` 对象。ECH、uTLS 和 Reality 开启后才显示详情。uTLS 的 `fingerprint` 默认为 `chrome`，开启 Reality 时锁定开启 uTLS。HTTP/3 隐藏 uTLS 和 Reality，保留其配置。出站和 DNS 服务器按标签选择。 |
 
 ### 1.11 服务 [`services`](https://sing-box.sagernet.org/zh/configuration/service/)
 
@@ -123,7 +123,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `api`：监听、端口、密钥、允许的来源、允许私有网络、面板 | 已实现 | 内核设置 › sing-box API。表单不预填。监听地址和端口均填写后生成服务，清空两项后保存并确认删除。面板开关对应 `dashboard.enabled`。右侧「监听字段」直接展示 `listen` 和 `listen_port`，其余字段从「高级配置」打开弹窗。Mixed、TProxy 在独立标签页展示全部监听字段。 |
+| `api`：监听、端口、密钥、允许的来源、允许私有网络、面板 | 已实现 | 内核设置 › sing-box API。表单不预填。监听地址和端口均填写后生成服务，清空两项后保存并确认删除。面板开关对应 `dashboard.enabled`。`update_interval` 按小时显示，支持小数。右侧「监听字段」直接展示 `listen` 和 `listen_port`，其余字段从「高级配置」打开弹窗。Mixed、TProxy 在独立标签页展示全部监听字段。 |
 | `api` 的 TLS 字段和更多字段 JSON | 部分实现 | 可以通过本机 JSON 配置，界面保存时原样保留 |
 | 其他服务（DERP、resolved、ssm-api 等） | 未实现 | |
 
@@ -133,9 +133,9 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `cache_file`：`enabled`、`path`、`cache_id`、`store_fakeip`、`store_dns` | 已实现 | 内核设置 › 实验性 |
+| `cache_file`：`enabled`、`path`、`cache_id`、`store_fakeip`、`store_dns` | 已实现 | 内核设置 › 实验性。关闭时隐藏其他缓存参数，保留已保存的值。 |
 | `cache_file` 的 `buffer_size`、`flush_interval` | 已实现 | sing-box 1.15 起可用。留空时由内核使用默认值（1MB、禁用定时刷盘） |
-| `clash_api`：监听地址、密钥、面板目录、下载地址、下载出站、允许私有网络 | 已实现 | 内核设置 › 实验性 |
+| `clash_api`：监听地址、密钥、面板目录、下载地址、下载出站、允许私有网络 | 已实现 | 内核设置 › 实验性。Hako 要求填写 `external_controller`，默认 `127.0.0.1:9090`。表单与本机 JSON 保存时校验 IPv4、带方括号的 IPv6 或主机名，端口范围为 1–65535。`secret` 可留空。 |
 | `clash_api`：`default_mode` | 已实现 | 默认值为 Rule，内核设置中隐藏。运行时切换出站模式使用 `main.mode` |
 | `clash_api`：`access_control_allow_origin` | 已实现 | 内核设置 › 实验性，逐行添加或移除来源，留空时使用内核默认值 |
 | `v2ray_api` | 未实现 | |

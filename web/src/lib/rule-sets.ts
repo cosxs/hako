@@ -1,6 +1,6 @@
 import { ruleSets } from '@/lib/conditions'
 import { addItem, applyEdits, deleteItem, editItem, itemsOf, list, type Item } from '@/lib/config'
-import { durationField } from '@/lib/duration'
+import { durationField, hoursOption } from '@/lib/duration'
 import { headlessRulesError, headlessSummary, readHeadlessRules } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
 import type { MatchRule } from '@/lib/rule-matches'
@@ -16,19 +16,6 @@ export const RULE_SET_TYPES = { remote: '远程', local: '本地', inline: '内�
 type RuleSetType = keyof typeof RULE_SET_TYPES
 export const RULE_SET_FORMATS = { '': '自动识别', binary: 'binary', source: 'source' }
 const DEFAULT_RULE_SET_HOURS = '24'
-
-export function validRuleSetHours(input: string) {
-  const hours = input.trim()
-  return !hours || (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(hours) && Number.isFinite(Number(hours)) && Number(hours) > 0)
-}
-
-function ruleSetInterval(input: string, previous?: string) {
-  const hours = input.trim() || DEFAULT_RULE_SET_HOURS
-  // Preserve the exact duration when an existing interval is a repeating fraction of an hour.
-  if (typeof previous === 'string' && hours === durationField(previous, 'h')) return previous
-  if (!validRuleSetHours(hours)) throw new Error('请填写大于 0 的小时数')
-  return `${hours}h`
-}
 
 export function ruleSetType(set: SetItem): RuleSetType {
   return set.value.type ?? 'inline'
@@ -114,7 +101,8 @@ function ruleSetOptions(v: RuleSetValues, original?: RuleSet): RuleSet {
   if (v.type === 'local') return { ...base, format, path: v.path.trim() }
   return {
     ...base, format, url: v.url.trim(), initial_path: v.initial_path.trim() || undefined,
-    http_client: v.http_client || undefined, update_interval: ruleSetInterval(v.update_interval, original?.update_interval),
+    http_client: v.http_client || undefined,
+    update_interval: hoursOption(v.update_interval.trim() || DEFAULT_RULE_SET_HOURS, original?.update_interval),
   }
 }
 

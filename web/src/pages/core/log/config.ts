@@ -11,5 +11,7 @@ export function logValues(profile: Profile): LogValues {
 }
 
 export function saveLog(profile: Profile, values: LogValues) {
-  return applyEdits(profile, singletonEdit(profile, 'log', logValues(profile), values))
+  const current = logValues(profile)
+  const next = values.disabled ? { ...current, disabled: true } : values
+  return applyEdits(profile, singletonEdit(profile, 'log', current, next))
 }

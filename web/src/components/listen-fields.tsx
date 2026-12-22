@@ -4,6 +4,17 @@ import { FieldPair, FieldSection, OptionField, SingBoxDocs } from '@/components/
 import { FieldsDialogRow } from '@/components/fields-dialog'
 import { advancedListenErrors, type ListenErrors, type ListenValues, type TimeoutFormat } from '@/lib/listen'
 
+type ListenKey = keyof ListenValues
+const BASIC: ListenKey[] = ['listen', 'listen_port']
+const ADVANCED: ListenKey[] = [
+  'detour', 'bind_interface',
+  'routing_mark', 'netns',
+  'reuse_addr', 'disable_tcp_keep_alive',
+  'tcp_keep_alive', 'tcp_keep_alive_interval',
+  'tcp_fast_open', 'tcp_multi_path',
+  'udp_fragment', 'udp_timeout',
+]
+
 type ListenFieldsProps = {
   value: ListenValues
   onChange: (value: ListenValues) => void
@@ -11,10 +22,12 @@ type ListenFieldsProps = {
   timeoutFormat?: TimeoutFormat
 }
 
-function useRows({ value, onChange, errors, timeoutFormat }: ListenFieldsProps) {
+type RowsProps = ListenFieldsProps & { keys: ListenKey[] }
+
+function ListenRows({ keys, value, onChange, errors, timeoutFormat }: RowsProps) {
   const id = useId()
 
-  return function row(key: keyof ListenValues) {
+  function row(key: ListenKey) {
     const error = errors?.[key]
     const seconds = key === 'udp_timeout' && timeoutFormat === 'seconds'
     return (
@@ -31,44 +44,48 @@ function useRows({ value, onChange, errors, timeoutFormat }: ListenFieldsProps) 
       />
     )
   }
+
+  const rows = []
+  for (let i = 0; i < keys.length; i += 2) {
+    rows.push(<FieldPair key={keys[i]}>{row(keys[i])}{keys[i + 1] && row(keys[i + 1])}</FieldPair>)
+  }
+  return rows
 }
 
-function AdvancedListenRows(props: ListenFieldsProps) {
-  const row = useRows(props)
-  return (
-    <>
-      <FieldPair>{row('detour')}{row('bind_interface')}</FieldPair>
-      <FieldPair>{row('routing_mark')}{row('netns')}</FieldPair>
-      <FieldPair>{row('reuse_addr')}{row('disable_tcp_keep_alive')}</FieldPair>
-      <FieldPair>{row('tcp_keep_alive')}{row('tcp_keep_alive_interval')}</FieldPair>
-      <FieldPair>{row('tcp_fast_open')}{row('tcp_multi_path')}</FieldPair>
-      <FieldPair>{row('udp_fragment')}{row('udp_timeout')}</FieldPair>
-    </>
-  )
-}
-
-function ListenFieldsRow({ value, onChange, errors, timeoutFormat }: ListenFieldsProps) {
+function ListenFieldsRow({ keys, value, onChange, errors, timeoutFormat }: RowsProps) {
   const id = useId()
-  const invalid = Object.keys(errors ?? {}).some(key => key !== 'listen' && key !== 'listen_port')
+  const invalid = keys.some(key => errors?.[key])
+  function validate(draft: ListenValues) {
+    const issues = advancedListenErrors(draft, timeoutFormat)
+    const visible: ListenErrors = {}
+    for (const key of keys) if (issues[key]) visible[key] = issues[key]
+    return visible
+  }
   return (
-    <FieldsDialogRow id={id} label="高级配置" value={value} onChange={onChange} invalid={invalid}
-      validate={(draft) => advancedListenErrors(draft, timeoutFormat)}>
+    <FieldsDialogRow id={id} label="高级配置" value={value} onChange={onChange} invalid={invalid} validate={validate}>
       {(fields) => (
         <FieldSection title="监听字段" action={<SingBoxDocs page="shared/listen" />}>
-          <AdvancedListenRows {...fields} timeoutFormat={timeoutFormat} />
+          <ListenRows {...fields} keys={keys} timeoutFormat={timeoutFormat} />
         </FieldSection>
       )}
     </FieldsDialogRow>
   )
 }
 
-export function ListenFields({ advanced = 'inline', ...props }: ListenFieldsProps & { advanced?: 'inline' | 'dialog' }) {
-  const row = useRows(props)
+type ListenSectionProps = ListenFieldsProps & {
+  advanced?: 'inline' | 'dialog'
+  hiddenFields?: readonly ListenKey[]
+}
+
+export function ListenFields({ advanced = 'inline', hiddenFields = [], ...props }: ListenSectionProps) {
+  const basic = BASIC.filter(key => !hiddenFields.includes(key))
+  const extra = ADVANCED.filter(key => !hiddenFields.includes(key))
+  if (!basic.length && !extra.length) return null
   return (
     <div className="@container">
       <FieldSection title="监听字段" action={<SingBoxDocs page="shared/listen" />}>
-        <FieldPair>{row('listen')}{row('listen_port')}</FieldPair>
-        {advanced === 'dialog' ? <ListenFieldsRow {...props} /> : <AdvancedListenRows {...props} />}
+        <ListenRows {...props} keys={advanced === 'dialog' ? basic : [...basic, ...extra]} />
+        {advanced === 'dialog' && extra.length > 0 && <ListenFieldsRow {...props} keys={extra} />}
       </FieldSection>
     </div>
   )

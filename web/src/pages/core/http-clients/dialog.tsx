@@ -1,9 +1,10 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useState } from 'react'
 
-import { Http2Fields, QuicFields, TlsFields } from '@/components/client-fields'
+import { Http2Fields, QuicSection } from '@/components/client-fields'
 import { DialFields } from '@/components/dial-fields'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { TlsFields } from '@/components/tls'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,26 +17,27 @@ import {
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { headerError, tlsErrors, transportErrors, type OptionErrors } from '@/lib/client-fields'
+import { headerError, transportErrors, type OptionErrors } from '@/lib/client-fields'
 import { itemsOf, type Item } from '@/lib/config'
 import { dialErrors } from '@/lib/dial'
 import { dialChoices } from '@/lib/dns-choices'
 import { label, type Profile } from '@/lib/policy'
+import { tlsErrors } from '@/lib/tls'
 import { useSave } from '@/pages/core/form'
-import { HTTP_VERSIONS, httpClientValues, saveHttpClient, type HttpClientValues } from '@/pages/core/http-clients/config'
+import { HTTP_VERSIONS, httpClientTlsGroups, httpClientValues, saveHttpClient, type HttpClientValues } from '@/pages/core/http-clients/config'
 
-type Tab = 'basic' | 'transport' | 'tls' | 'dial'
+const tabs = [['basic', '基本'], ['tls', 'TLS'], ['dial', '拨号字段']] as const
+type Tab = typeof tabs[number][0]
 
 function clientErrors(value: HttpClientValues, others: string[]) {
-  const basic: OptionErrors = {}
+  const basic = transportErrors(value.transport, value.version)
   if (!value.tag.trim()) basic.tag = '请填写名称'
   else if (others.includes(value.tag.trim())) basic.tag = '已有同名的 HTTP 客户端'
   const headers = headerError(value.headers)
   if (headers) basic.headers = headers
   const errors: Record<Tab, OptionErrors> = {
     basic,
-    transport: transportErrors(value.transport, value.version),
-    tls: tlsErrors(value.tls),
+    tls: tlsErrors(value.tls, httpClientTlsGroups(value.version)),
     dial: dialErrors(value.dial),
   }
   const first = (Object.keys(errors) as Tab[]).find((tab) => Object.keys(errors[tab]).length)
@@ -61,10 +63,11 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
   const values = useStore(form.store, (state) => state.values)
   const submitted = useStore(form.store, (state) => state.submissionAttempts > 0)
   const errors = submitted ? clientErrors(values, others).errors : undefined
-  const transport = values.version === '3' ? 'QUIC' : 'HTTP/2'
-  const tabs: [Tab, string][] = [['basic', '基本']]
-  if (values.version !== '1') tabs.push(['transport', transport])
-  tabs.push(['tls', 'TLS'], ['dial', '拨号字段'])
+  const transport = {
+    value: values.transport,
+    errors: errors?.basic,
+    onChange: (next: HttpClientValues['transport']) => form.setFieldValue('transport', next),
+  }
 
   const basic = (name: 'tag' | 'version' | 'noFallback' | 'headers', key: string) => (
     <form.Field name={name}>
@@ -90,13 +93,13 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
       value, errors: errors?.[name],
       onChange: (next: typeof value) => form.setFieldValue(name, next),
     }
-    if (name === 'tls') return <TlsFields {...props} />
+    if (name === 'tls') return <TlsFields {...props} groups={httpClientTlsGroups(values.version)} />
     return <DialFields {...props} {...dialChoices(profile)} />
   }
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(38rem,calc(100dvh-2rem))] w-[min(960px,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
+      <DialogContent className="flex h-[min(39rem,calc(100dvh-2rem))] w-[min(960px,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
         <form
           noValidate
           className="flex min-h-0 flex-1 flex-col"
@@ -121,20 +124,18 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
           </DialogHeader>
           <div key={tab} className="@container min-h-0 flex-1 overflow-y-auto px-6 py-5">
             {tab === 'basic' && (
-              <FieldSection title="HTTP 客户端" action={<SingBoxDocs page="shared/http-client" />}>
-                {basic('tag', 'tag')}
-                {basic('version', 'version')}
-                {basic('noFallback', 'disable_version_fallback')}
-                {basic('headers', 'headers')}
-              </FieldSection>
-            )}
-            {tab === 'transport' && (
-              <form.Field name="transport">
-                {(field) => {
-                  const Fields = values.version === '3' ? QuicFields : Http2Fields
-                  return <Fields value={field.state.value} onChange={field.handleChange} errors={errors?.transport} />
-                }}
-              </form.Field>
+              <div className="grid items-start gap-5 @min-[44rem]:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-5">
+                  <FieldSection title="HTTP 客户端" action={<SingBoxDocs page="shared/http-client" />}>
+                    {basic('tag', 'tag')}
+                    {basic('version', 'version')}
+                    {basic('noFallback', 'disable_version_fallback')}
+                    {basic('headers', 'headers')}
+                  </FieldSection>
+                  {values.version === '3' && <QuicSection {...transport} />}
+                </div>
+                {values.version !== '1' && <Http2Fields {...transport} />}
+              </div>
             )}
             {(tab === 'tls' || tab === 'dial') && fields(tab)}
           </div>

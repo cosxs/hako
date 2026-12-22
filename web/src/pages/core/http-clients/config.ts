@@ -1,10 +1,15 @@
-import { headerOptions, headerRows, tlsOptions, transportKeys, transportOptions, type ClientOptions } from '@/lib/client-fields'
-import { addItem, applyEdits, editItem, first, itemsOf, type Item } from '@/lib/config'
+import { headerOptions, headerRows, transportKeys, transportOptions, type ClientOptions } from '@/lib/client-fields'
+import { addItem, applyEdits, editItem, first, itemsOf, sameValue, type Item } from '@/lib/config'
 import { dialValues } from '@/lib/dial'
 import { label, type Profile } from '@/lib/policy'
+import { QUIC_TLS_GROUPS, tlsOptions } from '@/lib/tls'
 import type { ConfigValues } from '@/sing-box/config'
 
 export const HTTP_VERSIONS = { '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }
+
+export function httpClientTlsGroups(version: string) {
+  return version === '3' ? QUIC_TLS_GROUPS : undefined
+}
 
 export type HttpClientValues = {
   tag: string
@@ -45,9 +50,12 @@ function httpClientOptions(v: HttpClientValues): ConfigValues['http_client'] {
 
 export function saveHttpClient(profile: Profile, item: Item<'http_client'> | null, v: HttpClientValues) {
   const next = httpClientOptions(v)
-  return applyEdits(profile, item
-    ? editItem(item, httpClientOptions(httpClientValues(item)), next)
-    : addItem('http_client', next))
+  // The default switch alone is not a TLS override. Keep other options even when it is off.
+  if (sameValue(next.tls, { enabled: false })) delete next.tls
+  if (!item) return applyEdits(profile, addItem('http_client', next))
+  const before = httpClientOptions(httpClientValues(item))
+  if (sameValue(item.value.tls, {})) before.tls = {}
+  return applyEdits(profile, editItem(item, before, next))
 }
 
 export function httpClientUsers(profile: Profile, client: Item<'http_client'>) {

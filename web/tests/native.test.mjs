@@ -19,6 +19,8 @@ const ntpConfig = await import('@/pages/core/ntp/config')
 const api = await import('@/pages/core/api/config')
 const { listenValues, listenOptions, listenErrors, advancedListenErrors } = await import('@/lib/listen')
 const { dialValues, dialErrors, resolverTag } = await import('@/lib/dial')
+const { changeOption } = await import('@/lib/client-fields')
+const { tlsErrors, tlsOptions } = await import('@/lib/tls')
 const experimental = await import('@/pages/core/experimental/config')
 const dns = await import('@/pages/core/dns/config')
 const dnsRules = await import('@/pages/core/dns/rules/config')
@@ -114,6 +116,111 @@ test('native node options keep nested values, flags and numeric types separate',
   assert.equal(nodes.nodeOptions(ss).multiplex, undefined)
 })
 
+test('uTLS defaults to chrome only when enabled and Reality leaves manual choices intact', () => {
+  assert.equal(tlsOptions({}), undefined)
+  assert.deepEqual(tlsOptions({ utls: { enabled: true } }).utls, { enabled: true, fingerprint: 'chrome' })
+  const optional = { utls: { enabled: false, fingerprint: 'firefox', custom: 1 }, reality: { enabled: false } }
+  assert.deepEqual(tlsOptions(optional), optional)
+  assert.deepEqual(tlsErrors(optional), {})
+  const draft = { ...optional, reality: { enabled: true } }
+  assert(tlsErrors(draft)['reality.public_key'])
+  assert.deepEqual(tlsOptions(draft).utls, { enabled: true, fingerprint: 'firefox', custom: 1 })
+  assert.equal(optional.utls.enabled, false)
+  assert.deepEqual(tlsOptions({ reality: { enabled: true } }).utls, { enabled: true, fingerprint: 'chrome' })
+})
+
+test('TLS group visibility does not strip or reject native options when changing transport', async () => {
+  const tls = { ech: { enabled: true, config_path: '/tmp/ech' }, utls: { enabled: true, fingerprint: 'firefox' }, reality: { enabled: true } }
+  for (const groups of [clients.httpClientTlsGroups('3'), servers.dnsTlsGroups('quic'), servers.dnsTlsGroups('h3')]) {
+    assert.deepEqual(groups, { utls: false, reality: false })
+    assert.deepEqual(tlsErrors(tls, groups), {})
+  }
+  assert.deepEqual(tlsOptions(tls), tls)
+  const client = item('http_client', 'http', { tag: 'test', version: 2, tls })
+  const draft = clients.httpClientValues(client)
+  draft.version = '3'
+  const [change] = await submitted(() => clients.saveHttpClient(source(client), client, draft))
+  assert.deepEqual(change.value, { version: 3 })
+  assert.deepEqual(change.unset, [])
+  draft.tls.server_name = 'tls.example'
+  const [edited] = await submitted(() => clients.saveHttpClient(source(client), client, draft))
+  assert.deepEqual(edited.value.tls, { ...tls, server_name: 'tls.example' })
+  const [dns] = await submitted(() => servers.saveDnsServer(source(), null, {
+    ...servers.dnsServerValues(null), tag: 'test', type: 'h3', server: '192.0.2.1', tls,
+  }))
+  assert.deepEqual(dns.value.tls, tls)
+  const node = nodes.nodeValues(null, 'tuic')
+  node.tls = { ...tls, enabled: true }
+  assert.deepEqual(nodes.nodeOptions(node).tls, node.tls)
+})
+
+test('HTTP clients and DNS servers do not generate empty TLS objects', async () => {
+  const profile = source()
+  const http = { ...clients.httpClientValues(null), tag: 'test' }
+  const [add] = await submitted(() => clients.saveHttpClient(profile, null, http))
+  assert.equal(add.value.tls, undefined)
+  const dns = { ...servers.dnsServerValues(null), type: 'tls', tag: 'test', server: '192.0.2.1', server_port: '853' }
+  const [server] = await submitted(() => servers.saveDnsServer(profile, null, dns))
+  assert.equal(server.value.tls, undefined)
+})
+
+test('HTTP clients keep native TLS fields independent of the enabled switch', async () => {
+  const draft = { ...clients.httpClientValues(null), tag: 'test' }
+  assert.deepEqual(draft.tls, {})
+  for (const tls of [{}, { enabled: false }, { alpn: [''] }]) {
+    const [op] = await submitted(() => clients.saveHttpClient(source(), null, { ...draft, tls }))
+    assert.deepEqual(op.value, { tag: 'test', version: 2 })
+  }
+  for (const tls of [{ enabled: true }, { server_name: 'tls.example' }, { enabled: false, insecure: true }]) {
+    const [op] = await submitted(() => clients.saveHttpClient(source(), null, { ...draft, tls }))
+    assert.deepEqual(op.value, { tag: 'test', version: 2, tls })
+  }
+})
+
+test('HTTP client saves remove empty TLS objects and keep populated ones intact', async () => {
+  for (const tls of [{}, { enabled: false }, { enabled: true }, { server_name: 'old.example' }]) {
+    const client = item('http_client', 'client', { tag: 'test', version: 2, tls, detour: 'Proxy' })
+    const draft = clients.httpClientValues(client)
+    if (tls.enabled) draft.tls.enabled = false
+    delete draft.tls.server_name
+    const [op] = await submitted(() => clients.saveHttpClient(source(client), client, draft))
+    assert.deepEqual(op.value, {})
+    assert.deepEqual(op.unset, ['tls'])
+  }
+  const tls = { enabled: true, certificate_path: '/cert.pem', future: { key: 1 } }
+  const client = item('http_client', 'client', { tag: 'test', version: 2, tls })
+  const draft = clients.httpClientValues(client)
+  draft.tls.enabled = false
+  const [op] = await submitted(() => clients.saveHttpClient(source(client), client, draft))
+  assert.deepEqual(op.value, { tls: { ...tls, enabled: false } })
+  assert.deepEqual(op.unset, [])
+})
+
+test('mandatory TLS follows node protocol and HTTP version, leaving optional TLS editable', () => {
+  for (const type of ['tuic', 'hysteria2', 'anytls', 'naive']) {
+    const draft = nodes.nodeValues(null, type)
+    assert.equal(nodes.tlsRequired(draft), true)
+    assert.equal(nodes.nodeOptions(draft).tls.enabled, true)
+  }
+  const draft = nodes.nodeValues(null, 'http')
+  for (const [version, noFallback, required] of [['1', false, false], ['3', false, true], ['2', true, true], ['2', false, false]]) {
+    Object.assign(draft, { version, disable_version_fallback: noFallback })
+    assert.equal(nodes.tlsRequired(draft), required)
+    assert.equal(nodes.nodeOptions(draft).tls?.enabled === true, required)
+    assert.equal(nodes.nodeTlsGroups(draft)?.reality === false, version === '3')
+  }
+  assert.deepEqual(draft.tls, {})
+})
+
+test('editing other TLS fields preserves imported uTLS fingerprints, disabled ECH and unknown keys', async () => {
+  const tls = { utls: { enabled: true, fingerprint: 'firefox', extra: 1 }, ech: { enabled: false, config_path: '/custom' }, extra: 2 }
+  const client = item('http_client', 'test', { tag: 'test', version: 2, tls })
+  const draft = clients.httpClientValues(client)
+  draft.tls.server_name = 'test.example'
+  const [op] = await submitted(() => clients.saveHttpClient(source(client), client, draft))
+  assert.deepEqual(op.value, { tls: { ...tls, server_name: 'test.example' } })
+})
+
 test('NTP displays minutes and only rewrites the interval when edited', async () => {
   assert.equal(ntpConfig.ntpValues(source()).interval, '30')
   const profile = source(item('ntp', 'ntp', { interval: '1h30s' }))
@@ -162,6 +269,22 @@ test('dial and listener forms own distinct fields and preserve explicit zero and
   })
   assert.deepEqual(dialValues(), {})
   assert.deepEqual(listenOptions(listenValues({})), {})
+})
+
+test('clearing a dial resolver removes the tag or object without changing the route default', async () => {
+  const route = item('route', 'route', { default_domain_resolver: 'local' })
+  assert.equal(dialValues().domain_resolver, undefined)
+  for (const domain_resolver of ['local', { server: 'local', timeout: '3s', rewrite_ttl: 0 }]) {
+    const client = item('http_client', 'client', { tag: 'test', domain_resolver, connect_timeout: '1s' })
+    const profile = source(route, client)
+    const draft = clients.httpClientValues(client)
+    draft.dial = changeOption(draft.dial, 'domain_resolver', '')
+    const [op, other] = await submitted(() => clients.saveHttpClient(profile, client, draft))
+    assert.equal(other, undefined)
+    assert.deepEqual(op.value, {})
+    assert.deepEqual(op.unset, ['domain_resolver'])
+    assert.equal(route.value.default_domain_resolver, 'local')
+  }
 })
 
 test('bind_interface is optional and can be cleared without changing other socket options', async () => {
@@ -273,12 +396,101 @@ test('editing an existing API listener preserves custom settings and emits only 
   assert.deepEqual(op.unset, ['reuse_addr'])
 })
 
+test('Clash API requires a valid host and TCP port, with no secret required', async () => {
+  const cases = JSON.parse(readFileSync(new URL('../../tests/clash-controller.json', import.meta.url)))
+  const profile = source()
+  const draft = experimental.experimentalValues(profile)
+  assert.equal(draft.controller, '127.0.0.1:9090')
+  assert.equal(draft.secret, '')
+  for (const controller of cases.valid) assert.equal(experimental.controllerError(controller), undefined, controller)
+  const before = writes.length
+  for (const controller of cases.invalid) {
+    assert(experimental.controllerError(controller), controller)
+    await assert.rejects(experimental.saveExperimental(profile, { ...draft, controller }))
+  }
+  assert.equal(writes.length, before)
+  const [add, other] = await submitted(() => experimental.saveExperimental(profile, draft))
+  assert.equal(other, undefined)
+  assert.equal(add.action, 'add')
+  assert.deepEqual(add.value, { external_controller: '127.0.0.1:9090' })
+})
+
+test('Clash UI download detour starts blank and clears only the saved outbound tag', async () => {
+  const controller = { external_controller: '127.0.0.1:9090', default_mode: 'Rule', external_ui: 'dashboard' }
+  const profile = source(item('clash_api', 'clash_api', controller))
+  const draft = experimental.experimentalValues(profile)
+  assert.equal(draft.uiDetour, '')
+  const [select] = await submitted(() => experimental.saveExperimental(profile, { ...draft, uiDetour: 'Proxy' }))
+  assert.deepEqual(select.value, { external_ui_download_detour: 'Proxy' })
+  const saved = source(item('clash_api', 'clash_api', { ...controller, ...select.value }))
+  assert.equal(experimental.experimentalValues(saved).uiDetour, 'Proxy')
+  const [clear] = await submitted(() => experimental.saveExperimental(saved, draft))
+  assert.deepEqual(clear.value, {})
+  assert.deepEqual(clear.unset, ['external_ui_download_detour'])
+})
+
+test('saving experimental settings repairs a missing controller and preserves custom addresses', async () => {
+  const legacy = source(item('clash_api', 'clash_api', { default_mode: 'Rule', secret: 'test' }))
+  const [repair] = await submitted(() => experimental.saveExperimental(legacy, experimental.experimentalValues(legacy)))
+  assert.deepEqual(repair.value, { external_controller: '127.0.0.1:9090' })
+  assert.deepEqual(repair.unset, [])
+  const profile = source(item('clash_api', 'clash_api', { external_controller: '[::1]:8080', secret: 'test' }))
+  const draft = experimental.experimentalValues(profile)
+  assert.equal(draft.controller, '[::1]:8080')
+  const [op] = await submitted(() => experimental.saveExperimental(profile, { ...draft, secret: '' }))
+  assert.deepEqual(op.value, {})
+  assert.deepEqual(op.unset, ['secret'])
+})
+
+test('switching logs and cache off only changes the switch, even with pending hidden edits', async () => {
+  const log = item('log', 'log', { level: 'info', timestamp: false, output: 'existing.log' })
+  const cache = item('cache_file', 'cache_file', {
+    enabled: true, path: '/etc/hako/cache.db', cache_id: 'a', store_fakeip: true, store_dns: true,
+    buffer_size: '2MB', flush_interval: '30s', extra: true,
+  })
+  const clash = item('clash_api', 'clash_api', { external_controller: '127.0.0.1:9090' })
+  const profile = source(log, cache, clash)
+  const [off] = await submitted(() => logConfig.saveLog(profile, { disabled: true, level: 'warn', timestamp: true }))
+  assert.deepEqual(off.value, { disabled: true })
+  assert.deepEqual(off.unset, [])
+  const [disable] = await submitted(() => experimental.saveExperimental(profile, {
+    ...experimental.experimentalValues(profile), cache: false, cachePath: '', bufferSize: 'unfinished', storeDns: false,
+  }))
+  assert.deepEqual(disable.value, { enabled: false })
+  assert.deepEqual(disable.unset, [])
+  const stopped = source(item('cache_file', 'cache_file', { ...cache.value, enabled: false }), clash)
+  const values = experimental.experimentalValues(stopped)
+  assert.equal(values.cachePath, '/etc/hako/cache.db')
+  const [enable] = await submitted(() => experimental.saveExperimental(stopped, { ...values, cache: true }))
+  assert.deepEqual(enable.value, { enabled: true })
+  assert.deepEqual(enable.unset, [])
+})
+
+test('API dashboard edits use decimal hours and preserve untouched native durations', async () => {
+  for (const [duration, hours] of [['1d', '24'], ['30m', '0.5'], ['1h30m', '1.5'], ['36s', '0.01'], [undefined, '']]) {
+    const dashboard = { enabled: true, update_interval: duration, custom: 'keep' }
+    const service = item('service', 'api', { type: 'api', listen: '::1', listen_port: 9091, dashboard })
+    const profile = source(service)
+    const draft = api.serviceValues(service)
+    assert.equal(draft.dashboardInterval, hours)
+    const [other] = await submitted(() => api.saveService(profile, service, { ...draft, dashboardPath: '/tmp/ui' }))
+    assert.equal(other.value.dashboard.update_interval, duration)
+    assert.equal(other.value.dashboard.custom, 'keep')
+    const [edit] = await submitted(() => api.saveService(profile, service, { ...draft, dashboardInterval: '2.5' }))
+    assert.equal(edit.value.dashboard.update_interval, '2.5h')
+    if (duration) {
+      const [clear] = await submitted(() => api.saveService(profile, service, { ...draft, dashboardInterval: '' }))
+      assert.equal(Object.hasOwn(clear.value.dashboard, 'update_interval'), false)
+    }
+  }
+})
+
 test('NTP, log, dashboard and experimental edits preserve unowned and omitted properties', async () => {
   const log = item('log', 'log', { level: 'info', output: 'untouched', timestamp: false })
   const ntp = item('ntp', 'ntp', { enabled: false, server: 'ntp.test', domain_resolver: { server: 'local', rewrite_ttl: 0 } })
   const service = item('service', 'api', { type: 'api', listen: '127.0.0.1', listen_port: 9091, tls: { enabled: false },
     dashboard: { enabled: true, other: true, http_client: 'client', update_interval: '2h' } })
-  const profile = source(log, ntp, service, item('clash_api', 'clash_api', { default_mode: 'Rule', secret: 'test' }),
+  const profile = source(log, ntp, service, item('clash_api', 'clash_api', { external_controller: '127.0.0.1:9090', default_mode: 'Rule', secret: 'test' }),
     item('cache_file', 'cache_file', { enabled: true, store_dns: true, buffer_size: 2048 }))
   const [a] = await submitted(() => logConfig.saveLog(profile, { ...logConfig.logValues(profile), disabled: true }))
   assert.deepEqual(a.value, { disabled: true })
@@ -357,7 +569,7 @@ test('DNS editor, dial selectors and rule-set references share native tags acros
       rules: [{ preferred_by: 'LAN' }, { rule_set: ['Sites'] }] }))
 
   assert.deepEqual(dnsConfigServerChoices(profile), { LAN: 'LAN' })
-  assert.deepEqual(dialChoices(profile, remote).resolvers, { '': '默认', LAN: 'LAN' })
+  assert.deepEqual(dialChoices(profile, remote).resolvers, { LAN: 'LAN' })
   assert.equal(dnsRulesError(profile, dnsRules.readDnsRows(profile)), undefined)
   assert.deepEqual(servers.dnsServerUsers(profile, local), ['DNS 规则 1 条'])
   assert.deepEqual(sets.ruleSetUsers(profile, [], sites), ['DNS 规则 1 条'])
@@ -478,11 +690,16 @@ test('protocol-specific fields are included when building a new node from a popu
   }
 })
 
-test('an absent sibling stays absent and a protocol switch uses only the new fields', async () => {
+test('saving a legacy cache-only profile also adds the required controller', async () => {
   const profile = source(item('cache_file', 'cache_file', { enabled: true, path: '/tmp/cache.db' }))
-  const [cache] = await submitted(() => experimental.saveExperimental(profile, { ...experimental.experimentalValues(profile), storeDns: true }))
+  const [controller, cache] = await submitted(() => experimental.saveExperimental(profile, { ...experimental.experimentalValues(profile), storeDns: true }))
+  assert.equal(controller.kind, 'clash_api')
+  assert.deepEqual(controller.value, { external_controller: '127.0.0.1:9090' })
   assert.equal(cache.kind, 'cache_file')
   assert.deepEqual(cache.value, { store_dns: true })
+})
+
+test('a DNS protocol switch uses only the new fields', async () => {
   const old = item('dns_server', 'test', { type: 'https', tag: 'Remote', server: '192.0.2.123', tls: { server_name: 'dns.example' }, path: '/query' })
   const [newServer] = await submitted(() => servers.saveDnsServer(source(old), old, { ...servers.dnsServerValues(old), type: 'local' }))
   assert.deepEqual(newServer.unset.sort(), ['path', 'server', 'tls'])

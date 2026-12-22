@@ -1,13 +1,14 @@
-import { Http2Fields, MultiplexFields, QuicFields, TlsFields, UdpOverTcpFields } from '@/components/client-fields'
+import { Http2Fields, MultiplexFields, QuicFields, UdpOverTcpFields } from '@/components/client-fields'
 import { DialFields } from '@/components/dial-fields'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { TlsFields } from '@/components/tls'
 import { V2RayTransportFields } from '@/components/v2ray-transport-fields'
-import { isObject, multiplexErrors, udpOverTcpErrors } from '@/lib/client-fields'
+import { multiplexErrors, udpOverTcpErrors } from '@/lib/client-fields'
 import { dialErrors } from '@/lib/dial'
 import { dialChoices } from '@/lib/dns-choices'
 import { nodeInput, nodePatch, type Tab } from '@/lib/node-draft'
 import {
-  NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors,
+  NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors, nodeTlsGroups,
   SS_METHODS, SS_PLUGINS, tlsRequired, VMESS_SECURITY,
 } from '@/lib/node-fields'
 import { httpErrors, nodeTransportErrors, nodeTransportOptions, nodeTransportPatch } from '@/lib/node-transport'
@@ -99,21 +100,15 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
     return <V2RayTransportFields values={values} invalid={invalid} onChange={onChange} />
 
   if (tab === 'tls') {
-    const tls = values.tls
-    const tlsConflict = type === 'http' ? httpErrors(values, tls.enabled === true).tls : undefined
     return (
       <div className="@container">
-        {tlsConflict && <p role="alert" className="mb-3 text-sm text-destructive">{tlsConflict}</p>}
-        <TlsFields value={tls} hideEnabled={tlsRequired(type)} errors={invalid.tls ? nodeTlsErrors(tls) : undefined}
-          onChange={(next) => {
-            // Keep the previous Reality default when enabling it in the visual form.
-            const realityWasOn = isObject(tls.reality) && tls.reality.enabled
-            if (!quic && !realityWasOn && isObject(next.reality) && next.reality.enabled) {
-              const utls = isObject(next.utls) ? next.utls : {}
-              next.utls = { ...utls, enabled: true, fingerprint: utls.fingerprint || 'chrome' }
-            }
-            onChange({ tls: next })
-          }} />
+        <TlsFields
+          value={values.tls}
+          required={tlsRequired(values)}
+          groups={nodeTlsGroups(values)}
+          errors={invalid.tls ? nodeTlsErrors(values) : undefined}
+          onChange={(tls) => onChange({ tls })}
+        />
       </div>
     )
   }
@@ -142,7 +137,7 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
   const ssh = type === 'ssh'
   const socks = type === 'socks'
   const http = type === 'http'
-  const httpConflicts = http ? httpErrors(values, values.tls.enabled === true) : {}
+  const httpConflicts = http ? httpErrors(values) : {}
   const snell = type === 'snell'
   const shadowsocks = type === 'shadowsocks'
   const vmess = type === 'vmess'
@@ -230,9 +225,6 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
               {option('http_version')}
               {option('disable_version_fallback')}
               {(!['2', '3'].includes(String(values.version)) || !!values.path) && option('path')}
-              {httpConflicts.tls && (
-                <p className="py-2 text-xs text-muted-foreground">{httpConflicts.tls}</p>
-              )}
             </>
           )}
           {shadowsocks && (

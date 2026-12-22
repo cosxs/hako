@@ -2,9 +2,9 @@ import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useState } from 'react'
 import { z } from 'zod'
 
-import { TlsFieldsRow } from '@/components/client-fields'
 import { DialFieldsRow } from '@/components/dial-fields'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { TlsFieldsRow } from '@/components/tls'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -16,13 +16,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { headerError, tlsErrors } from '@/lib/client-fields'
+import { headerError } from '@/lib/client-fields'
 import { itemsOf, type Item } from '@/lib/config'
 import { dialErrors, resolverTag } from '@/lib/dial'
 import { dialChoices, DNS_TYPES } from '@/lib/dns-choices'
 import { label, type Profile } from '@/lib/policy'
+import { tlsErrors } from '@/lib/tls'
 import {
   defaultDnsPort,
+  dnsTlsGroups,
   dnsServerValues,
   HTTPS_DNS_TYPES,
   REMOTE_DNS_TYPES,
@@ -73,7 +75,7 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
           const resolver = dial && resolverTag(dial)
           if (!dial || Object.keys(dialErrors(dial)).length || resolver === tag) fail('dial')
           if (!REMOTE_DNS_TYPES.includes(value.type)) return
-          if (TLS_DNS_TYPES.includes(value.type) && (!value.tls || Object.keys(tlsErrors(value.tls)).length)) fail('tls')
+          if (TLS_DNS_TYPES.includes(value.type) && (!value.tls || Object.keys(tlsErrors(value.tls, dnsTlsGroups(value.type))).length)) fail('tls')
           if (HTTPS_DNS_TYPES.includes(value.type)) {
             const error = headerError(value.headers)
             if (error) fail('headers', error)
@@ -152,7 +154,8 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
                   {(field) => (
                     <TlsFieldsRow
                       id="dns-server-tls"
-                      hideEnabled
+                      required
+                      groups={dnsTlsGroups(type)}
                       value={field.state.value}
                       invalid={invalid(field.state.meta)}
                       onChange={field.handleChange}

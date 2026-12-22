@@ -1,10 +1,11 @@
 import { DNS_SERVER_MAPS } from '@/lib/address-conditions'
-import { headerOptions, headerRows, isObject, tlsOptions, type ClientOptions } from '@/lib/client-fields'
+import { headerOptions, headerRows, isObject, type ClientOptions } from '@/lib/client-fields'
 import { addItem, applyEdits, editItem, first, itemsOf, list, text, type Item } from '@/lib/config'
 import { dialValues, resolverTag } from '@/lib/dial'
 import { activeDnsServers } from '@/lib/dns-choices'
 import { label, type Profile } from '@/lib/policy'
 import { nativeRuleUsers, ruleTree } from '@/lib/rule-references'
+import { QUIC_TLS_GROUPS, tlsOptions } from '@/lib/tls'
 import type { ConfigValues } from '@/sing-box/config'
 
 const PLAIN_DNS_TYPES = ['udp', 'tcp']
@@ -12,6 +13,10 @@ export const HTTPS_DNS_TYPES = ['https', 'h3']
 export const TLS_DNS_TYPES = ['tls', 'quic', ...HTTPS_DNS_TYPES]
 export const REMOTE_DNS_TYPES = [...PLAIN_DNS_TYPES, ...TLS_DNS_TYPES]
 const DNS_QUERY_PATH = '/dns-query'
+
+export function dnsTlsGroups(type: string) {
+  return type === 'quic' || type === 'h3' ? QUIC_TLS_GROUPS : undefined
+}
 
 export function defaultDnsPort(type: string) {
   if (HTTPS_DNS_TYPES.includes(type)) return '443'

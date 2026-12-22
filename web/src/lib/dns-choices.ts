@@ -31,6 +31,6 @@ export function dialChoices(profile: Profile, exclude?: Item | null) {
   const resolvers = activeDnsServers(profile).filter(s => s !== exclude && s.value.type !== 'fakeip')
   return {
     outbounds: Object.fromEntries(outbounds.map(s => [label(s), label(s)])),
-    resolvers: Object.fromEntries([['', '默认'], ...resolvers.map(s => [label(s), label(s)])]),
+    resolvers: Object.fromEntries(resolvers.map(s => [label(s), label(s)])),
   }
 }

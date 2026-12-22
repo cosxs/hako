@@ -1,6 +1,7 @@
 // Exercise the native editor on disposable documents, including fields that a
 // particular core build may not implement. No real UCI file is ever committed.
 'use strict';
+import { readfile } from 'fs';
 import { cursor } from 'uci';
 import { read_items, load_document, seed, TEMPLATES } from 'hako.native';
 import { change_profile, change_settings, settings, snapshot } from 'hako.editor';
@@ -33,6 +34,18 @@ function rejected(op, revision) {
 }
 
 const current = view();
+const controllers = json(readfile(sourcepath(0, true) + '/clash-controller.json'));
+const clash = items('clash_api')[0];
+if (clash.value.external_controller !== '127.0.0.1:9090') die('missing default Clash API address');
+const changeController = { kind: 'clash_api', action: 'set', id: clash.id };
+for (let address in [ ...controllers.invalid, null, 9090, true, [] ])
+  rejected({ ...changeController, value: { external_controller: address } });
+rejected({ ...changeController, unset: [ 'external_controller' ] });
+for (let address in controllers.valid)
+  edit([ { ...changeController, value: { external_controller: address } } ]);
+edit([ { ...changeController, value: { external_controller: '127.0.0.1:9090' }, unset: [ 'secret' ] } ]);
+if (exists(site.experimental.clash_api, 'secret')) die('Clash API secret must remain optional');
+
 if (items('dns')[0].value.rules || items('dns')[0].value.servers || items('route')[0].value.rule_set ||
     items('route')[0].value.rules || length(items('inbound')) || length(items('route_rule')) != 6)
   die('child collections must have a single owner');

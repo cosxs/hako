@@ -93,7 +93,7 @@ export function SingBoxDocs({ page }: { page: string }) {
   )
 }
 
-type TextInputProps = Pick<ComponentProps<'input'>, 'inputMode' | 'autoComplete' | 'spellCheck'>
+type TextInputProps = Pick<ComponentProps<'input'>, 'inputMode' | 'autoComplete' | 'spellCheck' | 'required'>
 
 export function TextInput({
   id,
@@ -161,7 +161,8 @@ export function UnitInput({
 export const OPTION_FIELD_WIDTH = 'w-full @min-[20rem]:w-[calc(100%-13.5rem)] @min-[34rem]:w-3/5'
 
 export function OptionField({
-  id, label, value, onChange, invalid, error, choices, clearLabel, unit, placeholder, width = OPTION_FIELD_WIDTH, itemLabel = '来源', multiline = false, inputType, inputProps,
+  id, label, value, onChange, invalid, error, choices, clearLabel, unit, placeholder,
+  width = OPTION_FIELD_WIDTH, itemLabel = '来源', multiline = false, inputType, inputProps, switchDisabled,
 }: {
   id: string
   label: string
@@ -178,14 +179,16 @@ export function OptionField({
   multiline?: boolean
   inputType?: 'number' | 'text' | 'password'
   inputProps?: TextInputProps
+  switchDisabled?: boolean
 }) {
   return (
     <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
       <FieldLabel htmlFor={id} className={cn('min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]', (Array.isArray(value) || multiline) && '@sm:h-9 @sm:self-start')}>
         {label}
+        {inputProps?.required && <span aria-hidden="true" className="text-destructive">*</span>}
       </FieldLabel>
       {typeof value === 'boolean' ? (
-        <Switch id={id} checked={value} onCheckedChange={onChange} />
+        <Switch id={id} checked={value} disabled={switchDisabled} onCheckedChange={onChange} />
       ) : (
         <div className={width}>
           {Array.isArray(value) ? (

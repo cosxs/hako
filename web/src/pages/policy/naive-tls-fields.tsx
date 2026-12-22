@@ -1,4 +1,5 @@
 import { FieldSection, OptionField } from '@/components/fields'
+import { TlsEnabled } from '@/components/tls/basic'
 import { isObject, type ClientOptions } from '@/lib/client-fields'
 import type { NodeFieldProps } from '@/pages/policy/node-controls'
 
@@ -27,6 +28,7 @@ export function NaiveTlsFields({ values, onChange }: NodeFieldProps) {
   }
   return (
     <FieldSection title="TLS">
+      <TlsEnabled value={tls} required onChange={update} />
       {input('server_name')}
       {input('certificate')}
       {input('certificate_path')}
