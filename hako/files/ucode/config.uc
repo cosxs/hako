@@ -21,13 +21,25 @@ function tun_route(config) {
   return first_inbound(config, (inbound) => inbound.type == 'tun' && inbound.auto_route === true);
 }
 
+// Explicit DNS listeners must be usable by both redirect protocols.
+function dns_listener(config) {
+  const matches = filter(config?.inbounds ?? [], (v) => v.tag == 'dns-in');
+  if (!length(matches)) return null;
+  const v = matches[0];
+  const networks = type(v.network) == 'array' ? v.network : [ v.network ];
+  if (length(matches) != 1 || v.type != 'direct' || type(v.listen_port) != 'int' ||
+      v.listen_port < 1 || v.listen_port > 65535 ||
+      (length(v.network) && !('tcp' in networks && 'udp' in networks)))
+    die('dns-in 是内部 DNS 保留标签，仅允许监听 TCP 和 UDP 的 direct 入站');
+  return v;
+}
+
 // Gateway and loopback DNS redirection belongs only to a managed TUN.
 function dns_inbound(config) {
   const tun = tun_route(config);
   if (!tun || tun.dns_mode == 'disabled') return null;
-  const inbound = first_inbound(config, (inbound) => inbound.type == 'direct' && inbound.tag == 'dns-in');
-  if (!inbound)
-    return null;
+  const inbound = dns_listener(config);
+  if (!inbound) return null;
 
   const listen = inbound.listen;
 
@@ -128,4 +140,4 @@ function bypass_ids(entries, ids) {
   return uniq(result);
 }
 
-export { dns_inbound, tun_route, tun_mac_filter, tun_route_params, router_users, router_groups, router_services, bypass_ids };
+export { dns_listener, dns_inbound, tun_route, tun_mac_filter, tun_route_params, router_users, router_groups, router_services, bypass_ids };

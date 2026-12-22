@@ -60,6 +60,12 @@ export async function readNative<K extends string, T>(kind: K) {
   return reply
 }
 
+export async function readInboundUsers(id: string) {
+  const { users } = await read<{ users: string[] }>('native:inbound-users:' + id)
+  if (!Array.isArray(users)) throw new Error('无法读取入站引用')
+  return users
+}
+
 export async function readSource(name?: string) {
   const source = await read<Source>(name ? `native:profile:${name}` : 'native:profile')
   if (!source.name || !source.revision || !Array.isArray(source.items)) throw new Error('无法读取当前配置')
@@ -128,15 +134,19 @@ export function mergeDraft(original: NativeObject, before: NativeObject, after: 
   return next
 }
 
-export function patchItem(item: Item, next: NativeObject, extra?: ExtraEdit): Edit {
-  const value: NativeObject = {}
-  const unset: string[] = []
-  for (const key of Object.keys({ ...item.value, ...next })) {
-    if (sameValue(item.value[key], next[key])) continue
-    if (next[key] === undefined) unset.push(key)
-    else value[key] = next[key]
+export function nativePatch<T extends object>(before: Partial<T>, after: Partial<T>) {
+  const value: Partial<T> = {}
+  const unset: (keyof T)[] = []
+  for (const key of Object.keys({ ...before, ...after }) as (keyof T)[]) {
+    if (sameValue(before[key], after[key])) continue
+    if (after[key] === undefined) unset.push(key)
+    else value[key] = after[key]
   }
-  return { kind: item.kind, id: item.id, action: 'set', value, unset, extra }
+  return { value, unset }
+}
+
+export function patchItem(item: Item, next: NativeObject, extra?: ExtraEdit): Edit {
+  return { kind: item.kind, id: item.id, action: 'set', ...nativePatch<NativeObject>(item.value, next), extra }
 }
 
 export function editItem(item: Item, before: NativeObject, after: NativeObject, extra?: ExtraEdit): Edit {

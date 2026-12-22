@@ -12,8 +12,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { control, eventsQuery, externalIpQuery, latencyQuery, modeName, overviewQuery, statusQuery, type Overview } from '@/lib/hako'
-import { deviceQuery, inboundEnabled, primaryMixed, setInboundEnabled } from '@/lib/takeover'
+import { deviceQuery, inboundEnabled, primaryMixed } from '@/lib/takeover'
 import { cn } from '@/lib/utils'
+import { useInboundToggle } from '@/pages/takeover/use-toggle'
 
 // how long sing-box has run, in days, hours and minutes
 function uptimeText(seconds: number) {
@@ -200,12 +201,7 @@ export function ActivityPage() {
   const busy = (action: Action) => act.isPending && act.variables === action
 
   const mixed = device && primaryMixed(device)
-  const toggle = useMutation({
-    mutationFn: (on: boolean) => setInboundEnabled(device!, mixed!, on),
-    onSuccess: (_, on) => toast.success(`代理端口已${on ? '打开' : '关闭'}`),
-    onError: (error: Error) => toast.error(error.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['hako'] }),
-  })
+  const toggle = useInboundToggle(on => on ? '代理端口已打开' : '代理端口已关闭')
 
   if (!data)
     return (
@@ -252,7 +248,7 @@ export function ActivityPage() {
         <div className="min-w-0 flex-1">
           <Events />
         </div>
-        {mixed && <ToggleChip label="代理端口" on={mixedOn} busy={toggle.isPending} onToggle={() => toggle.mutate(!mixedOn)} />}
+        {mixed && device && <ToggleChip label="代理端口" on={mixedOn} busy={toggle.isPending} onToggle={() => toggle.mutate({ snapshot: device, section: mixed, on: !mixedOn })} />}
       </div>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">

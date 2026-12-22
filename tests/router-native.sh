@@ -136,6 +136,83 @@ site="$HAKO_ROOT/sing-box.json"
 native_edit() {
   edit_inbounds "$(inbound_revision)" "$1"
 }
+
+# Device JSON and forms must agree on listener identity and reserved labels.
+site_change() {
+  payload=$(ucode -e '
+    import {readfile} from "fs";
+    import {DEVICE_FILE, fingerprint} from "hako.native";
+    const text = readfile(DEVICE_FILE), doc = json(text);
+    '"$1"'
+    print(sprintf("%J", {content: sprintf("%.J\n", doc), revision: fingerprint(text)}));
+  ')
+  manage site default profile "$payload"
+}
+reject_site() {
+  cp "$site" "$tmp/site.old"
+  cp "$tmp/hako" "$tmp/meta.old"
+  if site_change "$1" > /dev/null; then echo "unexpected device write: $1"; exit 1; fi
+  grep -q "$2" "$tmp/reply" || { cat "$tmp/reply"; exit 1; }
+  cmp "$tmp/site.old" "$site"
+  cmp "$tmp/meta.old" "$tmp/hako"
+}
+native_edit '[{"action":"add","kind":"inbound","id":"mixed_a","value":{"type":"mixed","tag":"A","listen":"127.0.0.1","listen_port":17890}},{"action":"add","kind":"inbound","id":"mixed_b","value":{"type":"mixed","tag":"B","listen":"127.0.0.1","listen_port":17891},"extra":{"enabled":true}}]'
+site_change 'doc.inbounds[1].tag="New"; doc.inbounds=[doc.inbounds[2],doc.inbounds[0],doc.inbounds[1]];'
+grep -q "option id 'mixed_a'" "$tmp/hako"
+if grep -q '"New"' "$wd/config.json"; then exit 1; fi
+grep -q '"B"' "$wd/config.json"
+reject_site 'doc.inbounds[2].tag="Maybe"; doc.inbounds[2].listen_port=18000;' '改名'
+reject_site 'doc.inbounds[0].tag="dns-in";' 'dns-in'
+reject_site 'doc.inbounds[2].tag="B";' '重复'
+reject_site 'splice(doc.inbounds,1,1);' 'TUN'
+site_change 'push(doc.inbounds,{type:"tun",tag:"extra",address:["172.22.0.1/30"]});'
+test "$(grep -c "option id 'tun'" "$tmp/hako")" -eq 1
+site_change 'pop(doc.inbounds);push(doc.inbounds,{type:"tproxy",tag:"raw",listen:"127.0.0.1",listen_port:17998});'
+if grep -q '"raw"' "$wd/config.json"; then exit 1; fi
+site_change 'pop(doc.inbounds);push(doc.inbounds,{type:"direct",tag:"dns-in",listen:"::",listen_port:11053});'
+grep -q 'redirect to :11053' "$wd/next.nft"
+site_change 'pop(doc.inbounds);'
+grep -q 'redirect to :1053' "$wd/next.nft"
+echo 'ok   device identities, disabled listeners, protected TUN and DNS'
+
+# References must be checked against the final state under the write lock.
+remove_b='[{"action":"delete","kind":"inbound","id":"mixed_b"}]'
+site_change 'doc.services=[{type:"api",listen:"127.0.0.1",listen_port:19190,detour:"B"}];'
+if native_edit "$remove_b" >/dev/null; then exit 1; fi
+grep -q 'API.*detour' "$tmp/reply"
+reject_site 'splice(doc.inbounds,0,1);' 'API.*detour'
+site_change 'delete doc.services;'
+native_edit '[{"action":"set","kind":"inbound","id":"mixed_a","value":{"detour":"B"}}]'
+if native_edit "$remove_b" >/dev/null; then exit 1; fi
+grep -q 'New.*detour' "$tmp/reply"
+native_edit '[{"action":"set","kind":"inbound","id":"mixed_a","unset":["detour"]}]'
+rev=$(inbound_revision)
+profile_edit default '[{"action":"add","kind":"route_rule","id":"recent","value":{"inbound":["B"],"action":"route","outbound":"DIRECT"}}]'
+if edit_inbounds "$rev" "$remove_b" >/dev/null; then exit 1; fi
+grep -q '路由规则' "$tmp/reply"
+profile_edit default '[{"action":"delete","kind":"route_rule","id":"recent"}]'
+other="$HAKO_ROOT/profiles/other.json"
+cp "$other" "$tmp/other.old"
+ucode -e '
+  const fs=require("fs"), d=json(fs.readfile(ARGV[0]));
+  push(d.dns.rules,{type:"logical",mode:"or",rules:[{inbound:"B"}],action:"reject"});
+  fs.writefile(ARGV[0],sprintf("%J",d));
+' "$other"
+if native_edit '[{"action":"set","kind":"inbound","id":"mixed_b","value":{"tag":"C"}}]' >/dev/null; then exit 1; fi
+grep -q '第二份配置.*DNS 规则' "$tmp/reply"
+cp "$tmp/other.old" "$other"
+native_edit '[{"action":"delete","kind":"inbound","id":"mixed_a"},{"action":"delete","kind":"inbound","id":"mixed_b"}]'
+echo 'ok   device and cross-profile inbound references'
+
+profile_edit default '[{"action":"add","kind":"rule_set","id":"only_here","value":{"type":"inline","tag":"only-here","rules":[{"ip_cidr":["192.0.2.0/24"]}]}}]'
+native_edit '[{"action":"set","kind":"inbound","id":"tun","value":{"route_exclude_address_set":["only-here"]}}]'
+if manage use other profile '{}' >/dev/null; then exit 1; fi
+grep -q 'TUN.*route_exclude_address_set.*only-here' "$tmp/reply"
+grep -q "option profile 'default'" "$tmp/hako"
+native_edit '[{"action":"set","kind":"inbound","id":"tun","unset":["route_exclude_address_set"]}]'
+profile_edit default '[{"action":"delete","kind":"rule_set","id":"only_here"}]'
+echo 'ok   missing shared TUN rule set preserves the active profile'
+
 native_edit '[{"action":"set","id":"tun","kind":"inbound","value":{"mtu":1420}}]'
 grep -q '1420' "$HAKO_ROOT/sing-box.json"
 ucode -e '

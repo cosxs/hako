@@ -1,7 +1,8 @@
 // Native editor. Every edit identifies an item in a versioned snapshot.
 // manage.uc holds the write lock and commits all affected documents together.
 'use strict';
-import { read_items, save_extras, assemble, array, fingerprint, GROUPS, extension_keys,
+import { lsdir } from 'fs';
+import { PROFILES, profile_file, read_items, save_extras, assemble, array, fingerprint, GROUPS, extension_keys,
   template_items, load_document, TEMPLATES, has_api_listener } from 'hako.native';
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
@@ -164,6 +165,44 @@ function reorder(items, ids, selected) {
     if (type(id) != 'string' || !exists(byId, id)) die('列表已变化，请刷新');
   let n = 0;
   return map(items, (item) => selected(item) ? byId[ids[n++]] : item);
+}
+
+// Both the delete dialog and the commit path use the same reference scan.
+// Only listener detours refer to inbounds. Dial detours name outbounds.
+function inbound_users(uci, site, tags) {
+  const users = [];
+  if (!length(tags)) return users;
+  for (let listener in [ ...(site.inbounds ?? []), ...(site.services ?? []) ]) {
+    if (!(listener.detour in tags)) continue;
+    const title = listener.type == 'api' ? 'sing-box API' : '入站 ' + (listener.tag || listener.type);
+    push(users, title + ' 的 detour 引用了 ' + listener.detour);
+  }
+  function referenced(rule) {
+    for (let tag in array(rule.inbound))
+      if (tag in tags) return tag;
+    for (let child in rule.rules ?? []) {
+      const found = referenced(child);
+      if (found) return found;
+    }
+  }
+  const files = lsdir(PROFILES);
+  if (!files) die('无法读取配置列表');
+  for (let file in sort(files)) {
+    const owner = match(file, /^([a-z0-9_]{1,32})\.json$/)?.[1];
+    if (!owner) continue;
+    const doc = load_document(profile_file(owner));
+    const title = uci.get('hako', 'profile_' + owner, 'title') || owner;
+    for (let kind in [ 'dns', 'route' ]) {
+      let index = 0;
+      for (let rule in doc[kind]?.rules ?? []) {
+        index++;
+        const tag = referenced(rule);
+        if (tag) push(users, '配置「' + title + '」的' + (kind == 'dns' ? ' DNS 规则' : '路由规则') +
+          ' #' + index + ' 引用了 ' + tag);
+      }
+    }
+  }
+  return users;
 }
 
 function custom_inbound(item) {
@@ -481,4 +520,4 @@ function change_profile(uci, name, doc, site, data) {
   return { profileChanged, deviceChanged, previous, subscriptions, source };
 }
 
-export { inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { inbound_users, inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

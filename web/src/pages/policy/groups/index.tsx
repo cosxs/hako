@@ -32,7 +32,7 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
         }
       }
     },
-    onSettled: () => invalidateProfile(client, true),
+    onSettled: () => invalidateProfile(client, { outbounds: true }),
   })
   const { group, test, testing } = usePolicyRuntime()
   const [dialog, setDialog] = useState<DialogState>(null)

@@ -8,7 +8,7 @@ import { clash_api, clash_request, config_modes } from 'hako.clash';
 import { dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
 import { valid_name, subscription_file } from 'hako.profile';
 import { PROFILES, DEVICE_FILE, profile_file, load_document, read_items, GROUPS, fingerprint } from 'hako.native';
-import { settings, snapshot, item_view, template_rules, inbound_snapshot } from 'hako.editor';
+import { inbound_users, settings, snapshot, item_view, template_rules, inbound_snapshot } from 'hako.editor';
 
 const GENERATOR = '/usr/share/hako/ucode/generate.uc';
 const RUN_DIR = '/var/run/hako';
@@ -167,6 +167,13 @@ function read_config(config) {
   try {
     const db = cursor();
     if (config == 'settings') return { settings: settings(db) };
+    const inbound = match(config ?? '', /^native:inbound-users:([A-Za-z0-9_]{1,64})$/)?.[1];
+    if (inbound) {
+      const site = load_document(DEVICE_FILE);
+      const entry = filter(read_items(db, '@device', site), (i) => i.kind == 'inbound' && i.id == inbound)[0];
+      if (!entry) return { error: '入站已变化，请重新打开' };
+      return { users: entry.value.tag ? inbound_users(db, site, [ entry.value.tag ]) : [] };
+    }
     if (config == 'native:inbound')
       return inbound_snapshot(current_profile(), read_items(db, '@device', load_document(DEVICE_FILE)));
     const name = config == 'native:profile' ? current_profile() : match(config ?? '', /^native:profile:([a-z0-9_]+)$/)?.[1];

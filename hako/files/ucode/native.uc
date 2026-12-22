@@ -162,6 +162,62 @@ function save_extras(uci, owner, items) {
   }
 }
 
+// Device JSON has no IDs. Match unchanged tags first, then only unambiguous
+// tag-only edits. Never pair listeners by their position in an array.
+function save_device_items(uci, current, next) {
+  const items = read_items(uci, '@device', next);
+  const old = filter(read_items(uci, '@device', current), (i) => i.kind == 'inbound');
+  const rows = filter(items, (i) => i.kind == 'inbound');
+  const tags = {};
+  const pending = [];
+  let builtin = false;
+  for (let row in rows) {
+    const v = row.value;
+    if (v.tag) {
+      if (type(v.tag) != 'string' || !length(trim(v.tag)) || match(v.tag, /[\r\n]/)) die('入站标签无效');
+      if (exists(tags, v.tag)) die('重复的入站标签：' + v.tag);
+      tags[v.tag] = true;
+    }
+    const previous = filter(old, (i) => i.value.tag === v.tag && i.value.type == v.type)[0];
+    if (previous) {
+      if (previous.id == 'tun') builtin = true;
+      continue;
+    }
+    if (length(filter(old, (i) => v.tag && i.value.tag == v.tag)))
+      die('请先删除原入站，再使用相同标签创建其他类型的入站');
+    push(pending, row);
+  }
+  if (!builtin && length(filter(old, (i) => i.id == 'tun' && i.value.type == 'tun')))
+    die('内置 TUN 不允许删除或修改标签，请在入站配置中停用');
+
+  function body(v) {
+    const data = { ...v };
+    delete data.tag;
+    return sprintf('%J', canonical(data));
+  }
+  const removed = filter(old, (i) => !length(filter(rows, (r) => r.value.tag === i.value.tag)));
+  for (let row in pending) {
+    const v = row.value;
+    if (v.type == 'tun' && !builtin) {
+      row.id = 'tun';
+      builtin = true;
+    }
+    if (!(v.type in [ 'mixed', 'tproxy' ])) continue;
+    const previous = filter(removed, (i) => i.value.type == v.type);
+    if (!length(previous)) {
+      row.extra.enabled = '0';
+      continue;
+    }
+    const key = body(v);
+    const matches = filter(previous, (i) => body(i.value) == key);
+    if (length(matches) != 1 || length(filter(pending, (i) => body(i.value) == key)) != 1)
+      die('无法确认入站身份，请在入站配置中单独改名');
+    row.id = matches[0].id;
+    row.extra = matches[0].extra;
+  }
+  save_extras(uci, '@device', items);
+}
+
 function set_profile(uci, name, title, source) {
   if (!valid_name(name)) die('配置标识无效');
   const id = 'profile_' + name;
@@ -209,7 +265,7 @@ function seed(uci, owner, doc) {
 }
 
 export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, profile_file, load_document, has_api_listener,
-  ensure_dir, replace_file, array, fingerprint, read_items, save_extras, set_profile, seed, template_items, extension_keys };
+  ensure_dir, replace_file, array, fingerprint, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new
 // core features, stay on the original object. Preserve absent sections.

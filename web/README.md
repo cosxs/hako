@@ -71,9 +71,15 @@ pnpm build
 
 `runtime/` 管理 Clash API 的成员切换、测速和轮询。节点和策略组共用菜单操作及延迟展示，运行时操作独立于配置保存。
 
+### 入站配置
+
+`src/pages/takeover/` 的 `index.tsx` 管理卡片和删除确认，`inbound-dialog.tsx` 管理页签。TUN 使用 `tun/`，Mixed 和 TProxy 共用 `listeners/`。各目录的 `config.ts` 负责原生字段转换、校验，`fields.tsx` 保留表单布局。入站表单按编辑前后投影生成差量，保留未修改的属性、单位、单值或数组形式。
+
+`lib/takeover.ts` 提供跨页面的入站查询、启停写入和接管范围判断。运行状态页和入站页共用 `useInboundToggle`，只有一个可编辑 Mixed 时才提供快捷开关。删除弹窗查询具体引用，后端在保存时重新检查最终配置。
+
 ## 读取与保存
 
-出站策略、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它负责等待配置生效、提示结果和刷新相关缓存。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
+入站配置、出站策略、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它负责等待配置生效、提示结果和刷新相关缓存。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
 
 `lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，调用 `config_write` 提交修改。
 
@@ -82,6 +88,7 @@ pnpm build
 | `native:profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
 | `native:profile:<name>` | 指定配置的同类数据，用于跨配置引用检查 |
 | `native:inbound` | 全部入站，供入站配置页、运行状态页、规则集引用检查和本机接管设置共用 |
+| `native:inbound-users:<id>` | 指定入站被其他入站、API 监听、各配置的 DNS 和路由规则引用的位置 |
 | `settings` | Hako 自身的日志清理、测速和路由器接管设置，只接受白名单中的 UCI 选项 |
 
 原生快照包含 `items` 和 `revision`。每项的 `kind` 和 `id` 用于定位，`value` 是内核对象，`extra` 是 Hako 扩展。引用使用原生标签。DNS 服务器、DNS 规则、路由规则、规则集分别管理，不重复出现在基础设置对象中。逻辑规则的 `rules` 保留为嵌套数组。

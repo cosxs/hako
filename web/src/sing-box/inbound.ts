@@ -23,6 +23,7 @@ export type TunInbound = UdpNatOptions & {
   interface_name?: string
   address?: string | string[]
   mtu?: number
+  dns_mode?: string
   auto_route?: boolean
   auto_redirect?: boolean
   exclude_mptcp?: boolean

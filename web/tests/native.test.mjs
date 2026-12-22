@@ -39,7 +39,8 @@ const groups = await import('@/pages/policy/groups/config')
 const nodeFields = await import('@/pages/policy/nodes/fields')
 const nodes = await import('@/pages/policy/nodes/config')
 const { nodeInput, nodePatch } = await import('@/pages/policy/nodes/draft')
-const device = await import('@/lib/takeover')
+const device = await import('@/pages/takeover/config')
+const { primaryMixed } = await import('@/lib/takeover')
 const fixture = JSON.parse(readFileSync(new URL('../../tests/cases/node-options/expected.json', import.meta.url)))
 const testNodes = fixture.outbounds.filter(v => Object.hasOwn(policy.NODE_PROTOCOLS, v.type))
 
@@ -1130,4 +1131,55 @@ test('manual latency survives stale polls and out-of-order tests until a new mea
   assert.equal(latestDelay(history, success, 'A'), 82)
   assert.equal(latestDelay({ ...history, delays: { A: 64 } }, success, 'A'), 64)
   assert.equal(latestDelay({ ...history, groups: { G: { now: 'G' } } }, success, 'G'), null)
+})
+
+test('only a single Mixed listener has an unambiguous activity shortcut', () => {
+  const off = item('inbound', 'mixed_1', { type: 'mixed', tag: 'M' }, { enabled: false })
+  const on = item('inbound', 'mixed_2', { type: 'mixed', tag: 'N' })
+  assert.equal(primaryMixed({ items: [off] }), off)
+  assert.equal(primaryMixed({ items: [off, on] }), undefined)
+})
+
+test('listener conflicts distinguish TCP, UDP, inactive listeners and effective TUN DNS', () => {
+  const tun = item('inbound', 'tun', { type: 'tun', auto_route: true, tag: 'tun-in' })
+  const tcp = item('inbound', 'tcp', { type: 'tproxy', tag: 'TCP', network: ['tcp'], listen: '127.0.0.1', listen_port: 7900 })
+  const check = (items, port, network = '', ip = '127.0.0.1') => {
+    const data = { items, revision: 'test-revision' }
+    const draft = device.inboundValues(data, null, 'tproxy')
+    draft.listener.listen = ip
+    draft.listener.listen_port = String(port)
+    draft.network = network
+    return device.inboundErrors(data, null, draft).listener?.listen_port
+  }
+  assert.equal(check([tcp], 7900, 'udp'), undefined)
+  assert.match(check([tcp], 7900, 'tcp'), /TCP/)
+  assert.match(check([tcp], 7900), /TCP/)
+  assert.equal(check([tcp], 7900, 'tcp', '127.0.0.2'), undefined)
+  tcp.extra.enabled = false
+  assert.equal(check([tcp], 7900), undefined)
+  assert.match(check([tun], 1053), /DNS/)
+  tun.extra.enabled = false
+  assert.equal(check([tun], 1053), undefined)
+  const occupied = item('inbound', 'mixed', { type: 'mixed', tag: 'PortUser', listen_port: 1053 })
+  tun.value.address = ['172.19.0.1/30']
+  assert.throws(() => device.validateActivation({ items: [tun, occupied] }, tun), /PortUser/)
+  tun.extra.enabled = true
+  tun.value.dns_mode = 'disabled'
+  assert.equal(check([tun], 1053), undefined)
+  delete tun.value.dns_mode
+  const dns = item('inbound', 'dns', { type: 'direct', tag: 'dns-in', listen: '::', listen_port: 11053 })
+  assert.equal(check([tun, dns], 1053), undefined)
+  assert.match(check([tun, dns], 11053), /dns-in/)
+})
+
+test('inbound patches keep explicit false and preserve the format of untouched fields', async () => {
+  const mixed = item('inbound', 'mixed_1', { type: 'mixed', tag: 'M', listen: '127.0.0.1', listen_port: 7900,
+    tcp_fast_open: true, tls: { enabled: true, future: 3 }, users: [{ username: 'u', password: 'p' }] })
+  const data = { items: [mixed], revision: 'test-revision' }
+  const draft = device.inboundValues(data, mixed)
+  draft.listener.tcp_fast_open = false
+  draft.users = []
+  const [op] = await submitted(() => device.saveInbound(data, mixed, draft))
+  assert.deepEqual(op.value, { tcp_fast_open: false })
+  assert.deepEqual(op.unset, ['users'])
 })

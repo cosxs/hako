@@ -5,7 +5,7 @@
 import { cursor } from 'uci';
 import { readfile, writefile } from 'fs';
 import { current_profile, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
-import { router_users, bypass_ids, tun_mac_filter, tun_route } from 'hako.config';
+import { dns_listener, router_users, bypass_ids, tun_mac_filter, tun_route } from 'hako.config';
 import { array, GROUPS, DEVICE_FILE, profile_file, load_document, read_items, assemble, has_api_listener } from 'hako.native';
 
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
@@ -13,7 +13,6 @@ uci.load('hako');
 const profile = current_profile(uci);
 const config = load_document(profile_file(profile));
 const device = load_document(DEVICE_FILE);
-const hasDnsListener = length(filter(device.inbounds ?? [], (v) => v.tag == 'dns-in'));
 function active(owner, doc) {
   return filter(read_items(uci, owner, doc), (item) => item.extra.enabled != '0');
 }
@@ -49,7 +48,7 @@ for (let inbound in config.inbounds) {
 // The gateway and loopback DNS redirects need a local destination. Only
 // materialize it in the running TUN configuration, never in a user's file.
 const tun = tun_route(config);
-if (tun && tun.dns_mode != 'disabled' && !hasDnsListener)
+if (tun && tun.dns_mode != 'disabled' && !dns_listener(config))
   push(config.inbounds, { type: 'direct', tag: 'dns-in', listen: '::', listen_port: 1053 });
 
 function bool(value) {

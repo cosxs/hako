@@ -6,9 +6,9 @@ import { cursor } from 'uci';
 import { readfile, writefile, unlink, stat, access } from 'fs';
 import { current_profile, valid_name, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
-  load_document, read_items, save_extras, seed, set_profile, fingerprint } from 'hako.native';
-import { change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
-import { tun_route } from 'hako.config';
+  load_document, read_items, save_extras, save_device_items, seed, set_profile, fingerprint } from 'hako.native';
+import { inbound_users, change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
+import { dns_listener, tun_route } from 'hako.config';
 
 const action = ARGV[0], name = ARGV[1], id = ARGV[2], work = ARGV[3];
 const app = getenv('HAKO_APP') || '/usr/share/hako';
@@ -55,6 +55,10 @@ function preflight() {
   if (access('/usr/bin/sing-box', 'x') &&
       system(`/usr/bin/sing-box check -c ${path} -D ${running} >${work}/error 2>&1`)) {
     const message = trim(replace(readfile(work + '/error') ?? '', regexp('\x1b\\[[0-9;]*m', 'g'), ''));
+    if (action == 'use') {
+      const missing = match(message, /parse (route_(exclude_)?address_set): rule-set not found: (.+)$/);
+      if (missing) die('目标配置缺少 TUN 的 ' + missing[1] + ' 引用的规则集「' + missing[3] + '」，已保留原配置');
+    }
     // Explain a disappearing subscription target only after the core has rejected it.
     if (action == 'update') {
       const missing = match(message, /(default |rule\[([0-9]+)\]: )outbound not found: (.+)$/);
@@ -178,18 +182,8 @@ function main() {
       if (!(key in [ 'clash_api', 'cache_file' ])) die('设备不管理 ' + key);
     check_clash_controller(next.experimental?.clash_api?.external_controller);
     if (length(filter(next.services ?? [], (s) => s.type != 'api'))) die('设备服务仅支持 API');
-    const current = read_items(uci, '@device', load_document(DEVICE_FILE));
-    const local = read_items(uci, '@device', next);
-    for (let item in local) {
-      if (item.kind != 'inbound') continue;
-      const previous = filter(current, (v) => v.kind == 'inbound' && v.value.type == item.value.type);
-      if (item.value.type == 'tun' && length(previous) == 1) {
-        item.id = item.value.type;
-        item.extra = previous[0].extra;
-      }
-      if (item.value.type == 'tun' && !length(previous)) item.id = 'tun';
-    }
-    save_extras(uci, '@device', local);
+    dns_listener(next);
+    save_device_items(uci, parse(siteSource), next);
     outputs[DEVICE_FILE] = siteText;
   }
   const doc = parse(text), site = parse(siteText);
@@ -235,6 +229,14 @@ function main() {
     }
     if (length(siteText) > 1048576 || length(text) > 1048576) die('配置文件不得超过 1 MiB');
     if (siteText !== siteSource) outputs[DEVICE_FILE] = siteText;
+  }
+  // A reference can be created after the UI preview. Recheck removed tags
+  // under the shared write lock, using the final listener set of this batch.
+  if (action == 'site' || (action == 'native' && data.ops?.[0]?.kind == 'inbound')) {
+    const kept = map(site.inbounds ?? [], (v) => v.tag);
+    const removed = filter(map(parse(siteSource).inbounds ?? [], (v) => v.tag), (tag) => tag && !(tag in kept));
+    const users = inbound_users(uci, site, removed);
+    if (length(users)) die(users[0] + '，请先修改引用');
   }
   if (action == 'raw') {
     const next = read_items(uci, name, doc);

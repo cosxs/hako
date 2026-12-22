@@ -376,7 +376,7 @@ function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEntry; ki
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
           {isPending && <Skeleton className="h-full w-full rounded-lg" />}
-          {local && <p className="text-sm text-amber-700 dark:text-amber-400">已把未重名的自定义入站加入本机草稿。保存后将在此设备监听，请确认地址和端口。</p>}
+          {local && <p className="text-sm text-amber-700 dark:text-amber-400">已把未重名的自定义入站加入本机草稿。新增 Mixed 和 TProxy 默认停用，其他入站请确认监听地址和端口。</p>}
           {data && draft === null && missingDNS && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
             未找到 hijack-dns 规则，请检查 DNS 接管。
             {!readOnly && <Button size="sm" variant="outline" onClick={addDNSRules}>补齐到草稿</Button>}
