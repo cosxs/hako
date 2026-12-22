@@ -2,15 +2,15 @@
 // documents. Only UI state, identities and provider settings belong in UCI.
 'use strict';
 import { readfile, writefile, rename, unlink, stat, mkdir, chmod } from 'fs';
-import { valid_name } from 'hako.profile';
+import { valid_name, subscription_enabled } from 'hako.profile';
 
 const ROOT = getenv('HAKO_ROOT') || '/etc/hako';
 const TEMPLATES = getenv('HAKO_TEMPLATE_DIR') || '/usr/share/hako/template';
 const DEVICE_FILE = ROOT + '/sing-box.json';
 const PROFILES = ROOT + '/profiles';
-const EXTRA = [ 'policy_path', 'include_other_group',
-  'include_all_proxies', 'policy_regex_filter', 'update_interval', 'user_agent',
-  'external_policy_name_prefix', 'last_update' ];
+const MEMBER_KEYS = [ 'include_other_group', 'include_all_proxies', 'policy_regex_filter' ];
+const SUBSCRIPTION_KEYS = [ 'policy_path', 'update_interval', 'external_policy_name_prefix', 'user_agent' ];
+const EXTRA = [ ...MEMBER_KEYS, ...SUBSCRIPTION_KEYS, 'subscription_enabled', 'last_update' ];
 const GROUPS = [ 'selector', 'urltest' ];
 
 function array(v) {
@@ -83,6 +83,36 @@ function extension_keys(kind) {
   return fields;
 }
 
+// Keep UCI options flat and stable. The editor and generator deal in
+// separate members and subscription objects, not provider fields on nodes.
+function group_extra(extra) {
+  const members = {
+    include_other_group: array(extra.include_other_group),
+    include_all_proxies: extra.include_all_proxies == '1',
+    policy_regex_filter: extra.policy_regex_filter ?? ''
+  };
+  const subscription = { enabled: subscription_enabled(extra) };
+  for (let key in SUBSCRIPTION_KEYS)
+    subscription[key] = extra[key] ?? (key == 'update_interval' ? '24h' : '');
+  for (let key in [ ...MEMBER_KEYS, ...SUBSCRIPTION_KEYS, 'subscription_enabled' ]) delete extra[key];
+  extra.members = members;
+  extra.subscription = subscription;
+  return extra;
+}
+
+function storage_extra(extra) {
+  // Legacy imports are already in UCI form.
+  if (!extra?.subscription) return extra ?? {};
+  const sub = extra.subscription;
+  const fields = { ...extra, ...extra.members };
+  fields.include_all_proxies = extra.members.include_all_proxies ? '1' : null;
+  if (sub.policy_path || sub.user_agent || sub.external_policy_name_prefix || sub.update_interval != '24h') {
+    for (let key in SUBSCRIPTION_KEYS) fields[key] = sub[key];
+    fields.subscription_enabled = sub.enabled ? '1' : '0';
+  }
+  return fields;
+}
+
 function extensions(uci, owner) {
   const result = {};
   uci.foreach('hako', 'extension', (s) => {
@@ -106,6 +136,7 @@ function read_items(uci, owner, doc) {
     const extra = {};
     for (let k in extension_keys(kind))
       if (ext?.[k] != null) extra[k] = ext[k];
+    if (kind == 'outbound' && value.type in GROUPS) group_extra(extra);
     let id = ext?.id || key;
     if (used[id] || (!ext?.id && reserved[id])) {
       let n = 0;
@@ -150,9 +181,10 @@ function save_extras(uci, owner, items) {
   const counts = {};
   for (let item in items) {
     const key = identity(item.kind, item.value, counts);
+    const fields = storage_extra(item.extra);
     const extra = {};
     for (let k in extension_keys(item.kind)) {
-      const v = item.extra?.[k];
+      const v = fields[k];
       if (v == null || v === '' || (type(v) == 'array' && !length(v))) continue;
       if (k == 'enabled' && v != '0') continue;
       extra[k] = v;
@@ -267,7 +299,7 @@ function seed(uci, owner, doc) {
   return items;
 }
 
-export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, profile_file, load_document, has_api_listener,
+export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_api_listener,
   ensure_dir, replace_file, array, fingerprint, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new

@@ -18,7 +18,7 @@ function refers(value: unknown, section: OutboundItem) {
 export function groupContainers(profile: Profile, name: string | null) {
   const groups = profile.outbounds.filter(isGroup)
   const contains = (group: OutboundItem, member: OutboundItem) =>
-    group !== member && (refers(group.value.outbounds, member) || refers(group.extra.include_other_group, member) || (group.id === 'global' && !member.extra.hidden))
+    group !== member && (refers(group.value.outbounds, member) || refers(group.extra.members?.include_other_group, member) || (group.id === 'global' && !member.extra.hidden))
   const containers = new Set<OutboundItem>()
   const self = groups.find((group) => group.id === name)
   if (!self) return containers
@@ -40,7 +40,7 @@ export function groupContainers(profile: Profile, name: string | null) {
 // elsewhere unnoticed
 export function outboundUsers(profile: Profile, section: OutboundItem) {
   const groups = profile.outbounds.filter(
-    (group) => isGroup(group) && group !== section && (refers(group.value.outbounds, section) || refers(group.extra.include_other_group, section) || refers(group.value.default, section)),
+    (group) => isGroup(group) && group !== section && (refers(group.value.outbounds, section) || refers(group.extra.members?.include_other_group, section) || refers(group.value.default, section)),
   )
   const blockers: string[] = []
 

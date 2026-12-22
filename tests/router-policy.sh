@@ -105,11 +105,11 @@ cmp "$cache" "$tmp/response.json"
 echo 'ok   subscription revisions and disabled tags'
 
 export HAKO_GROUP_REPORT="$tmp/report" HAKO_GROUP_DRAFT="$tmp/draft"
-echo '{"source":"provider","external_policy_name_prefix":"B","policy_regex_filter":"Osaka[[:digit:]]+"}' > "$tmp/draft"
+echo '{"source":"provider","external_policy_name_prefix":"B","members":{"policy_regex_filter":"Osaka[[:digit:]]+"}}' > "$tmp/draft"
 ucode "$HAKO_APP/ucode/generate.uc" > "$tmp/runtime"
 grep -q '"choices": *\[ *"B · Osaka2" *\]' "$tmp/report"
 ! grep -q 'B · Osaka2' "$tmp/runtime"
-echo '{"source":"provider","policy_regex_filter":"^(?:Tokyo|Osaka)"}' > "$tmp/draft"
+echo '{"source":"provider","members":{"policy_regex_filter":"^(?:Tokyo|Osaka)"}}' > "$tmp/draft"
 ucode "$HAKO_APP/ucode/generate.uc" > "$tmp/runtime"
 grep -q '正则表达式无效' "$tmp/report"
 unset HAKO_GROUP_REPORT HAKO_GROUP_DRAFT
@@ -126,3 +126,6 @@ update default mixed"
 touch "$tmp/failed.update.default.half"
 test "$(ucode "$HAKO_APP/ucode/due.uc" "$tmp")" = "update default mixed"
 echo 'ok   subscription intervals and failed update cooldown'
+sed -i "/option id 'mixed'/a\ option subscription_enabled '0'" "$tmp/hako"
+test -z "$(ucode "$HAKO_APP/ucode/due.uc" "$tmp")"
+echo 'ok   disabled subscriptions are never due'

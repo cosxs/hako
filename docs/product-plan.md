@@ -60,14 +60,18 @@
 
 #### 3.1.1 策略组的成员和订阅
 
-每个 `selector` 或 `urltest` 都能配置一个 `policy_path`。多个组复用同一个订阅时，在一个组里配置地址，其他组通过 `include_other_group` 引入它的成员。提供订阅的组可以设为隐藏，在「显示隐藏组」中管理。路由规则和拨号字段直接引用策略组。
+每个 `selector` 或 `urltest` 都能配置一个 `policy_path`。订阅卡片位于基本信息下方，新建组默认关闭订阅。开启 `subscription.enabled` 后同时展示 `policy_path`、`update_interval`、`external_policy_name_prefix` 和 `user_agent`。关闭后保留参数、缓存与上次更新时间，停止手动和自动更新，生成运行配置时跳过该组的订阅节点。仅靠该订阅提供成员的组在停用期间不写入运行配置，有其他可用成员的组继续使用这些成员。重新开启时，地址和 User-Agent 没变且缓存存在就复用缓存。
+
+策略组的扩展信息按 `hidden`、`members` 和 `subscription` 组织。`members` 包含 `include_other_group`、`include_all_proxies` 和 `policy_regex_filter`。UCI 沿用原有选项名称，用 `subscription_enabled` 存储订阅开关，独立于组自身的 `enabled`。没有开关的旧配置按是否填写 `policy_path` 判断初始状态。
+
+多个组复用同一个订阅时，在一个组里配置地址，其他组通过 `include_other_group` 引入它的成员。提供订阅的组可以设为隐藏，在「显示隐藏组」中管理。路由规则和拨号字段直接引用策略组。
 
 成员按下列顺序合并，重名时保留第一次出现的位置。
 
 1. `outbounds` 中手动排列的出站。引用其他策略组会保留该组的选择或测速行为。
 2. `include_other_group` 引入其他组已经解析的成员，支持递归。组内显式列出的子组保留为一个成员。
 3. `include_all_proxies` 启用后引入本地代理节点，排除直连、策略组、ShadowTLS 和订阅节点。
-4. `policy_path` 下载的 sing-box JSON 中可用的节点。
+4. 订阅启用时，`policy_path` 下载的 sing-box JSON 中可用的节点。
 
 `policy_regex_filter` 只筛选第 2 到 4 项，忽略大小写。默认成员候选和运行配置由同一个 ucode 函数展开。来自订阅的节点按原名匹配，按带前缀的名称保存。复制订阅组需选择未占用的前缀，停用的本地节点仍保留其标签。仅内置的 `global` 组自动收集本地代理、直连和可见组，普通组的 `hidden` 控制日常显示。
 

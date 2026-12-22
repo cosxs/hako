@@ -5,13 +5,18 @@ type Extra = {
   enabled: boolean
   hidden?: boolean
   builtin?: string
-  include_all_proxies?: boolean
-  include_other_group?: string[]
-  policy_path?: string
-  policy_regex_filter?: string
-  update_interval?: string
-  external_policy_name_prefix?: string
-  user_agent?: string
+  members?: {
+    include_other_group: string[]
+    include_all_proxies: boolean
+    policy_regex_filter: string
+  }
+  subscription?: {
+    enabled: boolean
+    policy_path: string
+    update_interval: string
+    external_policy_name_prefix: string
+    user_agent: string
+  }
   last_update?: string
 }
 

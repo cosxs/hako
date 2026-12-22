@@ -1,13 +1,8 @@
 import { first, itemsOf } from '@/lib/config'
 import type { GroupState } from '@/lib/groups'
-import { isGroup, type OutboundItem, type Profile } from '@/lib/policy'
+import { activeOutbound, isGroup, type Profile } from '@/lib/policy'
 
 type ChoiceGroup = { title: string; items: [string, string][] }
-
-// The generator skips disabled outbounds and groups still waiting for their first subscription.
-function activeOutbound(item: OutboundItem, state?: GroupState) {
-  return item.extra.enabled && (!item.extra.policy_path || !state || Object.hasOwn(state.members, item.id))
-}
 
 // This is a placeholder only. Selecting the same tag explicitly must still write route.final.
 export function implicitFinalLabel(profile: Profile, state?: GroupState) {

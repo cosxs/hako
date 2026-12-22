@@ -1,15 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
+import type { GroupState } from '@/lib/groups'
 import type { Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
 import type { memberDraft } from '@/pages/policy/groups/config'
 
-type Report = { choices: string[]; filter_error?: string; error?: string }
+type Report = { choices: string[]; cached?: GroupState['nodes'][string]; filter_error?: string; error?: string }
 
 export function useMemberChoices(profile: Profile, value: ReturnType<typeof memberDraft>, type: string) {
-  const dynamic = value.source || value.include_other_group.length || value.include_all_proxies === '1'
-  const request = value.policy_regex_filter || (type === 'selector' && dynamic) ? JSON.stringify(value) : ''
+  const dynamic = value.source || value.members.include_other_group.length || value.members.include_all_proxies
+  const request = value.members.policy_regex_filter || (type === 'selector' && dynamic) ? JSON.stringify(value) : ''
   const [draft, setDraft] = useState(request)
   useEffect(() => {
     if (request === draft) return

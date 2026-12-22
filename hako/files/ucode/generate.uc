@@ -66,6 +66,9 @@ const proxies = filter(outboundItems, (item) => !(item.value.type in GROUPS));
 // under a private directory, falling back to the current cache for others.
 const staged = getenv('HAKO_STAGED_SOURCES');
 const report = getenv('HAKO_GROUP_REPORT');
+const draftFile = getenv('HAKO_GROUP_DRAFT');
+const draft = report && draftFile ? json(readfile(draftFile)) : null;
+const draftNodes = [];
 const issues = [];
 function group_issue(message) {
   push(issues, message);
@@ -86,11 +89,14 @@ for (let name in [ ...localTags, ...map(config.endpoints ?? [], (e) => e.tag) ])
 }
 
 for (let group in groups) {
-  if (!group.extra.policy_path)
-    continue;
   const id = group.id;
+  const activeSource = group.extra.subscription.enabled;
+  // A paused cache is visible only to the editor while re-enabling this
+  // particular group. It must not register any names in the running profile.
+  if (!activeSource && (draft?.source != id || !group.extra.subscription.policy_path || group.extra.last_update === '0'))
+    continue;
   const path = subscription_file(profile, id);
-  const prefix = subscription_prefix(group.extra);
+  const prefix = subscription_prefix(group.extra.subscription);
   let sub = null;
   try {
     if (path)
@@ -107,6 +113,10 @@ for (let group in groups) {
           node.type in [ 'direct', 'block', 'dns', 'selector', 'urltest' ])
         continue;
       const nodeTag = subscription_node(prefix, node.tag);
+      if (!activeSource) {
+        push(draftNodes, { type: node.type, original: node.tag, tag: nodeTag });
+        continue;
+      }
       if (taken[nodeTag]) {
         group_issue(`${tag(group)} 的节点「${nodeTag}」重名，请调整节点前缀`);
         continue;
@@ -121,6 +131,7 @@ for (let group in groups) {
     }
   }
 
+  if (!activeSource) continue;
   for (let n in nodes) {
     if (n.node.detour == null)
       continue;
@@ -140,11 +151,15 @@ for (let group in groups) {
   }
 }
 
-// A migrated, never downloaded source has no usable outbound yet. Keep it
-// editable in the source, but do not create a bogus empty group on startup.
-groups = filter(groups, (g) => !g.extra.policy_path || hasMembers[g.id] ||
-  length(array(g.value.outbounds)) || length(array(g.extra.include_other_group)) || bool(g.extra.include_all_proxies));
+// A paused source can be the group's only member source. Keep the group in
+// the editable profile but omit it from the runtime if no members remain.
+function paused(group) {
+  return !!group.extra.subscription?.policy_path && !group.extra.subscription.enabled;
+}
 
+// A legacy subscription may not have completed its first download yet.
+groups = filter(groups, (g) => !g.extra.subscription.enabled || hasMembers[g.id] ||
+  length(array(g.value.outbounds)) || length(g.extra.members.include_other_group) || g.extra.members.include_all_proxies);
 
 function find(candidates, ref) {
   for (let o in candidates)
@@ -166,7 +181,7 @@ function global_members() {
 
 function group_refs(group) {
   const refs = [];
-  for (let ref in [ ...array(group.value.outbounds), ...array(group.extra.include_other_group) ]) {
+  for (let ref in [ ...array(group.value.outbounds), ...array(group.extra.members.include_other_group) ]) {
     const member = find(groups, ref);
     if (member)
       push(refs, member);
@@ -209,9 +224,9 @@ function group_members(group) {
   const members = [];
   const seen = {};
   let pattern = null;
-  if (group.extra.policy_regex_filter) {
+  if (group.extra.members.policy_regex_filter) {
     try {
-      pattern = regexp(group.extra.policy_regex_filter, 'i');
+      pattern = regexp(group.extra.members.policy_regex_filter, 'i');
     }
     catch (e) {
       if (id == '@draft') group.filter_error = '正则表达式无效';
@@ -235,7 +250,7 @@ function group_members(group) {
   for (let ref in array(group.value.outbounds)) {
     if (ref in disabled) continue;
     const other = find(groups, ref);
-    if (loop(other))
+    if (loop(other) || (other && paused(other) && !length(group_members(other))))
       continue;
     const name = resolve(ref);
     if (name)
@@ -243,7 +258,7 @@ function group_members(group) {
     else
       group_issue(`${tag(group)} 引用了不可用的出站：${ref}`);
   }
-  for (let ref in array(group.extra.include_other_group)) {
+  for (let ref in array(group.extra.members.include_other_group)) {
     if (ref in disabled) continue;
     const other = find(groups, ref);
     if (!other) {
@@ -254,7 +269,7 @@ function group_members(group) {
       for (let name in group_members(other))
         add(name, true);
   }
-  if (bool(group.extra.include_all_proxies) || global_group(group))
+  if (group.extra.members.include_all_proxies || global_group(group))
     for (let proxy in proxies)
       if (!(proxy.value.type in [ 'direct', 'shadowtls' ]))
         add(tag(proxy), true);
@@ -265,9 +280,13 @@ function group_members(group) {
       if (proxy.value.type == 'direct')
         add(tag(proxy), false);
     for (let other in global_members())
-      add(tag(other), false);
+      if (!paused(other) || length(group_members(other))) add(tag(other), false);
   }
 
+  if (!length(members) && paused(group)) {
+    push(disabled, tag(group));
+    return members;
+  }
   if (!length(members) && id != '@draft')
     group_issue(`策略组「${tag(group)}」没有可用成员，请检查来源和筛选条件`);
   expanded[id] = members;
@@ -283,8 +302,9 @@ for (let item in items) {
     const group = find(groups, node.tag);
     if (!group) continue;
     node.outbounds = group_members(group);
+    if (!length(node.outbounds) && paused(group)) continue;
     if (node.default && !(node.default in node.outbounds)) {
-      if (!(node.default in disabled)) group_issue(`${node.tag} 的默认出站不是当前成员`);
+      if (!(node.default in disabled) && !paused(group)) group_issue(`${node.tag} 的默认出站不是当前成员`);
       delete node.default;
     }
   }
@@ -293,15 +313,14 @@ for (let item in items) {
 
 // A selector draft reads only the existing cache. It never fetches a URL
 // or participates in the generated config or other groups' expansion.
-const draftFile = getenv('HAKO_GROUP_DRAFT');
-if (report && draftFile) {
-  const draft = json(readfile(draftFile));
-  const group = { id: '@draft', value: { outbounds: draft.outbounds }, extra: draft };
+if (draft) {
+  const group = { id: '@draft', value: { outbounds: draft.outbounds }, extra: { members: draft.members ?? {} } };
   const prefix = subscription_prefix(draft);
-  sourceNodes[group.id] = map(sourceNodes[draft.source] ?? [], (n) =>
+  sourceNodes[group.id] = map(sourceNodes[draft.source] ?? draftNodes, (n) =>
     ({ type: n.type, original: n.original, tag: subscription_node(prefix, n.original) }));
   const choices = group_members(group);
-  writefile(report, sprintf('%J', { choices, filter_error: group.filter_error }));
+  const cached = map(draftNodes, (n) => ({ tag: n.tag, name: n.original }));
+  writefile(report, sprintf('%J', { choices, cached, filter_error: group.filter_error }));
 } else if (report) {
   const nodes = {};
   for (let id, entries in sourceNodes)

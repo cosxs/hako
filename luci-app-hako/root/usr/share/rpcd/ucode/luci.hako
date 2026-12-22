@@ -6,7 +6,7 @@ import * as socket from 'socket';
 import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
 import { dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
-import { valid_name, subscription_file } from 'hako.profile';
+import { valid_name, subscription_enabled, subscription_file } from 'hako.profile';
 import { PROFILES, DEVICE_FILE, profile_file, load_document, read_items, GROUPS, fingerprint } from 'hako.native';
 import { inbound_users, settings, snapshot, item_view, template_rules, inbound_snapshot } from 'hako.editor';
 
@@ -138,7 +138,7 @@ function list_profiles() {
   const profiles = [], db = cursor();
   const counts = {};
   db.foreach('hako', 'extension', (s) => {
-    if (s.policy_path) counts[s.owner] = (counts[s.owner] ?? 0) + 1;
+    if (subscription_enabled(s) && s.enabled != '0') counts[s.owner] = (counts[s.owner] ?? 0) + 1;
   });
   for (let file in lsdir(PROFILES) ?? []) {
     const name = match(file, /^([a-z0-9_]+)\.json$/)?.[1];

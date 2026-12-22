@@ -4,7 +4,7 @@
 'use strict';
 import { cursor } from 'uci';
 import { readfile, writefile, unlink, stat, access } from 'fs';
-import { current_profile, valid_name, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
+import { current_profile, valid_name, subscription_enabled, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
   load_document, read_items, save_extras, save_device_items, seed, set_profile, fingerprint } from 'hako.native';
 import { check_dns_servers, inbound_users, change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
@@ -192,7 +192,7 @@ function main() {
     const copied = read_items(uci, data.source, doc);
     save_extras(uci, name, copied);
     for (let row in copied) {
-      if (!row.extra.policy_path) continue;
+      if (!row.extra.subscription?.policy_path) continue;
       const content = readfile(subscription_file(data.source, row.id));
       if (content) {
         replace_file(`${work}/sources/${row.id}.json`, content);
@@ -220,9 +220,9 @@ function main() {
       // Detach an obsolete cache in the same transaction as its group.
       const subscribed = {};
       for (let item in result.source)
-        if (item.kind == 'outbound' && item.extra.policy_path) subscribed[item.id] = true;
+        if (item.kind == 'outbound' && item.extra.subscription?.policy_path) subscribed[item.id] = true;
       for (let item in oldItems) {
-        if (!item.extra.policy_path || subscribed[item.id]) continue;
+        if (!item.extra.subscription?.policy_path || subscribed[item.id]) continue;
         const cached = subscription_file(name, item.id);
         if (cached && stat(cached)) outputs[cached] = null;
       }
@@ -242,7 +242,7 @@ function main() {
     const next = read_items(uci, name, doc);
     check_dns_servers(oldItems, next);
     for (let item in oldItems) {
-      if (item.extra.policy_path && !length(filter(next, (v) => v.id == item.id && v.value.type in GROUPS)))
+      if (item.extra.subscription?.policy_path && !length(filter(next, (v) => v.id == item.id && v.value.type in GROUPS)))
         die('请先在策略页解除订阅或重命名策略组：' + item.value.tag);
     }
     save_extras(uci, name, next);
@@ -251,14 +251,15 @@ function main() {
   if (length(subscriptions) || action in [ 'update', 'use', 'prepare' ]) {
     const records = [];
     uci.foreach('hako', 'extension', (s) => {
-      if (s.owner == name && s.policy_path && s.enabled != '0' &&
+      if (s.owner == name && subscription_enabled(s) && s.enabled != '0' &&
           (s.id in subscriptions || (action == 'update' && s.id == id) || action in [ 'use', 'prepare' ])) push(records, s);
     });
     for (let s in records) {
       const target = subscription_file(name, s.id);
       if (!target) die('无效的订阅标识');
-      const old = filter(oldItems, (i) => i.id == s.id)[0]?.extra;
-      if (action != 'update' && stat(target) && s.policy_path == old?.policy_path && s.user_agent == old?.user_agent) continue;
+      const old = filter(oldItems, (i) => i.id == s.id)[0]?.extra.subscription;
+      if (action != 'update' && stat(target) && s.last_update !== '0' &&
+          s.policy_path == old?.policy_path && (s.user_agent ?? '') == (old?.user_agent ?? '')) continue;
       outputs[target] = fetch(s.policy_path, s.user_agent, s.id);
       uci.set('hako', s['.name'], 'last_update', '' + time());
       updated = true;

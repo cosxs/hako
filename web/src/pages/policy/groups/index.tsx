@@ -20,7 +20,7 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
   const { data: status } = useQuery(statusQuery)
   const client = useQueryClient()
   const [showHidden, setShowHidden] = useState(false)
-  const providers = profile?.outbounds.filter((item) => isGroup(item) && item.extra.policy_path && item.extra.enabled) ?? []
+  const providers = profile?.outbounds.filter((item) => isGroup(item) && item.extra.subscription?.enabled && item.extra.enabled) ?? []
   const update = useMutation({
     mutationFn: async (items: OutboundItem[]) => {
       for (const item of items) {
@@ -63,12 +63,14 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
       {groups.map((section) => {
         const tag = label(section)
         const builtin = section.id === 'global'
-        const caption = [GROUP_TYPES[String(section.value.type)], !builtin && section.extra.hidden && '已隐藏', section.extra.policy_path && '订阅'].filter(Boolean).join(' · ')
+        const source = section.extra.subscription
+        const subscription = source?.enabled ? '订阅' : source?.policy_path ? '订阅已停用' : ''
+        const caption = [GROUP_TYPES[section.value.type], !builtin && section.extra.hidden && '已隐藏', subscription].filter(Boolean).join(' · ')
         return (
           <Tile key={section.id} caption={caption} name={tag} foot={<Now tag={tag} />}>
             <OutboundActions item={section} disabled={builtin} open={setDialog} />
             <DropdownMenuSeparator />
-            {section.extra.policy_path && (
+            {source?.enabled && (
               <>
                 <DropdownMenuItem disabled={update.isPending || !section.extra.enabled} onClick={() => update.mutate([section])}>更新订阅</DropdownMenuItem>
                 <DropdownMenuSeparator />

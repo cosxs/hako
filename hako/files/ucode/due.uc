@@ -2,7 +2,7 @@
 'use strict';
 import { cursor } from 'uci';
 import { stat } from 'fs';
-import { subscription_file } from 'hako.profile';
+import { subscription_enabled, subscription_file } from 'hako.profile';
 
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
 const now = time();
@@ -22,7 +22,7 @@ function seconds(rest) {
 
 uci.foreach('hako', null, (s) => {
   const remote = s['.type'] == 'profile' && s.type == 'remote';
-  if (!remote && !(s['.type'] == 'extension' && s.policy_path && s.enabled != '0')) return;
+  if (!remote && !(s['.type'] == 'extension' && subscription_enabled(s) && s.enabled != '0')) return;
   const name = remote ? substr(s['.name'], 8) : s.owner;
   const id = remote ? 'profile' : s.id;
   const interval = seconds(s.update_interval ?? '24h');

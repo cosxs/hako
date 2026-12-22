@@ -2,7 +2,7 @@
 // manage.uc holds the write lock and commits all affected documents together.
 'use strict';
 import { lsdir } from 'fs';
-import { PROFILES, profile_file, read_items, save_extras, assemble, array, fingerprint, GROUPS, extension_keys,
+import { PROFILES, profile_file, read_items, save_extras, assemble, array, fingerprint, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
   template_items, load_document, TEMPLATES, has_api_listener } from 'hako.native';
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
@@ -97,9 +97,7 @@ function item_view(item) {
   }
   const extra = { ...item.extra, enabled: item.extra.enabled != '0' };
   if (is_fakeip_server(item)) extra.builtin = 'fakeip';
-  for (let k in [ 'hidden', 'include_all_proxies' ])
-    if (extra[k] != null) extra[k] = extra[k] == '1';
-  if (extra.include_other_group != null) extra.include_other_group = array(extra.include_other_group);
+  if (extra.hidden != null) extra.hidden = extra.hidden == '1';
   return { kind: item.kind, id: item.id, value, extra };
 }
 
@@ -163,7 +161,7 @@ function patch_native(kind, value, patch, unset) {
   if (type(patch) != 'object' || type(unset) != 'array') die('配置修改格式错误');
   for (let key in [ ...keys(patch), ...unset ]) {
     if (type(key) != 'string' || !match(key, /^[a-z][a-z0-9_]*$/) ||
-        key in extension_keys(kind) ||
+        key in extension_keys(kind) || (kind == 'outbound' && key in [ 'members', 'subscription' ]) ||
         (key == 'enabled' && !(kind in [ 'ntp', 'cache_file' ])) ||
         (kind == 'dns' && key in [ 'rules', 'servers' ]) ||
         (kind == 'route' && key in [ 'rules', 'rule_set' ]))
@@ -177,25 +175,39 @@ function patch_native(kind, value, patch, unset) {
   return next;
 }
 
+function patch_group_options(item, key, changes) {
+  if (type(changes) != 'object') die('策略组扩展信息格式错误');
+  const subscription = key == 'subscription';
+  const allowed = subscription ? [ 'enabled', ...SUBSCRIPTION_KEYS ] : MEMBER_KEYS;
+  const next = { ...item.extra[key] };
+  for (let field, v in changes) {
+    if (!(field in allowed)) die('无效的策略组扩展字段');
+    if (field in [ 'enabled', 'include_all_proxies' ]) {
+      if (type(v) != 'bool') die('开关值必须为布尔值');
+    } else {
+      if (type(v) != (field == 'include_other_group' ? 'array' : 'string')) die('扩展字段类型无效');
+      for (let s in array(v))
+        if (type(s) != 'string' || match(s, /[\r\n]/)) die('扩展字段不允许换行');
+    }
+    next[field] = v;
+  }
+  item.extra[key] = next;
+}
+
 function patch_extra(item, changes) {
   if (changes == null) return;
   if (type(changes) != 'object') die('扩展信息格式错误');
   const group = item.kind == 'outbound' && item.value.type in GROUPS;
   for (let key, v in changes) {
-    if (!(key in extension_keys(item.kind)) ||
-        !(key == 'enabled' || (group && !(key in [ 'builtin', 'last_update' ]))))
-      die('无效的扩展字段');
-    if (key in [ 'enabled', 'hidden', 'include_all_proxies' ]) {
-      if (type(v) != 'bool') die('开关值必须为布尔值');
-      if (v == (key == 'enabled')) delete item.extra[key];
-      else item.extra[key] = v ? '1' : '0';
+    if (group && key in [ 'members', 'subscription' ]) {
+      patch_group_options(item, key, v);
       continue;
     }
-    if (type(v) != (key == 'include_other_group' ? 'array' : 'string')) die('扩展字段类型无效');
-    for (let s in array(v))
-      if (type(s) != 'string' || match(s, /[\r\n]/)) die('扩展字段不允许换行');
-    if (!length(v)) delete item.extra[key];
-    else item.extra[key] = v;
+    if (!(key in extension_keys(item.kind)) || !(key == 'enabled' || (group && key == 'hidden')))
+      die('无效的扩展字段');
+    if (type(v) != 'bool') die('开关值必须为布尔值');
+    if (v == (key == 'enabled')) delete item.extra[key];
+    else item.extra[key] = v ? '1' : '0';
   }
 }
 
@@ -419,7 +431,7 @@ function update_references(previous, source, local, endpoints) {
       if (v.default && removed(v.default)) delete v.default;
       rewrite(v, 'default', 'outbound');
       members(v, 'outbounds');
-      members(item.extra, 'include_other_group');
+      members(item.extra.members, 'include_other_group');
     } else {
       if (k == 'inbound') {
         rewrite(v, 'route_address_set', 'rule_set');
@@ -469,8 +481,8 @@ function check_value(kind, item, old) {
   }
   if (kind == 'outbound') {
     if (!v.type || (old && (old.type in GROUPS) != (v.type in GROUPS))) die('出站类型无效');
-    if (v.type in GROUPS && item.extra.policy_path && !match(item.extra.policy_path, /^https?:\/\/[^[:space:]]+$/i))
-      die('请检查订阅地址');
+    const sub = item.extra.subscription;
+    if (sub?.enabled && !match(sub.policy_path, /^https?:\/\/[^[:space:]]+$/i)) die('请检查订阅地址');
   }
   if (kind in RULES && v.type == 'logical' && (type(v.rules) != 'array' || !length(v.rules)))
     die('逻辑规则至少需要一条子规则');
@@ -539,12 +551,22 @@ function change_profile(uci, name, doc, site, data) {
       kind, id, extra: { ...(old?.extra ?? {}) },
       value: patch_native(kind, old?.value ?? {}, op.value ?? {}, op.unset ?? [])
     };
+    const group = kind == 'outbound' && next.value.type in GROUPS;
+    if (group && !old) group_extra(next.extra);
     patch_extra(next, op.extra);
-    check_value(kind, next, old?.value);
-    if (kind == 'outbound' && next.value.type in GROUPS) {
-      if (next.extra.policy_path) push(subscriptions, id);
-      else delete next.extra.last_update;
+    if (group) {
+      const sub = next.extra.subscription;
+      const saved = old?.extra.subscription;
+      if (sub.enabled) push(subscriptions, id);
+      else if (saved?.policy_path && !sub.policy_path) {
+        // Hidden controls do not detach a subscription.
+        next.extra.subscription = { ...saved, enabled: false };
+      } else if (saved?.policy_path && (sub.policy_path != saved.policy_path || sub.user_agent != saved.user_agent)) {
+        // Keep the old cache on disk, but never use it for another source.
+        next.extra.last_update = '0';
+      }
     }
+    check_value(kind, next, old?.value);
     if (old) items[at] = next;
     else if (kind == 'route_rule') {
       // New rules take priority over existing custom rules, never over the built-ins.

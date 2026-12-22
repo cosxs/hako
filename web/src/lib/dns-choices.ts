@@ -1,5 +1,5 @@
 import { itemsOf, type Item } from '@/lib/config'
-import { label, type Profile } from '@/lib/policy'
+import { activeOutbound, label, type Profile } from '@/lib/policy'
 
 export const STRATEGIES: Record<string, string> = {
   prefer_ipv4: '优先 IPv4',
@@ -34,7 +34,7 @@ export function domainResolverChoices(profile: Profile, exclude?: Item | null) {
 }
 
 export function dialChoices(profile: Profile, exclude?: Item | null) {
-  const outbounds = profile.outbounds.filter(s => s !== exclude && s.value.type !== 'direct' && s.id !== 'global' && s.extra.enabled)
+  const outbounds = profile.outbounds.filter(s => s !== exclude && s.value.type !== 'direct' && s.id !== 'global' && activeOutbound(s))
   return {
     outbounds: Object.fromEntries(outbounds.map(s => [label(s), label(s)])),
     resolvers: domainResolverChoices(profile, exclude),

@@ -32,6 +32,12 @@ function subscription_file(name, id) {
     ? `${SUBSCRIPTION_DIR}/${name}/${id}.json` : null;
 }
 
+// Older UCI extension rows have no switch. A configured URL meant enabled.
+// This flag controls only the source, never the group's own enabled state.
+function subscription_enabled(section) {
+  return !!section?.policy_path && (section.subscription_enabled ?? '1') == '1';
+}
+
 // Empty prefixes keep the provider's original name. Old profiles have an
 // explicit prefix after migration, including the old default (subscription name).
 function subscription_prefix(section) {
@@ -76,4 +82,4 @@ function migrate_groups(uci, pkg, test_url) {
 }
 
 export { migrate_groups, DEVICE, SUBSCRIPTION_DIR, valid_name, profile_package, current_profile, subscription_file,
-  subscription_prefix, subscription_node };
+  subscription_enabled, subscription_prefix, subscription_node };

@@ -22,7 +22,7 @@ export function OutboundSelect({
   invalid?: boolean
   onChange: (value: string) => void
 }) {
-  const subscribed = profile.outbounds.some(item => item.extra.enabled && item.extra.policy_path)
+  const subscribed = profile.outbounds.some(item => item.extra.enabled && item.extra.subscription?.policy_path)
   const { data: state } = useQuery(groupStateQuery(subscribed ? profile.name : ''))
   const { choices, items } = useMemo(() => {
     const choices = outboundChoices(profile, state, target === 'bypass')

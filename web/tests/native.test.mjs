@@ -544,10 +544,10 @@ test('final, route and bypass share concrete tags, including subscription nodes 
   const profile = source(
     item('route', 'route', {}),
     item('outbound', 'off', { type: 'socks', tag: 'Off' }, { enabled: false }),
-    item('outbound', 'waiting', { type: 'selector', tag: 'Waiting' }, { policy_path: 'https://example.org/list' }),
+    item('outbound', 'waiting', { type: 'selector', tag: 'Waiting' }, { subscription: { enabled: true, policy_path: 'https://example.org/list' } }),
     item('outbound', 'exit', { type: 'socks', tag: 'Exit' }),
     item('outbound', 'direct', { type: 'direct', tag: 'DIRECT' }, { hidden: true }),
-    item('outbound', 'auto', { type: 'urltest', tag: 'Auto' }, { policy_path: 'https://example.org/auto' }),
+    item('outbound', 'auto', { type: 'urltest', tag: 'Auto' }, { subscription: { enabled: true, policy_path: 'https://example.org/auto' } }),
     item('outbound', 'global', { type: 'selector', tag: 'Global' }, { hidden: true }),
   )
   const state = { members: { auto: ['Sub · A'], global: ['DIRECT', 'Exit', 'Auto'] },
@@ -919,11 +919,13 @@ test('group membership uses tags and subscription settings never enter the kerne
   const node = item('outbound', 'node_1', { type: 'socks', tag: 'Local' })
   const profile = source(node)
   const v = groups.groupFields(null, 'Select')
-  Object.assign(v, { outbounds: ['Local'], default: 'Local', hidden: true, policy_path: 'https://example.invalid/sub' })
+  Object.assign(v, { outbounds: ['Local'], default: 'Local', hidden: true })
+  Object.assign(v.subscription, { enabled: true, policy_path: 'https://example.invalid/sub' })
   const [add] = await submitted(() => groups.saveGroup(profile, null, false, v))
   assert.deepEqual(add.value, { type: 'selector', tag: 'Select', outbounds: ['Local'], default: 'Local' })
   assert.equal(add.extra.hidden, true)
-  assert.equal(add.extra.policy_path, v.policy_path)
+  assert.deepEqual(add.extra.subscription, { ...v.subscription, update_interval: '24h' })
+  assert.deepEqual(add.extra.members, v.members)
   const saved = item('outbound', add.id, add.value, add.extra)
   const [edit] = await submitted(() => groups.saveGroup(source(node, saved), saved, false, { ...v, hidden: false }))
   assert.deepEqual(edit.value, {})
@@ -1081,7 +1083,7 @@ test('only the none method permits an empty Shadowsocks password', () => {
 test('node and group labels reserve the final names of filtered subscription nodes', async () => {
   const { copyName, subscriptionTags } = await import('@/lib/outbounds')
   const provider = item('outbound', 'sub', { type: 'selector', tag: 'Trip', default: 'A · HK01' }, {
-    policy_path: 'https://example.invalid/list', user_agent: 'example', external_policy_name_prefix: 'A',
+    subscription: { enabled: true, policy_path: 'https://example.invalid/list', user_agent: 'example', external_policy_name_prefix: 'A' },
   })
   const profile = source(provider)
   const state = { nodes: { sub: [{ name: 'HK01', tag: 'A · HK01' }, { name: 'SG', tag: 'A · SG' }],
@@ -1098,24 +1100,64 @@ test('node and group labels reserve the final names of filtered subscription nod
   assert.equal(groups.prefixError(changed, state.nodes.sub, local, reserved), undefined)
   const [op] = await submitted(() => groups.saveGroup(profile, provider, true, changed))
   assert.equal(op.value.default, 'B · HK01')
-  assert.equal(op.extra.external_policy_name_prefix, 'B')
+  assert.equal(op.extra.subscription.external_policy_name_prefix, 'B')
   const tag = 'A · SG'
   assert.match(groups.groupErrors({ ...copy, tag }, local, reserved).tag, /订阅节点/)
   assert.match(nodes.nodeErrors({ ...nodes.nodeValues(null), tag }, local, reserved).tag, /订阅节点/)
   const request = groups.memberDraft(changed, provider)
   assert.equal(request.source, 'sub')
   assert.equal('policy_path' in request || 'user_agent' in request, false)
-  assert.equal(groups.memberDraft({ ...changed, policy_path: '' }, provider).source, '')
+  assert.equal(groups.memberDraft({ ...changed, subscription: { ...changed.subscription, policy_path: '' } }, provider).source, '')
 })
 
 test('subscription intervals allow manual mode and fractions of an hour, URLTest keeps HTTP', async () => {
-  const value = { ...groups.groupFields(null, 'T'), type: 'urltest', url: 'http://example.org/check',
-    policy_path: 'https://example.org/list', update_interval: '0.5' }
+  const value = { ...groups.groupFields(null, 'T'), type: 'urltest', url: 'http://example.org/check' }
+  Object.assign(value.subscription, { enabled: true, policy_path: 'https://example.org/list', update_interval: '0.5' })
   assert.deepEqual(groups.groupErrors(value, []), {})
   const [op] = await submitted(() => groups.saveGroup(source(), null, false, value))
-  assert.equal(op.extra.update_interval, '1800s')
-  assert.equal(groups.groupErrors({ ...value, update_interval: '0' }, []).update_interval, undefined)
-  assert.ok(groups.groupErrors({ ...value, update_interval: '0.01' }, []).update_interval)
+  assert.equal(op.extra.subscription.update_interval, '1800s')
+  value.subscription.update_interval = '0'
+  assert.equal(groups.groupErrors(value, []).update_interval, undefined)
+  value.subscription.update_interval = '0.01'
+  assert.ok(groups.groupErrors(value, []).update_interval)
+})
+
+test('subscription.enabled gates validation, projected nodes and updates independently from group membership', async () => {
+  const fresh = groups.groupFields(null, 'Manual')
+  assert.equal(fresh.subscription.enabled, false)
+  assert.equal(fresh.subscription.update_interval, '24')
+  assert.ok(groups.groupErrors(fresh, []).outbounds)
+  fresh.subscription.enabled = true
+  assert.ok(groups.groupErrors(fresh, []).policy_path)
+  const members = { include_other_group: ['APAC'], include_all_proxies: true, policy_regex_filter: 'HK' }
+  const subscription = { enabled: true, policy_path: 'https://example.invalid/feed', update_interval: '90m',
+    external_policy_name_prefix: 'A', user_agent: 'test' }
+  const section = item('outbound', 'source', { type: 'selector', tag: 'Source', outbounds: ['DIRECT'] }, {
+    hidden: true, members, subscription, last_update: '123',
+  })
+  const p = source(section)
+  const draft = groups.groupFields(section, 'Source')
+  assert.equal(draft.subscription.update_interval, '1.5')
+  assert.deepEqual(draft.members, members)
+  assert.equal(groups.memberDraft(draft, section).source, 'source')
+  draft.subscription.enabled = false
+  assert.deepEqual(groups.groupErrors(draft, []), {})
+  assert.equal(groups.memberDraft(draft, section).source, '')
+  assert.equal(groups.prefixError(draft, [{ name: 'HK' }], ['A · HK'], new Set()), undefined)
+  const [op] = await submitted(() => groups.saveGroup(p, section, false, draft))
+  assert.deepEqual(op.value, {})
+  assert.deepEqual(op.unset, [])
+  assert.equal(op.extra.subscription.enabled, false)
+  assert.equal(op.extra.enabled, undefined)
+  assert.equal(op.extra.members, undefined)
+  assert.equal(section.extra.subscription.enabled, true)
+  const paused = { ...section, extra: { ...section.extra, subscription: { ...subscription, enabled: false } } }
+  const resume = groups.groupFields(paused, 'Source')
+  resume.subscription.enabled = true
+  const [change] = await submitted(() => groups.saveGroup(source(paused), paused, false, resume))
+  assert.equal(change.extra.subscription.enabled, true)
+  assert.equal(change.extra.last_update, undefined)
+  assert.deepEqual(groups.groupErrors({ ...draft, members: fresh.members, outbounds: [] }, []), {})
 })
 
 test('manual latency survives stale polls and out-of-order tests until a new measurement', async () => {

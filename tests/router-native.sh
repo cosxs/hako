@@ -465,10 +465,70 @@ cmp "$HAKO_ROOT/profiles/foreign.json" "$HAKO_ROOT/profiles/editable.json"
 echo 'ok   remote read-only profile and invalid update'
 
 cp "$HAKO_ROOT/profiles/foreign.json" "$tmp/response.json"
-profile_edit default '[{"action":"add","id":"provider","kind":"outbound","extra":{"hidden":true,"policy_path":"https://example.invalid/sub","update_interval":"24h"},"value":{"type":"selector","tag":"Airport"}}]'
+profile_edit default '[{"action":"add","id":"provider","kind":"outbound","extra":{"hidden":true,"subscription":{"enabled":true,"policy_path":"https://example.invalid/sub","update_interval":"24h"}},"value":{"type":"selector","tag":"Airport"}}]'
 grep -q '"Example"' "$wd/config.json"
 if grep -qE 'Example|policy_path|example.invalid|hidden' "$file"; then exit 1; fi
 cp "$file" "$tmp/initial"
+# No network access or cache churn while paused, including on switch/startup.
+provider_cache="$HAKO_SUBSCRIPTION_DIR/default/provider.json"
+cp "$provider_cache" "$tmp/paused-original"
+paused_edit() {
+  profile_edit default "[{\"action\":\"set\",\"kind\":\"outbound\",\"id\":\"provider\",\"extra\":{\"subscription\":{\"enabled\":$1}}}]"
+}
+# Any request while the cache should be reused must fail the test.
+mv "$tmp/response.json" "$tmp/download-disabled"
+paused_edit false
+cmp "$tmp/paused-original" "$provider_cache"
+if grep -qE '"(Example|Airport)"' "$wd/config.json" || grep -q provider "$wd/report"; then exit 1; fi
+cmp "$tmp/initial" "$file"
+echo '{"source":"provider","external_policy_name_prefix":"draft","members":{}}' >"$tmp/draft"
+HAKO_GROUP_REPORT="$tmp/preview" HAKO_GROUP_DRAFT="$tmp/draft" \
+  ucode "$HAKO_APP/ucode/generate.uc" >"$tmp/preview-runtime"
+grep -q '"draft · Example"' "$tmp/preview"
+if grep -q '"Example"' "$tmp/preview-runtime"; then exit 1; fi
+grep -q "option subscription_enabled '0'" "$tmp/hako"
+grep -q "option policy_path 'https://example.invalid/sub'" "$tmp/hako"
+grep -q "option update_interval '24h'" "$tmp/hako"
+if manage update default provider '{}' >/dev/null; then exit 1; fi
+grep -q '没有启用订阅' "$tmp/reply"
+manage prepare default profile '{}'
+manage use default profile '{}'
+if grep -q '"Example"' "$wd/config.json"; then exit 1; fi
+manage copy pausedcopy profile '{"title":"Paused copy","source":"default"}'
+cmp "$tmp/paused-original" "$HAKO_SUBSCRIPTION_DIR/pausedcopy/provider.json"
+if grep -q '"Example"' "$wd/config.json"; then exit 1; fi
+manage remove pausedcopy profile '{}'
+paused_edit true
+grep -q '"Example"' "$wd/config.json"
+cmp "$tmp/paused-original" "$provider_cache"
+# A group with static and dynamic members remains usable with its source off.
+profile_edit default '[{"action":"set","id":"provider","kind":"outbound","value":{"outbounds":["DIRECT"],"default":"Example"},"extra":{"members":{"include_all_proxies":false,"include_other_group":[],"policy_regex_filter":"Example"}}}]'
+paused_edit false
+ucode -e '
+  const c=json(require("fs").readfile(ARGV[0]));
+  const g=filter(c.outbounds, x=>x.tag=="Airport")[0];
+  if (join(",",g.outbounds)!="DIRECT" || g.default || length(filter(c.outbounds,x=>x.tag=="Example"))) die("wrong paused members");
+' "$wd/config.json"
+paused_edit true
+ucode -e '
+  const c=json(require("fs").readfile(ARGV[0]));
+  const g=filter(c.outbounds, x=>x.tag=="Airport")[0];
+  if (join(",",g.outbounds)!="DIRECT,Example" || g.default!="Example") die("wrong resumed members");
+' "$wd/config.json"
+profile_edit default '[{"action":"set","id":"provider","kind":"outbound","unset":["outbounds","default"],"extra":{"members":{"policy_regex_filter":""}}}]'
+mv "$tmp/download-disabled" "$tmp/response.json"
+cp "$file" "$tmp/initial"
+# An edited URL on a paused source never reuses stale nodes on resume.
+profile_edit default '[{"action":"set","id":"provider","kind":"outbound","extra":{"subscription":{"enabled":false,"policy_path":"https://example.invalid/changed","user_agent":"Example UA","external_policy_name_prefix":"X"}}}]'
+grep -q "option last_update '0'" "$tmp/hako"
+mv "$tmp/response.json" "$tmp/download-disabled"
+if paused_edit true > /dev/null; then exit 1; fi
+cmp "$tmp/paused-original" "$provider_cache"
+grep -q "option subscription_enabled '0'" "$tmp/hako"
+mv "$tmp/download-disabled" "$tmp/response.json"
+profile_edit default '[{"action":"set","id":"provider","kind":"outbound","extra":{"subscription":{"enabled":true,"policy_path":"https://example.invalid/sub","user_agent":"","external_policy_name_prefix":""}}}]'
+grep -q '"Example"' "$wd/config.json"
+echo 'ok   pause, cached resume, inactive updates and subscription-only groups'
 cp "$HAKO_SUBSCRIPTION_DIR/default/provider.json" "$tmp/nodes"
 echo '{"outbounds":[{"type":"socks","tag":"Global","server":"192.0.2.10","server_port":1080}]}' >"$tmp/response.json"
 if manage update default provider '{}'; then exit 1; fi

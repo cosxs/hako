@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { first, itemsOf, readSource, text, type Item, type Source } from '@/lib/config'
+import { first, itemsOf, list, readSource, text, type Item, type Source } from '@/lib/config'
+import type { GroupState } from '@/lib/groups'
 
 export const GROUP_TYPES: Record<string, string> = {
   selector: '手动选择',
@@ -29,6 +30,17 @@ export type OutboundItem = Item<'outbound'>
 
 export function isGroup(item: Item) {
   return item.kind === 'outbound' && Object.hasOwn(GROUP_TYPES, text(item.value.type))
+}
+
+// The group remains editable when its only source is paused, but cannot
+// be a runtime destination until at least one member is available.
+export function activeOutbound(item: OutboundItem, state?: GroupState) {
+  if (!item.extra.enabled) return false
+  const { subscription, members } = item.extra
+  if (!subscription?.policy_path) return true
+  if (state) return Object.hasOwn(state.members, item.id)
+  return subscription.enabled || !!list(item.value.outbounds).length ||
+    !!members?.include_other_group.length || !!members?.include_all_proxies
 }
 
 export function label(item: Item) {
