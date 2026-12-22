@@ -1,93 +1,41 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { toast } from 'sonner'
-import { z } from 'zod'
 
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { validHours } from '@/lib/duration'
-import { effectToast, untilApplied } from '@/lib/hako'
-import { headlessMatches, headlessRulesError } from '@/lib/headless-rules'
-import { label, type Profile } from '@/lib/policy'
-import { routeHttpClientChoices } from '@/lib/rules'
+import { useSave } from '@/hooks/use-save'
+import { headlessMatches, headlessRulesError } from '@/pages/rules/rule-sets/headless'
+import type { Profile } from '@/lib/policy'
+import { routeHttpClientChoices } from '@/pages/rules/choices'
 import {
-  inferRuleSetFormat,
   RULE_SET_FORMATS,
-  ruleSets,
+  ruleSetSchema,
   ruleSetValues,
   saveRuleSet,
   type RuleSetValues,
   type SetItem,
-} from '@/lib/rule-sets'
+} from '@/pages/rules/rule-sets/config'
 
 const types = { remote: 'remote', local: 'local', inline: 'inline' }
 const width = 'w-full @min-[20rem]:w-[calc(100%-10rem)]'
-const absolutePath = (value: string) => value.startsWith('/') && value.length > 1 && !/[\r\n]/.test(value)
 
 export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: SetItem | null; onOpenChange: (open: boolean) => void }) {
   const [profile] = useState(initialProfile)
-  const queryClient = useQueryClient()
-  const others = ruleSets(profile)
-    .filter((set) => set !== section)
-    .map(label)
   const clients = routeHttpClientChoices(profile)
 
-  const mutation = useMutation({
-    mutationFn: (values: RuleSetValues) => untilApplied(() => saveRuleSet(profile, section, values)),
-    onSuccess: ({ effect }) => {
-      effectToast(section ? '已保存规则集' : '已添加规则集', effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-      onOpenChange(false)
-    },
-    onError: (error: Error) => toast.error(`保存失败：${error.message}`),
-  })
-
-  const schema = z
-    .object({
-      tag: z.string(),
-      type: z.enum(['remote', 'local', 'inline']),
-      format: z.string(),
-      url: z.string(),
-      path: z.string(),
-      rules: z.custom<RuleSetValues['rules']>(),
-      initial_path: z.string(),
-      update_interval: z.string(),
-      http_client: z.string(),
-    })
-    .superRefine((value, context) => {
-      const fail = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message })
-      const tag = value.tag.trim()
-      if (!tag) fail('tag', '请填写规则集标签')
-      else if (others.includes(tag)) fail('tag', '该标签已被使用')
-      if (value.type === 'inline') {
-        const error = headlessRulesError(value.rules)
-        if (error) fail('rules', error)
-        return
-      }
-      const remote = value.type === 'remote'
-      const source = (remote ? value.url : value.path).trim()
-      if (remote) {
-        if (!/^https?:\/\/\S+$/i.test(source) || !URL.canParse(source)) fail('url', '请填写有效的 HTTP 或 HTTPS 地址')
-        const initial = value.initial_path.trim()
-        if (initial && !absolutePath(initial)) fail('initial_path', '请填写初始规则集文件的绝对路径')
-        if (!validHours(value.update_interval)) fail('update_interval', '请填写大于 0 的小时数')
-      } else if (!absolutePath(source)) {
-        fail('path', '请填写本地规则集文件的绝对路径')
-      }
-      if (!Object.hasOwn(RULE_SET_FORMATS, value.format)) fail('format', '请选择规则集格式')
-      else if (!value.format && source && !inferRuleSetFormat(source)) {
-        fail('format', '无法从文件扩展名识别格式，请选择 binary 或 source')
-      }
-    })
+  const mutation = useSave(
+    (values: RuleSetValues) => saveRuleSet(profile, section, values),
+    section ? '已保存规则集' : '已添加规则集',
+    () => onOpenChange(false),
+  )
 
   const form = useForm({
     defaultValues: ruleSetValues(section),
     validationLogic: revalidateLogic(),
-    validators: { onDynamic: schema },
+    validators: { onDynamic: ruleSetSchema(profile, section) },
     onSubmit: ({ value }) => mutation.mutate(value),
   })
 

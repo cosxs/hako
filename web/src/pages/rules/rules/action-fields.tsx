@@ -9,9 +9,9 @@ import {
   changeRouteAction, PROTOCOLS, ROUTE_ACTIONS, routeActionErrors, usesRouteOptions,
   type RouteAction, type RouteActionValues,
 } from '@/lib/route-actions'
-import { initialRuleOutbound } from '@/lib/rules'
+import { initialRuleOutbound } from '@/pages/rules/choices'
 import { OutboundSelect } from '@/pages/rules/outbound-select'
-import { RouteOptions } from '@/pages/rules/route-options'
+import { RouteOptions } from '@/pages/rules/rules/route-options'
 
 const actions = Object.fromEntries(ROUTE_ACTIONS.map((name) => [name, name]))
 const methods = { default: 'default', drop: 'drop', reply: 'reply' }

@@ -4,7 +4,7 @@ import { useMemo } from 'react'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { groupStateQuery } from '@/lib/groups'
 import type { Profile } from '@/lib/policy'
-import { implicitFinalLabel, outboundChoices } from '@/lib/rules'
+import { implicitFinalLabel, outboundChoices } from '@/pages/rules/choices'
 
 // the outbound of a rule: DIRECT first, then the nodes, then policy groups
 export function OutboundSelect({

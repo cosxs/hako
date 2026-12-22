@@ -12,6 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
@@ -26,6 +27,9 @@ function joined(before: string, word: string) {
 export function SectionTable<T extends { id: string }>({
   label,
   columns,
+  minWidth,
+  emptyText,
+  loading,
   sections,
   cells,
   busy,
@@ -33,13 +37,17 @@ export function SectionTable<T extends { id: string }>({
   onDelete,
 }: {
   label: string
-  columns: string[]
+  columns: (string | { title: string; width?: string; style?: string })[]
+  minWidth?: string
+  emptyText?: string
+  loading?: boolean
   sections: T[]
   cells: (section: T) => ReactNode[]
   busy?: boolean
   onOpen: (section: T | null) => void
   onDelete?: (section: T) => void
 }) {
+  const headers = columns.map(column => typeof column === 'string' ? { title: column } : column)
   const [selected, setSelected] = useState<string | null>(null)
   const selectedSection = sections.find((section) => section.id === selected) ?? null
 
@@ -55,18 +63,22 @@ export function SectionTable<T extends { id: string }>({
 
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border shadow-xs">
-      <Table className="table-fixed select-none">
+      <Table aria-label={label} className={cn('table-fixed select-none', minWidth)}>
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            {columns.map((column, index) => (
-              <TableHead key={column} className={cn(index === 0 && 'pl-4', index === columns.length - 1 && 'pr-4')}>
-                {column}
+            {headers.map(({ title, width }, index) => (
+              <TableHead key={title} className={cn(width, index === 0 && 'pl-4', index === columns.length - 1 && 'pr-4')}>
+                {title}
               </TableHead>
             ))}
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sections.map((section) => {
+          {loading ? Array.from({ length: 3 }, (_, index) => (
+            <TableRow key={index} className="hover:bg-transparent">
+              <TableCell colSpan={headers.length} className="px-4"><Skeleton className="h-5 w-full" /></TableCell>
+            </TableRow>
+          )) : sections.map((section) => {
             const name = section.id
             return (
               <TableRow
@@ -79,24 +91,26 @@ export function SectionTable<T extends { id: string }>({
                 onKeyDown={(event) => keyDown(event, section)}
               >
                 {cells(section).map((cell, index) => (
-                  <TableCell key={index} className={cn('truncate font-mono text-[13px]', index === 0 && 'pl-4', index === columns.length - 1 && 'pr-4')}>
+                  <TableCell key={index} title={typeof cell === 'string' ? cell : undefined}
+                    className={cn('truncate', headers[index]?.style ?? 'font-mono text-[13px]',
+                      index === 0 && 'pl-4', index === columns.length - 1 && 'pr-4')}>
                     {cell}
                   </TableCell>
                 ))}
               </TableRow>
             )
           })}
-          {!sections.length && (
+          {!loading && !sections.length && (
             <TableRow className="hover:bg-transparent">
               <TableCell colSpan={columns.length} className="h-20 text-center text-muted-foreground">
-                {joined('还没有', label)}
+                {emptyText ?? joined('还没有', label)}
               </TableCell>
             </TableRow>
           )}
         </TableBody>
       </Table>
       <div className="flex items-center gap-1 border-t bg-muted/50 px-3 py-2">
-        <Button type="button" variant="outline" size="icon-sm" aria-label={joined('添加', label)} disabled={busy} onClick={() => onOpen(null)}>
+        <Button type="button" variant="outline" size="icon-sm" aria-label={joined('添加', label)} disabled={loading || busy} onClick={() => onOpen(null)}>
           <PlusIcon />
         </Button>
         <Button
@@ -104,7 +118,7 @@ export function SectionTable<T extends { id: string }>({
           variant="outline"
           size="icon-sm"
           aria-label={joined('删除选中的', label)}
-          disabled={busy || !selectedSection || !onDelete}
+          disabled={loading || busy || !selectedSection || !onDelete}
           onClick={() => selectedSection && onDelete?.(selectedSection)}
         >
           <MinusIcon />
@@ -119,6 +133,7 @@ export function DeleteSectionDialog({
   kind,
   name,
   users,
+  referenceStatus,
   open,
   pending,
   onDelete,
@@ -127,6 +142,7 @@ export function DeleteSectionDialog({
   kind: string
   name: string
   users: string[]
+  referenceStatus?: string
   open: boolean
   pending: boolean
   onDelete: () => void
@@ -139,7 +155,7 @@ export function DeleteSectionDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{blocked ? `${joined('不能删除', kind)}「${name}」` : `${joined('删除', kind)}「${name}」？`}</AlertDialogTitle>
           <AlertDialogDescription render={<div />} className="flex flex-col gap-2">
-            <p>{blocked ? '下面这些仍在使用它，请先改掉。' : '这一步不能撤销。'}</p>
+            <p>{blocked ? '下面这些仍在使用它，请先改掉。' : referenceStatus ?? '这一步不能撤销。'}</p>
             {blocked && (
               <ul className="list-disc pl-5 break-all text-foreground">
                 {users.map((text) => (
@@ -151,7 +167,7 @@ export function DeleteSectionDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{blocked ? '知道了' : '取消'}</AlertDialogCancel>
-          {!blocked && (
+          {!blocked && !referenceStatus && (
             <AlertDialogAction variant="destructive" disabled={pending} onClick={onDelete}>
               {pending && <Spinner />}
               删除

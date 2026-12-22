@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import { useSave } from '@/hooks/use-save'
 import { headerError } from '@/lib/client-fields'
 import { itemsOf, type Item } from '@/lib/config'
 import { dialErrors, resolverTag } from '@/lib/dial'
@@ -32,7 +33,7 @@ import {
   TLS_DNS_TYPES,
   type DnsServerValues,
 } from '@/pages/core/dns/servers/config'
-import { invalid, useSave } from '@/pages/core/form'
+import { invalid } from '@/pages/core/form'
 
 const ipAddress = z.union([z.ipv4(), z.ipv6()])
 

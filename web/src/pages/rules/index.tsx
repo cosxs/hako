@@ -1,111 +1,30 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useQuery } from '@tanstack/react-query'
 import { BookOpenIcon, SearchIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
-import { BuiltinRulesDialog } from '@/components/rules/builtin-rules-dialog'
-import { RuleTable } from '@/components/rules/rule-table'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { effectToast, untilApplied } from '@/lib/hako'
+import { saveKey } from '@/hooks/use-save'
 import { profileQuery } from '@/lib/policy'
-import { routeAction } from '@/lib/route-actions'
-import { loadRouteDefaults, replaceRouteRules, routeDefaultsProblem, splitRouteRules } from '@/lib/route-rule-data'
-import { type RouteItem, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
 import { cn } from '@/lib/utils'
-import { RouteSettings } from '@/pages/rules/route-settings'
-import { RuleDialog } from '@/pages/rules/rule-dialog'
 import { RuleSetList } from '@/pages/rules/rule-sets'
-import { DeleteRuleDialog } from '@/pages/rules/small-dialogs'
-
-type Opened = { kind: RuleKind; section: RouteItem | null }
+import { RouteRules } from '@/pages/rules/rules'
+import { RouteSettings } from '@/pages/rules/settings'
 
 type Tab = 'rules' | 'sets' | 'route'
 
-// the rules of the profile in use, as Surge lists them: matched from the
-// top. A rule is selected by a click and opened by a double click, and
-// dragged to another place. The rule sets they name, and the rest of the
-// route with the default outbound, are apart, as sing-box has them
 export function RulesPage() {
-  const queryClient = useQueryClient()
-  const profileResult = useQuery(profileQuery)
-  const profile = profileResult.data
-  const error = profileResult.error?.message
-
+  const { data: profile, error } = useQuery(profileQuery)
+  const saving = useIsMutating({ mutationKey: saveKey }) > 0
   const [tab, setTab] = useState<Tab>('rules')
+  const [search, setSearch] = useState({ rules: '', sets: '' })
   const [defaultsOpen, setDefaultsOpen] = useState(false)
-  const defaults = useQuery({
-    queryKey: ['hako', 'route-rule-defaults'],
-    queryFn: loadRouteDefaults,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
-  const { builtin, custom } = profile && defaults.data
-    ? splitRouteRules(profile)
-    : { builtin: [], custom: [] }
-  const [selected, setSelected] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const [opened, setOpened] = useState<Opened | null>(null)
-  const [deleting, setDeleting] = useState<RouteItem | null>(null)
-  // the order dragged to, until the profile read again has it
-  const [moved, setMoved] = useState<string[] | null>(null)
 
-  // once for each failure, not again at each refetch failing as well
   useEffect(() => {
-    if (error) toast.error(`读取配置失败：${error}`, { id: 'rules-error' })
+    if (error) toast.error(`读取配置失败：${error.message}`, { id: 'rules-error' })
   }, [error])
-
-  const restore = useMutation({
-    mutationFn: () => untilApplied(async () => {
-      if (!profile || !defaults.data) throw new Error('当前配置已切换，请重新确认')
-      await replaceRouteRules(profile, defaults.data)
-    }),
-    onSuccess: async ({ effect }) => {
-      setDefaultsOpen(false)
-      setSelected(null)
-      setSearch('')
-      effectToast('已恢复默认路由规则', effect)
-      await queryClient.invalidateQueries({ queryKey: ['hako'] })
-    },
-    onError: (failure: Error) => toast.error(`恢复默认路由规则失败：${failure.message}`),
-  })
-
-  const reorder = useMutation({
-    mutationFn: (names: string[]) => untilApplied(() => reorderRules(profile!, custom, names)),
-    onSuccess: async ({ effect }) => {
-      effectToast('已调整规则顺序', effect)
-      await queryClient.invalidateQueries({ queryKey: ['hako'] })
-      setMoved(null)
-    },
-    onError: (failure: Error) => {
-      toast.error(`无法调整顺序：${failure.message}`)
-      setMoved(null)
-    },
-  })
-
-  const toggle = useMutation({
-    mutationFn: ({ section, enabled }: { section: RouteItem; enabled: boolean }) => untilApplied(() => setRuleEnabled(profile!, section, enabled)),
-    onSuccess: ({ effect }, { enabled }) => {
-      effectToast(enabled ? '已启用规则' : '已停用规则', effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-    },
-    onError: (failure: Error) => toast.error(`保存失败：${failure.message}`),
-  })
-
-  const busy = reorder.isPending || toggle.isPending || restore.isPending
-  const byName = new Map(custom.map((section) => [section.id, section]))
-  const ordered = moved ? moved.map((name) => byName.get(name)).filter((section): section is RouteItem => !!section) : custom
-
-  const rows = ordered.map((section) => {
-    const text = ruleText(section)
-    const target = routeActionTarget(section)
-    return {
-      id: section.id, item: section, enabled: section.extra.enabled,
-      cells: [text.type, text.value, routeAction(section), target || '—'],
-    }
-  })
 
   return (
     <div className="flex flex-col gap-5">
@@ -120,7 +39,7 @@ export function RulesPage() {
         {tab !== 'route' && (
           <div className="flex min-w-0 max-w-full items-center gap-2">
             {tab === 'rules' && (
-              <Button type="button" variant="outline" size="sm" disabled={!profile || !defaults.data || busy} onClick={() => setDefaultsOpen(true)}>
+              <Button type="button" variant="outline" size="sm" disabled={!profile || saving} onClick={() => setDefaultsOpen(true)}>
                 <BookOpenIcon /> 内置路由规则
               </Button>
             )}
@@ -129,82 +48,23 @@ export function RulesPage() {
               <InputGroupInput
                 type="search"
                 aria-label={tab === 'rules' ? '搜索规则' : '搜索规则集'}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                value={search[tab]}
+                onChange={(event) => setSearch({ ...search, [tab]: event.target.value })}
               />
             </InputGroup>
           </div>
         )}
       </div>
 
-      {tab === 'route' ? (
-        profile && <RouteSettings profile={profile} />
-      ) : tab === 'sets' ? (
-        <RuleSetList profile={profile} search={search} />
-      ) : defaults.error && !defaults.data ? (
-        <div className="flex items-center justify-between gap-3">
-          <p role="alert" className="text-sm text-destructive">{defaults.error.message}</p>
-          <Button variant="outline" size="sm" onClick={() => defaults.refetch()}>重试</Button>
-        </div>
-      ) : (
-        <RuleTable
-          title="规则"
-          emptyText="暂无自定义路由规则"
-          minWidth="min-w-[480px]"
-          rows={rows}
-          columns={[
-            { title: '类型', width: 'w-32 @3xl:w-40', style: 'font-mono text-[13px]' },
-            { title: '值', style: 'font-mono text-[13px]' },
-            { title: '动作', width: 'w-30 @3xl:w-36', style: 'font-mono text-[13px]' },
-            { title: '出站 / 服务器', width: 'w-28 @3xl:w-48', style: 'pr-4' },
-          ]}
-          loading={!profile || defaults.isPending}
-          busy={busy}
-          search={search}
-          selected={selected}
-          onSelect={setSelected}
-          onOpen={(section) => setOpened({ kind: ruleKind(section), section })}
-          onAdd={(kind) => setOpened({ kind, section: null })}
-          onDelete={setDeleting}
-          onToggle={(section, enabled) => toggle.mutate({ section, enabled })}
-          onReorder={(ids) => { setMoved(ids); reorder.mutate(ids) }}
-        />
+      {tab === 'rules' && (
+        <RouteRules key={profile?.name} profile={profile} search={search.rules} defaultsOpen={defaultsOpen}
+          onCloseDefaults={(restored) => {
+            setDefaultsOpen(false)
+            if (restored) setSearch(current => ({ ...current, rules: '' }))
+          }} />
       )}
-
-      {defaultsOpen && profile && defaults.data && (
-        <BuiltinRulesDialog
-          kind="route"
-          builtin={builtin.map((section) => {
-            const { type, value } = ruleText(section)
-            return {
-              id: section.id, enabled: section.extra.enabled,
-              summary: type, parameter: value, action: routeAction(section),
-              target: routeActionTarget(section),
-            }
-          })}
-          count={routeRules(profile).length}
-          defaultCount={defaults.data.rules.length}
-          problem={routeDefaultsProblem(profile, defaults.data)}
-          pending={restore.isPending}
-          onClose={() => setDefaultsOpen(false)}
-          onRestore={() => restore.mutate()}
-        />
-      )}
-      {profile && opened && (
-        <RuleDialog {...opened} profile={profile}
-          onOpenChange={(open) => !open && setOpened(null)} />
-      )}
-      {profile && (
-        <DeleteRuleDialog
-          profile={profile}
-          section={deleting}
-          onOpenChange={(isOpen) => {
-            if (isOpen) return
-            if (deleting && selected === deleting.id) setSelected(null)
-            setDeleting(null)
-          }}
-        />
-      )}
+      {tab === 'sets' && <RuleSetList key={profile?.name} profile={profile} search={search.sets} />}
+      {tab === 'route' && profile && <RouteSettings profile={profile} />}
     </div>
   )
 }

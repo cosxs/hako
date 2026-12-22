@@ -19,23 +19,6 @@ function isHostname(value: string) {
   return /^\.?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.?$/.test(value)
 }
 
-function isRegex(value: string) {
-  try {
-    new RegExp(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function isCidr(value: string) {
-  const [address, prefix, ...rest] = value.split('/')
-  if (rest.length || (prefix != null && !/^\d{1,3}$/.test(prefix))) return false
-  if (address.includes(':')) return /^[0-9A-Fa-f:.]+$/.test(address) && (prefix == null || Number(prefix) <= 128)
-  const octets = address.split('.')
-  return octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255) && (prefix == null || Number(prefix) <= 32)
-}
-
 function isPort(value: string) {
   return /^\d{1,5}$/.test(value) && Number(value) <= 65535
 }
@@ -53,10 +36,10 @@ export const CONDITIONS: Record<string, Condition> = {
   domain: { label: '域名', kind: 'list', valid: isHostname },
   domain_suffix: { label: '域名', kind: 'list', valid: isHostname },
   domain_keyword: { label: '关键字', kind: 'list' },
-  domain_regex: { label: '正则', kind: 'list', valid: isRegex },
-  ip_cidr: { label: '地址段', kind: 'list', valid: isCidr },
+  domain_regex: { label: '正则', kind: 'lines' },
+  ip_cidr: { label: '地址段', kind: 'list', valid: validAddress },
   ip_is_private: { label: '', kind: 'flag' },
-  source_ip_cidr: { label: '地址段', kind: 'list', valid: isCidr },
+  source_ip_cidr: { label: '地址段', kind: 'list', valid: validAddress },
   source_ip_is_private: { label: '', kind: 'flag' },
   source_mac_address: { label: 'MAC 地址', kind: 'mac', valid: isMacAddress },
   source_hostname: { label: '设备名', kind: 'list' },
@@ -72,12 +55,12 @@ export const CONDITIONS: Record<string, Condition> = {
   interface_address: { label: '接口', kind: 'map' },
   default_interface_address: { label: '地址段', kind: 'list', valid: validAddress },
   inbound: { label: '入站', kind: 'multiselect' },
-  auth_user: { label: '用户', kind: 'list' },
+  auth_user: { label: '用户', kind: 'lines' },
   clash_mode: { label: '模式', kind: 'choice' },
   // References are sing-box tags.
   rule_set: { label: '规则集', kind: 'set' },
   query_type: { label: '查询类型', kind: 'list', valid: (v) => /^[A-Z][A-Z0-9-]*$/.test(v) || isPort(v) },
-  query_client_subnet: { label: '客户端子网', kind: 'list', valid: isCidr },
+  query_client_subnet: { label: '客户端子网', kind: 'list', valid: validAddress },
   query_dnssec: { label: '', kind: 'flag' },
   preferred_by: { label: 'DNS 服务器', kind: 'multiselect' },
   dns_server_address: { label: '地址段', kind: 'map' },
@@ -91,7 +74,7 @@ export const CONDITIONS: Record<string, Condition> = {
   gateway_mac_address: { label: '网关 MAC', kind: 'list', valid: isMacAddress },
   process_name: { label: '进程名', kind: 'lines' },
   process_path: { label: '进程路径', kind: 'lines' },
-  process_path_regex: { label: '进程路径正则', kind: 'lines', valid: isRegex },
+  process_path_regex: { label: '进程路径正则', kind: 'lines' },
   user: { label: '用户', kind: 'list' },
   user_id: { label: '用户 ID', kind: 'list', valid: (v) => /^\d+$/.test(v) && Number(v) <= 0x7fffffff },
 }
@@ -126,14 +109,14 @@ export function inboundChoices(inbounds: Inbound[], dnsTag?: string): Record<str
 // source address, not the destination
 export const MATCH_SOURCE = 'rule_set_ip_cidr_match_source'
 
-// Keep accepting multiple values pasted on a single line. A regex can
-// contain literal commas, so only split it at a comma followed by spaces.
+// Names and patterns may contain spaces and commas. The core validates regex syntax.
 export function conditionValues(key: string, rows: string[]) {
   if (CONDITIONS[key]?.kind === 'mac') return macList(rows)
+  if (key === 'auth_user' || key.endsWith('_regex')) return rows.filter(row => row.trim())
   if (CONDITIONS[key]?.kind === 'lines') return rows.map((row) => row.trim()).filter(Boolean)
   if (CONDITIONS[key]?.kind !== 'list') return rows
   const values = rows
-    .flatMap((row) => row.split(key === 'domain_regex' ? /,\s+/ : /[\s,]+/))
+    .flatMap((row) => row.split(/[\s,]+/))
     .map((value) => value.trim())
     .filter(Boolean)
   return key === 'query_type' ? values.map((v) => v.toUpperCase()) : values

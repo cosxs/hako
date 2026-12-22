@@ -42,7 +42,7 @@ pnpm build
 
 ### 内核设置
 
-`src/pages/core/index.tsx` 的 `TABS` 统一声明标签、顺序和组件。每个功能目录用 `index.tsx` 作为界面入口，`config.ts` 负责读取表单初值、转换输入和提交原生配置。仅供本页复用的保存与校验逻辑放在 `core/form.ts`。
+`src/pages/core/index.tsx` 的 `TABS` 统一声明标签、顺序和组件。每个功能目录用 `index.tsx` 作为界面入口，`config.ts` 负责读取表单初值、转换输入和提交原生配置。内核设置通用的校验辅助函数和布局常量放在 `core/form.ts`。
 
 | 功能 | 相对 `src/pages/core/` 的目录 |
 | --- | --- |
@@ -57,7 +57,15 @@ pnpm build
 
 跨页面的 DNS 选项和标签引用检查分别放在 `src/lib/dns-choices.ts` 和 `src/lib/rule-references.ts`。路由规则页和出站策略页直接使用这些函数，无需导入内核设置页面。
 
+### 路由规则
+
+`src/pages/rules/index.tsx` 管理页签、配置查询和各列表独立的搜索词。`rules/`、`rule-sets/`、`settings/` 分别放置规则、规则集和设置的界面与 `config.ts`。页签之间共用的候选项集中在 `choices.ts`，出站选择器放在 `outbound-select.tsx`。
+
+内置标记和执行顺序以服务端快照为准。只有打开内置规则弹窗时才查询恢复模板，模板不可用时也能编辑自定义规则。规则集使用 `SectionTable` 和 `DeleteSectionDialog`，在确认删除前检查引用。
+
 ## 读取与保存
+
+路由模块和内核设置表单复用 `src/hooks/use-save.ts`。它负责等待配置生效、提示结果和刷新相关缓存。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
 
 `lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，调用 `config_write` 提交修改。
 

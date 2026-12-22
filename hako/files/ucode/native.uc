@@ -175,17 +175,24 @@ function set_profile(uci, name, title, source) {
   }
 }
 
+// Only the bundled template is marked. A user's identical rule stays editable.
+function route_marker(rule) {
+  if (rule.action == 'sniff') return 'sniff';
+  if (rule.action == 'hijack-dns') return 'hijack_dns';
+  if (rule.clash_mode in [ 'Direct', 'Global' ]) return 'mode_' + lc(rule.clash_mode);
+}
+
 function template_items(doc, device) {
   const items = read_items(null, device ? '@device' : '@template', doc);
-  const marks = {
-    dns_rule: [ 'service_binding', 'fakeip' ],
-    route_rule: [ 'sniff', 'hijack_dns', 'mode_direct', 'mode_global' ]
-  };
-  const pos = { dns_rule: 0, route_rule: 0 };
+  const dnsMarks = [ 'service_binding', 'fakeip' ];
+  let dnsIndex = 0;
   for (let item in items) {
     const v = item.value, k = item.kind;
-    if (k in [ 'dns_rule', 'route_rule' ] && pos[k] < length(marks[k]))
-      item.extra.builtin = marks[k][pos[k]++];
+    if (k == 'dns_rule' && dnsIndex < length(dnsMarks)) item.extra.builtin = dnsMarks[dnsIndex++];
+    if (k == 'route_rule') {
+      const marker = route_marker(v);
+      if (marker) item.extra.builtin = marker;
+    }
     if (k == 'outbound') {
       item.id = lc(v.tag);
       if (item.id in [ 'direct', 'global' ]) item.extra.hidden = '1';

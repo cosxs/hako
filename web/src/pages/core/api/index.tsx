@@ -9,13 +9,14 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { useSave } from '@/hooks/use-save'
 import { first, itemsOf, type Item } from '@/lib/config'
 import { validHours } from '@/lib/duration'
 import { label, type Profile } from '@/lib/policy'
 import {
   deleteService, emptyListener, saveService, serviceListenErrors, serviceValues, type ServiceValues,
 } from '@/pages/core/api/config'
-import { API_INPUT_WIDTH, invalid, URL_PATTERN, useSave } from '@/pages/core/form'
+import { API_INPUT_WIDTH, invalid, URL_PATTERN } from '@/pages/core/form'
 
 // Edit just the first API in the shared device file.
 export function ApiTab({ profile }: { profile: Profile }) {

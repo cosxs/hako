@@ -2,8 +2,8 @@ import { useForm, useStore } from '@tanstack/react-form'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { FieldRow, FieldSection, SaveButton, SwitchRow } from '@/components/fields'
+import { useSave } from '@/hooks/use-save'
 import type { Profile } from '@/lib/policy'
-import { useSave } from '@/pages/core/form'
 import { LOG_LEVELS, logValues, saveLog, type LogValues } from '@/pages/core/log/config'
 
 export function LogTab({ profile }: { profile: Profile }) {

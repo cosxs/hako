@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
 import { Button } from '@/components/ui/button'
+import { useSave } from '@/hooks/use-save'
 import { itemsOf, type Item } from '@/lib/config'
 import { STRATEGIES } from '@/lib/dns-choices'
 import { duration } from '@/lib/duration'
@@ -10,7 +11,7 @@ import { label, type Profile } from '@/lib/policy'
 import { dnsFinalChoices, dnsValues, saveDns, type DnsValues } from '@/pages/core/dns/config'
 import { DnsRules } from '@/pages/core/dns/rules'
 import { DnsServers } from '@/pages/core/dns/servers'
-import { invalid, useSave } from '@/pages/core/form'
+import { invalid } from '@/pages/core/form'
 
 const subnet = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])
 const fakeip4 = z.cidrv4()

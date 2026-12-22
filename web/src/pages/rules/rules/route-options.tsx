@@ -5,7 +5,7 @@ import { FieldsDialog } from '@/components/fields-dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { fragmentModes, namedChoices, spoofMethods, useClientRows } from '@/hooks/use-client-rows'
 import { changeOption, type OptionErrors } from '@/lib/client-fields'
-import { routeOptionDisabled, routeParameterErrors, type RouteActionValues } from '@/lib/route-actions'
+import { DEFAULT_NETWORK_STRATEGY, routeOptionDisabled, routeParameterErrors, type RouteActionValues } from '@/lib/route-actions'
 
 const networkStrategies = namedChoices('default', 'hybrid', 'fallback')
 const width = 'w-full @min-[23rem]:w-[calc(100%-14.25rem)]'
@@ -39,7 +39,7 @@ function RouteOptionRows({ value, onChange, errors }: RouteOptionsProps) {
     <>
       {row('override_address')}
       {row('override_port', 'number')}
-      {option('network_strategy', networkStrategies, 'default')}
+      {option('network_strategy', networkStrategies, DEFAULT_NETWORK_STRATEGY)}
       {row('fallback_delay')}
       {row('udp_disable_domain_unmapping', 'switch')}
       {row('udp_connect', 'switch')}

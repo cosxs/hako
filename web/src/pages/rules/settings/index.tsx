@@ -1,22 +1,19 @@
 import { revalidateLogic, useForm } from '@tanstack/react-form'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { DomainResolverDialog } from '@/components/dial-fields'
-import { FieldPair, FieldRow, FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { FieldPair, FieldRow, FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
 import { FieldsDialogRow } from '@/components/fields-dialog'
-import { Button } from '@/components/ui/button'
-import { Spinner } from '@/components/ui/spinner'
+import { useSave } from '@/hooks/use-save'
 import { resolverErrors } from '@/lib/dial'
 import { domainResolverChoices } from '@/lib/dns-choices'
-import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
+import { routeHttpClientChoices } from '@/pages/rules/choices'
 import {
-  routeAdvancedErrors, routeHttpClientChoices, routeValues, saveRoute,
+  routeAdvancedErrors, routeValues, saveRoute,
   type RouteAdvancedValues, type RouteValues,
-} from '@/lib/rules'
+} from '@/pages/rules/settings/config'
 import { OutboundSelect } from '@/pages/rules/outbound-select'
 
 function AdvancedRouteFields({ value, onChange, errors }: {
@@ -56,16 +53,7 @@ export function RouteSettings({ profile }: { profile: Profile }) {
 }
 
 function RouteForm({ profile, values }: { profile: Profile; values: RouteValues }) {
-  const queryClient = useQueryClient()
-
-  const save = useMutation({
-    mutationFn: (next: RouteValues) => untilApplied(() => saveRoute(profile, next)),
-    onSuccess: ({ effect }) => {
-      effectToast('已保存路由设置', effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-    },
-    onError: (error: Error) => toast.error(`保存失败：${error.message}`),
-  })
+  const save = useSave((next: RouteValues) => saveRoute(profile, next), '已保存路由设置')
 
   const clients = routeHttpClientChoices(profile)
   const resolvers = domainResolverChoices(profile)
@@ -161,12 +149,7 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
         </form.Field>
       </FieldSection>
 
-      <div className="flex justify-end">
-        <Button type="submit" disabled={save.isPending}>
-          {save.isPending && <Spinner />}
-          保存
-        </Button>
-      </div>
+      <SaveButton pending={save.isPending} />
     </form>
   )
 }

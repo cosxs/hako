@@ -17,13 +17,13 @@ import {
 } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useSave } from '@/hooks/use-save'
 import { headerError, transportErrors, type OptionErrors } from '@/lib/client-fields'
 import { itemsOf, type Item } from '@/lib/config'
 import { dialErrors } from '@/lib/dial'
 import { dialChoices } from '@/lib/dns-choices'
 import { label, type Profile } from '@/lib/policy'
 import { tlsErrors } from '@/lib/tls'
-import { useSave } from '@/pages/core/form'
 import { HTTP_VERSIONS, httpClientTlsGroups, httpClientValues, saveHttpClient, type HttpClientValues } from '@/pages/core/http-clients/config'
 
 const tabs = [['basic', '基本'], ['tls', 'TLS'], ['dial', '拨号字段']] as const

@@ -53,8 +53,18 @@ function preflight() {
   const report = load_document(work + '/report');
   if (length(report.issues)) die(report.issues[0]);
   if (access('/usr/bin/sing-box', 'x') &&
-      system(`/usr/bin/sing-box check -c ${path} -D ${running} >${work}/error 2>&1`))
-    die(trim(replace(readfile(work + '/error') ?? '', regexp('\x1b\\[[0-9;]*m', 'g'), '')) || '内核检查失败');
+      system(`/usr/bin/sing-box check -c ${path} -D ${running} >${work}/error 2>&1`)) {
+    const message = trim(replace(readfile(work + '/error') ?? '', regexp('\x1b\\[[0-9;]*m', 'g'), ''));
+    // Explain a disappearing subscription target only after the core has rejected it.
+    if (action == 'update') {
+      const missing = match(message, /(default |rule\[([0-9]+)\]: )outbound not found: (.+)$/);
+      if (missing) {
+        const field = missing[1] == 'default ' ? 'route.final' : `route.rules[${missing[2]}].outbound`;
+        die(`${field} 引用的出站「${missing[3]}」已不存在，已保留原订阅`);
+      }
+    }
+    die(message || '内核检查失败');
+  }
   const candidate = load_document(path);
   if (tun_route(candidate)) {
     for (let pkg in [ 'network', 'firewall' ])

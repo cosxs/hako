@@ -1,7 +1,7 @@
 import { addressSummary } from '@/lib/address-conditions'
 import { isObject } from '@/lib/client-fields'
-import { CONDITIONS, CONDITION_GROUPS, MATCH_SOURCE, routeRuleSetText, type ConditionOptions } from '@/lib/conditions'
-import { list } from '@/lib/config'
+import { CONDITIONS, CONDITION_GROUPS, conditionText, MATCH_SOURCE, routeRuleSetText, type ConditionOptions } from '@/lib/conditions'
+import { list, type Item } from '@/lib/config'
 import { ACTION_FIELDS } from '@/lib/route-actions'
 
 export type MatchRule = Record<string, unknown>
@@ -81,4 +81,14 @@ export function subruleError(rule: MatchRule, matches: Matches): string | undefi
   } else if (!matches.matchRows(rule).length && !matches.unhandledFields(rule).length) {
     return '普通子规则至少需要一个匹配条件'
   }
+}
+
+export type RuleKind = 'standard' | 'logical'
+export type RouteItem = Item<'route_rule'>
+
+export function ruleText({ value }: RouteItem) {
+  if (value.type !== 'logical') return conditionText(value, true)
+  const mode = value.mode === 'or' ? 'or' : 'and'
+  const parts = childrenOf(value).map(child => '(' + routeMatches.matchSummary(child, true) + ')')
+  return { type: (value.invert ? 'not ' : '') + mode, value: parts.join(mode === 'or' ? ' OR ' : ' AND ') }
 }

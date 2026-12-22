@@ -1,12 +1,13 @@
+import { z } from 'zod'
+
 import { ruleSets } from '@/lib/conditions'
 import { addItem, applyEdits, deleteItem, editItem, itemsOf, list, type Item } from '@/lib/config'
-import { durationField, hoursOption } from '@/lib/duration'
-import { headlessMatches, headlessRulesError, readHeadlessRules } from '@/lib/headless-rules'
+import { durationField, hoursOption, validHours } from '@/lib/duration'
 import { label, type Profile } from '@/lib/policy'
-import type { MatchRule } from '@/lib/rule-matches'
+import { type MatchRule, ruleText } from '@/lib/rule-matches'
 import { nativeRuleUsers, ruleTree } from '@/lib/rule-references'
-import { ruleText } from '@/lib/rules'
 import { inboundLabel, readInbounds, type Inbound } from '@/lib/takeover'
+import { headlessMatches, headlessRulesError, readHeadlessRules } from '@/pages/rules/rule-sets/headless'
 import type { RuleSet } from '@/sing-box/config'
 
 export { ruleSets }
@@ -85,6 +86,49 @@ export type RuleSetValues = {
   initial_path: string
   update_interval: string
   http_client: string
+}
+
+const absolutePath = (value: string) => value.startsWith('/') && value.length > 1 && !/[\r\n]/.test(value)
+
+export function ruleSetSchema(profile: Profile, section: SetItem | null) {
+  const others = ruleSets(profile).filter(set => set.id !== section?.id).map(label)
+  return z
+    .object({
+      tag: z.string(),
+      type: z.enum(['remote', 'local', 'inline']),
+      format: z.string(),
+      url: z.string(),
+      path: z.string(),
+      rules: z.custom<RuleSetValues['rules']>(),
+      initial_path: z.string(),
+      update_interval: z.string(),
+      http_client: z.string(),
+    })
+    .superRefine((value, context) => {
+      const fail = (path: string, message: string) => context.addIssue({ code: 'custom', path: [path], message })
+      const tag = value.tag.trim()
+      if (!tag) fail('tag', '请填写规则集标签')
+      else if (others.includes(tag)) fail('tag', '该标签已被使用')
+      if (value.type === 'inline') {
+        const error = headlessRulesError(value.rules)
+        if (error) fail('rules', error)
+        return
+      }
+      const remote = value.type === 'remote'
+      const source = (remote ? value.url : value.path).trim()
+      if (remote) {
+        if (!/^https?:\/\/\S+$/i.test(source) || !URL.canParse(source)) fail('url', '请填写有效的 HTTP 或 HTTPS 地址')
+        const initial = value.initial_path.trim()
+        if (initial && !absolutePath(initial)) fail('initial_path', '请填写初始规则集文件的绝对路径')
+        if (!validHours(value.update_interval)) fail('update_interval', '请填写大于 0 的小时数')
+      } else if (!absolutePath(source)) {
+        fail('path', '请填写本地规则集文件的绝对路径')
+      }
+      if (!Object.hasOwn(RULE_SET_FORMATS, value.format)) fail('format', '请选择规则集格式')
+      else if (!value.format && source && !inferRuleSetFormat(source)) {
+        fail('format', '无法从文件扩展名识别格式，请选择 binary 或 source')
+      }
+    })
 }
 
 export function ruleSetValues(section: SetItem | null): RuleSetValues {

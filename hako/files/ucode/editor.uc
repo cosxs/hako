@@ -71,9 +71,23 @@ function inbound_snapshot(name, local) {
   return { items, revision: fingerprint(sprintf('%J', [ name, items ])) };
 }
 
-function template_rules(kind) {
-  const source = template_items(load_document(TEMPLATES + '/default.json'), false);
-  return filter(source, (item) => item.kind == kind);
+function template_rules(kind, current) {
+  const doc = load_document(TEMPLATES + '/default.json');
+  // Resolve by protected ID, never by a case-insensitive tag comparison.
+  // A profile can have both the old built-in Direct and an unrelated DIRECT.
+  if (kind == 'route_rule') {
+    const direct = filter(current, (item) => item.kind == 'outbound' && item.id == 'direct' && item.value.type == 'direct')[0];
+    if (direct?.value.tag && direct.value.tag != 'DIRECT')
+      for (let rule in doc.route.rules)
+        if (rule.outbound == 'DIRECT') rule.outbound = direct.value.tag;
+  }
+  const rules = filter(template_items(doc, false), (item) => item.kind == kind);
+  if (kind == 'route_rule') {
+    const markers = map(filter(rules, (item) => !!item.extra.builtin), (item) => item.extra.builtin);
+    if (join(',', markers) != 'sniff,hijack_dns,mode_direct,mode_global')
+      die('默认模板的内置路由规则缺失或顺序错误');
+  }
+  return rules;
 }
 
 function validate_users(users) {
@@ -387,7 +401,7 @@ function change_profile(uci, name, doc, site, data) {
     } else die('无效的配置类别');
 
     if (op.action == 'restore' && kind in RULES) {
-      const defaults = template_rules(kind);
+      const defaults = template_rules(kind, items);
       if (!length(defaults)) die('默认模板中没有规则');
       items = [ ...filter(items, (v) => v.kind != kind), ...defaults ];
       continue;

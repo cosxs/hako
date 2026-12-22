@@ -5,6 +5,7 @@ import { duration } from '@/lib/duration'
 
 export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
 export const ROUTE_ACTIONS = ['route', 'bypass', 'reject', 'hijack-dns', 'route-options', 'sniff', 'resolve'] as const
+export const DEFAULT_NETWORK_STRATEGY = 'default'
 export type RouteAction = typeof ROUTE_ACTIONS[number]
 export type RouteActionValues = ClientOptions & {
   action: RouteAction
@@ -104,26 +105,30 @@ export function routeActionErrors(value: RouteActionValues): OptionErrors {
   if (value.action === 'sniff' && value.sniffer?.some((name) => !PROTOCOLS.includes(name))) {
     errors.sniffer = '请选择支持的探测器'
   }
-  if (value.action === 'route-options' && !activeFields(value).some((key) => {
-    const raw = value[key]
-    if (typeof raw === 'boolean') return raw
-    const text = String(raw ?? '').trim()
-    if (key.endsWith('delay') || key.endsWith('timeout')) return /[1-9]/.test(text)
-    return !!text
-  })) errors.action = '请至少设置一项路由参数'
   return errors
 }
 
-export function routeActionOptions(value: RouteActionValues): ClientOptions {
+export function routeActionOptions(value: RouteActionValues, saved?: ClientOptions): ClientOptions {
   const result: ClientOptions = {}
   if (value.action !== 'route') result.action = value.action
   if (!Object.hasOwn(fields, value.action)) return result
-  for (const key of activeFields(value)) {
+  const active = activeFields(value)
+  for (const key of active) {
     const raw = value[key]
     if (raw == null || raw === false || (key === 'method' && raw === 'default')) continue
     const v = typeof raw === 'string' ? raw.trim() : raw
     if (v === '' || (Array.isArray(v) && !v.length)) continue
     result[key] = key === 'override_port' || key === 'rewrite_ttl' ? Number(v) : v
+  }
+  // The core rejects an empty standalone action. Never add this override to route or bypass.
+  if (value.action === 'route-options' && !active.some(key => {
+    if (result[key] == null) return false
+    return !(key.endsWith('delay') || key.endsWith('timeout')) || /[1-9]/.test(String(result[key]))
+  })) result.network_strategy = DEFAULT_NETWORK_STRATEGY
+  // Preserve stored dependent options when hidden, but never submit a hidden draft.
+  if (saved && usesRouteOptions(value.action)) {
+    for (const key of routeOptions)
+      if (routeOptionDisabled(value, key) && saved[key] != null && value[key] != null) result[key] = saved[key]
   }
   return result
 }

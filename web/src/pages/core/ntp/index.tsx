@@ -3,11 +3,12 @@ import { z } from 'zod'
 
 import { DialFieldsRow } from '@/components/dial-fields'
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
+import { useSave } from '@/hooks/use-save'
 import { dialErrors } from '@/lib/dial'
 import { dialChoices } from '@/lib/dns-choices'
 import { validMinutes } from '@/lib/duration'
 import type { Profile } from '@/lib/policy'
-import { invalid, useSave } from '@/pages/core/form'
+import { invalid } from '@/pages/core/form'
 import { ntpValues, saveNtp, type NtpValues } from '@/pages/core/ntp/config'
 
 export function NtpTab({ profile }: { profile: Profile }) {

@@ -154,7 +154,13 @@ function list_profiles() {
 }
 
 function rule_defaults(kind) {
-  return { items: map(template_rules(kind), item_view) };
+  try {
+    const name = current_profile();
+    const current = kind == 'route_rule' ? read_items(cursor(), name, load_document(profile_file(name))) : [];
+    return { items: map(template_rules(kind, current), item_view) };
+  } catch (e) {
+    return { error: '' + e };
+  }
 }
 
 function read_config(config) {

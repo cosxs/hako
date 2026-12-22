@@ -1,7 +1,5 @@
 import { revalidateLogic, useForm } from '@tanstack/react-form'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { FieldSection, OptionField } from '@/components/fields'
@@ -10,13 +8,13 @@ import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import { useSave } from '@/hooks/use-save'
 import { dnsConfigServerChoices } from '@/lib/dns-choices'
-import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
 import { routeActionErrors, type RouteActionValues } from '@/lib/route-actions'
-import { routeMatches } from '@/lib/rule-matches'
-import { ruleValues, saveRule, type RouteItem, type RouteRuleValues, type RuleKind } from '@/lib/rules'
-import { RouteActionFields } from '@/pages/rules/route-action-fields'
+import { routeMatches, type RouteItem, type RuleKind } from '@/lib/rule-matches'
+import { ruleValues, saveRule, type RouteRuleValues } from '@/pages/rules/rules/config'
+import { RouteActionFields } from '@/pages/rules/rules/action-fields'
 
 const MODES = { and: 'AND', or: 'OR' }
 
@@ -32,17 +30,12 @@ export function RuleDialog({
   onOpenChange: (open: boolean) => void
 }) {
   const [profile] = useState(initialProfile)
-  const queryClient = useQueryClient()
   const logical = kind === 'logical'
-  const mutation = useMutation({
-    mutationFn: (values: RouteRuleValues) => untilApplied(() => saveRule(profile, section, kind, values)),
-    onSuccess: ({ effect }) => {
-      effectToast(section ? '已保存规则' : '已添加规则', effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-      onOpenChange(false)
-    },
-    onError: (error: Error) => toast.error(`保存失败：${error.message}`),
-  })
+  const mutation = useSave(
+    (values: RouteRuleValues) => saveRule(profile, section, kind, values),
+    section ? '已保存规则' : '已添加规则',
+    () => onOpenChange(false),
+  )
 
   const servers = dnsConfigServerChoices(profile)
 

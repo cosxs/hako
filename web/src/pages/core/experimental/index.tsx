@@ -2,9 +2,10 @@ import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { z } from 'zod'
 
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
+import { useSave } from '@/hooks/use-save'
 import { label, type Profile } from '@/lib/policy'
 import { controllerError, experimentalValues, saveExperimental, type ExperimentalValues } from '@/pages/core/experimental/config'
-import { API_INPUT_WIDTH, invalid, URL_PATTERN, useSave } from '@/pages/core/form'
+import { API_INPUT_WIDTH, invalid, URL_PATTERN } from '@/pages/core/form'
 
 export function ExperimentalTab({ profile }: { profile: Profile }) {
   const values = experimentalValues(profile)

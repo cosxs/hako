@@ -387,6 +387,16 @@ if manage update default provider '{}'; then exit 1; fi
 grep -q '「Global」重名' "$tmp/reply"
 cmp "$tmp/nodes" "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
 cmp "$tmp/initial" "$file"
+echo '{"outbounds":[{"type":"socks","tag":"Changed","server":"192.0.2.20","server_port":1080}]}' >"$tmp/response.json"
+profile_edit default '[{"action":"add","kind":"route_rule","id":"pin","value":{"domain":"sample.test","outbound":"Example"}}]'
+if manage update default provider '{}'; then exit 1; fi
+grep -Fq 'route.rules[4].outbound' "$tmp/reply"
+cmp "$tmp/nodes" "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
+profile_edit default '[{"action":"delete","kind":"route_rule","id":"pin"},{"action":"set","kind":"route","id":"route","value":{"final":"Example"}}]'
+if manage update default provider '{}'; then exit 1; fi
+grep -Fq 'route.final' "$tmp/reply"
+cmp "$tmp/nodes" "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
+profile_edit default '[{"action":"set","kind":"route","id":"route","value":{"final":"DIRECT"}}]'
 profile_edit default '[{"action":"delete","id":"provider","kind":"outbound"}]'
 test ! -e "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
 echo 'ok   subscription overlays, collisions and cache cleanup'

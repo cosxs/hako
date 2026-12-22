@@ -1,6 +1,6 @@
 import { ConfigTable, type ConfigTableProps } from '@/components/config-table'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
-import type { RuleKind } from '@/lib/rules'
+import type { RuleKind } from '@/lib/rule-matches'
 
 type RuleTableProps<T> = Omit<ConfigTableProps<T>, 'add'> & { onAdd: (kind: RuleKind) => void }
 

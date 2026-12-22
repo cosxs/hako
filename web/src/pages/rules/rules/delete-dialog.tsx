@@ -1,6 +1,3 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
-
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,10 +9,11 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { effectToast, untilApplied } from '@/lib/hako'
+import { useSave } from '@/hooks/use-save'
 import type { Profile } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
-import { type RouteItem, deleteRule, routeActionTarget, ruleText } from '@/lib/rules'
+import { type RouteItem, ruleText } from '@/lib/rule-matches'
+import { deleteRule, routeActionTarget } from '@/pages/rules/rules/config'
 
 // a rule deleted, with its conditions
 export function DeleteRuleDialog({
@@ -27,16 +25,10 @@ export function DeleteRuleDialog({
   section: RouteItem | null
   onOpenChange: (open: boolean) => void
 }) {
-  const queryClient = useQueryClient()
-  const mutation = useMutation({
-    mutationFn: (target: RouteItem) => untilApplied(() => deleteRule(profile, target)),
-    onSuccess: ({ effect }) => {
-      effectToast('已删除规则', effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-      onOpenChange(false)
-    },
-    onError: (error: Error) => toast.error(`无法删除规则：${error.message}`),
-  })
+  const mutation = useSave(
+    (target: RouteItem) => deleteRule(profile, target),
+    '已删除规则', () => onOpenChange(false), '无法删除规则',
+  )
 
   const text = section ? ruleText(section) : null
   const action = section ? [routeAction(section), routeActionTarget(section)].filter(Boolean).join(' · ') : ''

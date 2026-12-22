@@ -28,9 +28,12 @@ const { dnsRulesError } = await import('@/pages/core/dns/rules/editor')
 const { dialChoices, dnsConfigServerChoices, domainResolverChoices } = await import('@/lib/dns-choices')
 const servers = await import('@/pages/core/dns/servers/config')
 const clients = await import('@/pages/core/http-clients/config')
-const rules = await import('@/lib/rules')
+const rules = await import('@/pages/rules/rules/config')
+const routing = await import('@/pages/rules/settings/config')
+const choices = await import('@/pages/rules/choices')
+const matches = await import('@/lib/rule-matches')
 const actions = await import('@/lib/route-actions')
-const sets = await import('@/lib/rule-sets')
+const sets = await import('@/pages/rules/rule-sets/config')
 const conditions = await import('@/lib/conditions')
 const groups = await import('@/lib/group-fields')
 const nodes = await import('@/lib/node-fields')
@@ -528,7 +531,7 @@ test('DNS and HTTP edits preserve resolver objects, header multiplicity and impl
 test('route and group choices keep the exact stored outbound tag', () => {
   for (const tag of ['DIRECT', 'Direct', 'My Direct']) {
     const profile = source(item('outbound', 'direct', { type: 'direct', tag }, { hidden: true }))
-    assert.deepEqual(rules.outboundChoices(profile)[0].items, [[tag, tag]])
+    assert.deepEqual(choices.outboundChoices(profile)[0].items, [[tag, tag]])
     assert.equal(rules.routeActionTarget(item('route_rule', 'direct-rule', { outbound: tag })), tag)
     const draft = { ...groups.groupFields(null, 'Test'), outbounds: [tag] }
     assert.equal(groups.defaultChoices(profile, undefined, null, draft)[tag], tag)
@@ -547,12 +550,12 @@ test('final, route and bypass share concrete tags, including subscription nodes 
   )
   const state = { members: { auto: ['Sub · A'], global: ['DIRECT', 'Exit', 'Auto'] },
     nodes: { auto: [{ tag: 'Sub · A', name: 'A' }] } }
-  const choices = rules.outboundChoices(profile, state)
-  assert.deepEqual(choices.map(group => group.items.map(([tag]) => tag)), [['DIRECT'], ['Exit', 'Sub · A'], ['Auto', 'Global']])
-  assert.equal(rules.implicitFinalLabel(profile, state), 'Exit')
-  assert.deepEqual(rules.outboundChoices(source()), [])
-  assert.deepEqual(rules.outboundChoices(profile, state, true).flatMap(group => group.items),
-    [['', '不指定'], ...choices.flatMap(group => group.items)])
+  const offered = choices.outboundChoices(profile, state)
+  assert.deepEqual(offered.map(group => group.items.map(([tag]) => tag)), [['DIRECT'], ['Exit', 'Sub · A'], ['Auto', 'Global']])
+  assert.equal(choices.implicitFinalLabel(profile, state), 'Exit')
+  assert.deepEqual(choices.outboundChoices(source()), [])
+  assert.deepEqual(choices.outboundChoices(profile, state, true).flatMap(group => group.items),
+    [['', '不指定'], ...offered.flatMap(group => group.items)])
   const rule = rules.ruleValues(profile, null)
   assert.equal(rule.action.outbound, 'DIRECT')
   const [route] = await submitted(() => rules.saveRule(profile, null, 'standard', {
@@ -567,11 +570,77 @@ test('final, route and bypass share concrete tags, including subscription nodes 
     ...rule, action: { action: 'bypass', outbound: '' },
   }))
   assert.deepEqual(unset.value, { action: 'bypass' })
-  const draft = rules.routeValues(profile)
-  const [other] = await submitted(() => rules.saveRoute(profile, { ...draft, findProcess: true }))
+  const draft = routing.routeValues(profile)
+  const [other] = await submitted(() => routing.saveRoute(profile, { ...draft, findProcess: true }))
   assert.deepEqual(other.value, { find_process: true })
-  const [explicit] = await submitted(() => rules.saveRoute(profile, { ...draft, final: 'Exit' }))
+  const [explicit] = await submitted(() => routing.saveRoute(profile, { ...draft, final: 'Exit' }))
   assert.deepEqual(explicit.value, { final: 'Exit' })
+})
+
+test('condition rows preserve account names and native regex syntax and reject invalid IPs', async () => {
+  const profile = source(item('outbound', 'direct', { type: 'direct', tag: 'DIRECT' }, { hidden: true }))
+  const values = { auth_user: ['Team A', 'Doe, Jane'], domain_regex: ['(?i)^example$', '^a, b$'], process_path_regex: ['(?i)^/opt/My App/'] }
+  const rows = Object.entries(values).map(([key, lines]) => {
+    assert.equal(conditions.validCondition(profile, key, lines), true)
+    return { [key]: conditions.conditionValue(key, conditions.conditionValues(key, lines)) }
+  })
+  const [op] = await submitted(() => rules.saveRule(profile, null, 'standard', { ...rules.ruleValues(profile, null), conditions: rows }))
+  assert.deepEqual(op.value, { ...values, outbound: 'DIRECT' })
+  for (const key of ['ip_cidr', 'source_ip_cidr', 'query_client_subnet']) {
+    assert.equal(conditions.validValues(key, ['::::']), false)
+    assert.equal(conditions.validValues(key, ['2001:db8::/32', '192.0.2.1']), true)
+  }
+})
+
+test('route lists trust snapshot markers and preserve order independently of the restore template', async () => {
+  const a = item('route_rule', 'a', { action: 'sniff' }, { builtin: 'new_marker' })
+  const b = item('route_rule', 'b', { action: 'hijack-dns' }, { builtin: 'hijack_dns' })
+  const custom = item('route_rule', 'custom', { action: 'sniff' })
+  const profile = source(a, b, custom)
+  assert.deepEqual(rules.splitRouteRules(profile), { builtin: [a, b], custom: [custom] })
+  assert.throws(() => rules.deleteRule(profile, a), /固定/)
+  const defaults = { rules: [item('route_rule', 'preset', { outbound: 'Direct' })] }
+  assert.match(rules.routeDefaultsProblem(profile, defaults), /Direct/)
+  const legacy = source(item('outbound', 'direct', { type: 'direct', tag: 'Direct' }))
+  const [op] = await submitted(() => rules.replaceRouteRules(legacy, defaults))
+  assert.deepEqual(op, { action: 'restore', kind: 'route_rule' })
+})
+
+test('the same rule-set schema validates all three editors and skips the current tag', () => {
+  const original = item('rule_set', 'rs', { tag: 'Sites', rules: [{ domain: 'example.org' }] })
+  const profile = source(original)
+  const edit = sets.ruleSetSchema(profile, original)
+  const draft = sets.ruleSetValues(original)
+  assert.equal(edit.safeParse(draft).success, true)
+  assert.equal(sets.ruleSetSchema(profile, null).safeParse(draft).success, false)
+  assert.equal(edit.safeParse({ ...draft, type: 'local', path: '/tmp/sites.srs' }).success, true)
+  assert.equal(edit.safeParse({ ...draft, type: 'local', path: 'sites.srs' }).success, false)
+  const remote = { ...draft, type: 'remote', url: 'https://example.org/list' }
+  assert.equal(edit.safeParse(remote).success, false)
+  assert.equal(edit.safeParse({ ...remote, format: 'binary', update_interval: '0.5' }).success, true)
+})
+
+test('standalone route options use the displayed default only when otherwise empty', () => {
+  const draft = actions.changeRouteAction({ action: 'route', outbound: 'DIRECT' }, 'route-options', 'DIRECT')
+  assert.deepEqual(actions.routeActionErrors(draft), {})
+  assert.deepEqual(actions.routeActionOptions(draft), { action: 'route-options', network_strategy: 'default' })
+  assert.deepEqual(actions.routeActionOptions({ action: 'route-options', udp_connect: true }), { action: 'route-options', udp_connect: true })
+  assert.deepEqual(actions.routeActionOptions(actions.changeRouteAction(draft, 'route', 'DIRECT')), { outbound: 'DIRECT' })
+})
+
+test('hiding saved TLS options keeps values, switching to an unrelated action removes them', async () => {
+  const section = item('route_rule', 'r', { outbound: 'DIRECT', tls_fragment: 'segment', tls_fragment_fallback_delay: '500ms',
+    tls_spoof: 'example.org', tls_spoof_method: 'wrong-ack' })
+  const profile = source(section)
+  const draft = rules.ruleValues(profile, section)
+  draft.action.tls_fragment = 'record'
+  delete draft.action.tls_spoof
+  const [edit] = await submitted(() => rules.saveRule(profile, section, 'standard', draft))
+  assert.deepEqual(edit.value, { tls_fragment: 'record' })
+  assert.deepEqual(edit.unset, ['tls_spoof'])
+  const saved = item('route_rule', 'r', { ...section.value, tls_fragment: 'record', tls_spoof: undefined })
+  const [reject] = await submitted(() => rules.saveRule(source(saved), saved, 'standard', { ...draft, action: { action: 'reject' } }))
+  assert(reject.unset.includes('tls_fragment_fallback_delay') && reject.unset.includes('tls_spoof_method'))
 })
 
 test('route options stay flat across route, bypass and route-options', () => {
@@ -596,7 +665,6 @@ test('route option validation ignores disabled controls and leaves outbound vali
   assert.deepEqual(actions.routeParameterErrors(draft), {})
   assert.deepEqual(actions.routeActionOptions(draft), {})
   assert.ok(actions.routeActionErrors(draft).outbound)
-  assert.ok(actions.routeActionErrors({ action: 'route-options' }).action)
   assert.ok(actions.routeParameterErrors({ ...draft, tls_fragment: 'segment' }).tls_fragment_fallback_delay)
   assert.ok(actions.routeParameterErrors({ ...draft, override_port: 65536 }).override_port)
   assert.deepEqual(actions.routeActionOptions({ ...draft, tls_fragment: 'record' }), { tls_fragment: 'record' })
@@ -638,7 +706,7 @@ test('rule condition pickers keep native values in ordinary and logical rules', 
 })
 
 test('route summaries distinguish source and destination rule sets at every level', () => {
-  const summary = value => rules.ruleText(item('route_rule', 'rule', value))
+  const summary = value => matches.ruleText(item('route_rule', 'rule', value))
   const dest = { rule_set: 'geoip-cn' }
   const src = { rule_set: ['geoip-cn', 'office'], rule_set_ip_cidr_match_source: true }
   assert.deepEqual(summary(dest), { type: 'rule_set', value: '目标地址 · geoip-cn' })
@@ -694,51 +762,51 @@ test('rule tree, maps, list types and tagged evaluate responses are real JSON, n
 
 test('advanced routing keeps template defaults separate from imported and explicitly disabled values', async () => {
   const template = JSON.parse(readFileSync(new URL('../../hako/files/template/default.json', import.meta.url)))
-  const defaults = rules.routeValues(source(item('route', 'route', template.route)))
+  const defaults = routing.routeValues(source(item('route', 'route', template.route)))
   assert.equal(defaults.httpClient, 'HTTP Client')
   assert.equal(defaults.autoDetectInterface, true)
   assert.equal(defaults.defaultInterface, '')
   assert.equal(defaults.defaultMark, '')
   assert.equal(defaults.findProcess, false)
   assert.equal(defaults.findNeighbor, false)
-  assert.equal(rules.routeValues(source(item('route', 'route', {}))).autoDetectInterface, false)
+  assert.equal(routing.routeValues(source(item('route', 'route', {}))).autoDetectInterface, false)
 
   const profile = source(item('route', 'route', {
     final: 'Final', auto_detect_interface: false, default_interface: 'pppoe-wan2', default_mark: '0x100',
     dhcp_lease_files: '/tmp/my leases', extra_setting: 7,
   }))
-  const draft = rules.routeValues(profile)
+  const draft = routing.routeValues(profile)
   assert.equal(draft.defaultInterface, 'pppoe-wan2')
   assert.equal(draft.defaultMark, '0x100')
-  const [auto] = await submitted(() => rules.saveRoute(profile, { ...draft, autoDetectInterface: true }))
+  const [auto] = await submitted(() => routing.saveRoute(profile, { ...draft, autoDetectInterface: true }))
   assert.deepEqual(auto.value, { auto_detect_interface: true })
   assert.deepEqual(auto.unset, [])
-  const [decimal] = await submitted(() => rules.saveRoute(profile, { ...draft, defaultMark: '512' }))
+  const [decimal] = await submitted(() => routing.saveRoute(profile, { ...draft, defaultMark: '512' }))
   assert.deepEqual(decimal.value, { default_mark: 512 })
-  const [hex] = await submitted(() => rules.saveRoute(profile, { ...draft, defaultMark: '0x200' }))
+  const [hex] = await submitted(() => routing.saveRoute(profile, { ...draft, defaultMark: '0x200' }))
   assert.deepEqual(hex.value, { default_mark: '0x200' })
-  const [clear] = await submitted(() => rules.saveRoute(profile, { ...draft, defaultInterface: '', defaultMark: '' }))
+  const [clear] = await submitted(() => routing.saveRoute(profile, { ...draft, defaultInterface: '', defaultMark: '' }))
   assert.deepEqual(clear.unset.sort(), ['default_interface', 'default_mark'])
-  assert.deepEqual(rules.routeAdvancedErrors({ ...draft, defaultMark: '0xffffffff' }), {})
-  assert(rules.routeAdvancedErrors({ ...draft, defaultMark: '4294967296' }).defaultMark)
-  assert(rules.routeAdvancedErrors({ ...draft, leaseFiles: ['relative'] }).leaseFiles)
+  assert.deepEqual(routing.routeAdvancedErrors({ ...draft, defaultMark: '0xffffffff' }), {})
+  assert(routing.routeAdvancedErrors({ ...draft, defaultMark: '4294967296' }).defaultMark)
+  assert(routing.routeAdvancedErrors({ ...draft, leaseFiles: ['relative'] }).leaseFiles)
 })
 
 test('route lease files use one path per row and preserve spaces and commas', async () => {
   const profile = source(item('route', 'route', { final: 'Final' }))
-  const draft = rules.routeValues(profile)
+  const draft = routing.routeValues(profile)
   assert.deepEqual(draft.leaseFiles, [])
-  const [add] = await submitted(() => rules.saveRoute(profile, {
+  const [add] = await submitted(() => routing.saveRoute(profile, {
     ...draft, leaseFiles: [' /tmp/my leases ', '  ', '/var/run/dhcp,guest.leases'],
   }))
   assert.deepEqual(add.value, { dhcp_lease_files: ['/tmp/my leases', '/var/run/dhcp,guest.leases'] })
 
   const imported = source(item('route', 'route', { dhcp_lease_files: '/tmp/my leases,lan' }))
-  const values = rules.routeValues(imported)
+  const values = routing.routeValues(imported)
   assert.deepEqual(values.leaseFiles, ['/tmp/my leases,lan'])
-  const [edit] = await submitted(() => rules.saveRoute(imported, { ...values, findNeighbor: true }))
+  const [edit] = await submitted(() => routing.saveRoute(imported, { ...values, findNeighbor: true }))
   assert.deepEqual(edit.value, { find_neighbor: true })
-  const [clear] = await submitted(() => rules.saveRoute(imported, { ...values, leaseFiles: [''] }))
+  const [clear] = await submitted(() => routing.saveRoute(imported, { ...values, leaseFiles: [''] }))
   assert.deepEqual(clear.unset, ['dhcp_lease_files'])
 })
 
@@ -749,16 +817,16 @@ test('default HTTP client choices are explicit tags and omitted references stay 
     item('http_client', 'custom', { tag: 'Downloads' }),
     item('http_client', 'client', { tag: 'HTTP Client' }),
   )
-  const choices = rules.routeHttpClientChoices(profile)
-  assert.deepEqual(choices.items, { Downloads: 'Downloads', 'HTTP Client': 'HTTP Client' })
-  assert.equal(choices.inherited, 'Downloads')
-  assert.equal(choices.placeholder, 'Downloads')
-  assert.equal(choices.disabled, false)
-  assert.equal(rules.routeHttpClientChoices(source()).disabled, true)
-  const draft = rules.routeValues(profile)
-  const [other] = await submitted(() => rules.saveRoute(profile, { ...draft, findProcess: true }))
+  const clients = choices.routeHttpClientChoices(profile)
+  assert.deepEqual(clients.items, { Downloads: 'Downloads', 'HTTP Client': 'HTTP Client' })
+  assert.equal(clients.inherited, 'Downloads')
+  assert.equal(clients.placeholder, 'Downloads')
+  assert.equal(clients.disabled, false)
+  assert.equal(choices.routeHttpClientChoices(source()).disabled, true)
+  const draft = routing.routeValues(profile)
+  const [other] = await submitted(() => routing.saveRoute(profile, { ...draft, findProcess: true }))
   assert.deepEqual(other.value, { find_process: true })
-  const [explicit] = await submitted(() => rules.saveRoute(profile, { ...draft, httpClient: 'Downloads' }))
+  const [explicit] = await submitted(() => routing.saveRoute(profile, { ...draft, httpClient: 'Downloads' }))
   assert.deepEqual(explicit.value, { default_http_client: 'Downloads' })
 })
 
@@ -769,7 +837,7 @@ test('remote rule sets inherit the route client without storing a copy of its ta
     item('http_client', 'client', { tag: 'HTTP Client' }),
     item('http_client', 'custom', { tag: 'Downloads' }), set,
   )
-  const clients = rules.routeHttpClientChoices(profile)
+  const clients = choices.routeHttpClientChoices(profile)
   assert.equal(clients.inherited, 'Downloads')
   assert.equal(clients.items[clients.inherited], 'Downloads')
   const draft = sets.ruleSetValues(set)
@@ -787,12 +855,12 @@ test('route settings retain an unknown HTTP client until the user chooses a repl
     item('route', 'route', { default_http_client: 'Missing' }),
     item('http_client', 'client', { tag: 'HTTP Client', version: 2 }),
   )
-  const draft = rules.routeValues(profile)
+  const draft = routing.routeValues(profile)
   assert.equal(draft.httpClient, 'Missing')
-  const [other] = await submitted(() => rules.saveRoute(profile, { ...draft, findProcess: true }))
+  const [other] = await submitted(() => routing.saveRoute(profile, { ...draft, findProcess: true }))
   assert.deepEqual(other.value, { find_process: true })
   assert.deepEqual(other.unset, [])
-  const [replace] = await submitted(() => rules.saveRoute(profile, { ...draft, httpClient: 'HTTP Client' }))
+  const [replace] = await submitted(() => routing.saveRoute(profile, { ...draft, httpClient: 'HTTP Client' }))
   assert.deepEqual(replace.value, { default_http_client: 'HTTP Client' })
 })
 
@@ -808,9 +876,9 @@ test('route and dial resolvers include DNS servers with a detour and preserve re
   assert.deepEqual(domainResolverChoices(profile), { local: 'local', Remote: 'Remote' })
   assert.deepEqual(dialChoices(profile).resolvers, domainResolverChoices(profile))
   assert.deepEqual(dialChoices(profile, remote).resolvers, { local: 'local' })
-  const draft = rules.routeValues(profile)
+  const draft = routing.routeValues(profile)
   assert.equal(draft.domainResolver, 'local')
-  const [op] = await submitted(() => rules.saveRoute(profile, { ...draft, domainResolver: 'Remote' }))
+  const [op] = await submitted(() => routing.saveRoute(profile, { ...draft, domainResolver: 'Remote' }))
   assert.deepEqual(op.value, { default_domain_resolver: { ...resolver, server: 'Remote' } })
 })
 
