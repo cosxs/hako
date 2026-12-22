@@ -152,16 +152,57 @@ if (sprintf('%J', map(preview, (r) => r.value)) != sprintf('%J', legacy.route.ru
     legacy.route.rules[5].outbound != 'Direct' || legacy.outbounds[2].tag != 'DIRECT')
   die('legacy direct resolution changed the target or user group');
 
-const local = items('dns_server')[0];
+// Restoring rules must resolve the current FakeIP type, not a reused tag.
+const systemDns = items('dns_server')[0], pool = items('dns_server')[1];
+if (systemDns.value.tag != '系统 DNS' || systemDns.extra.builtin || pool.value.tag != 'Fake IP' ||
+    doc.dns.rules[1].server != pool.value.tag || doc.dns.final != systemDns.value.tag ||
+    doc.route.default_domain_resolver != systemDns.value.tag)
+  die('default DNS server labels or references');
+rejected({ kind: 'dns_server', action: 'delete', id: systemDns.id });
+edit([ { kind: 'dns_server', action: 'set', id: systemDns.id, value: {
+  tag: 'System', prefer_go: true, neighbor_domain: [ '.lan' ], bind_interface: 'lo' } } ]);
+const renamed = items('dns_server')[0];
+if (renamed.extra.builtin || renamed.id != systemDns.id || renamed.value.tag != 'System' ||
+    !renamed.value.prefer_go || renamed.value.neighbor_domain[0] != '.lan' || renamed.value.bind_interface != 'lo' ||
+    doc.dns.final != 'System' || doc.route.default_domain_resolver != 'System') die('local DNS role, fields or resolver lost after rename');
+rejected({ kind: 'dns_server', action: 'delete', id: pool.id });
+rejected({ kind: 'dns_server', action: 'set', id: pool.id, extra: { enabled: false } });
+rejected({ kind: 'dns_server', action: 'set', id: pool.id, value: { type: 'udp' } });
+edit([ { kind: 'dns_server', action: 'set', id: pool.id, value: { tag: 'Pool', inet4_range: '198.19.0.0/16' } } ]);
+if (doc.dns.rules[1].server != 'Pool') die('renamed FakeIP target');
+edit([ { kind: 'dns_server', action: 'add', id: 'ordinary', value: { type: 'udp', tag: 'Fake IP', server: '192.0.2.1' } } ]);
+const dnsPreview = template_rules('dns_rule', items('dns_server'));
+edit([ { kind: 'dns_rule', action: 'restore' } ]);
+if (dnsPreview[1].value.server != 'Pool' || doc.dns.rules[1].server != 'Pool' ||
+    doc.dns.servers[1].inet4_range != '198.19.0.0/16' || doc.dns.rules[1].rewrite_ttl !== 30)
+  die('DNS rule restore used the wrong pool');
+for (let current in [ [], [ { kind: 'dns_server', extra: { enabled: '0' }, value: { type: 'fakeip', tag: 'off' } } ] ]) {
+  let failed = false;
+  try { template_rules('dns_rule', current); } catch (e) { failed = true; }
+  if (!failed) die('restore allowed without an active FakeIP server');
+}
+
+// Retarget both defaults before removing the former system resolver.
+edit([
+  { kind: 'dns', action: 'set', id: 'dns', value: { final: 'Fake IP' } },
+  { kind: 'route', action: 'set', id: 'route', value: { default_domain_resolver: 'Fake IP' } },
+  { kind: 'dns_server', action: 'delete', id: systemDns.id }
+]);
+if (length(items('dns_server')) != 2 || doc.dns.final != 'Fake IP' || doc.route.default_domain_resolver != 'Fake IP')
+  die('local server could not be removed after retargeting');
+
+// A separately named local resolver is editable and has ordinary references.
+edit([ { kind: 'dns_server', action: 'add', id: 'custom_local', value: { type: 'local', tag: 'custom' } } ]);
+const local = filter(items('dns_server'), (s) => s.id == 'custom_local')[0];
 edit([
   { kind: 'route', action: 'set', id: 'route', value: {
-      default_domain_resolver: { server: 'local', rewrite_ttl: 0 } } },
-  { kind: 'dns', action: 'set', id: 'dns', value: { final: 'local' } },
-  { kind: 'ntp', action: 'set', id: 'ntp', value: { domain_resolver: 'local' } },
+      default_domain_resolver: { server: 'custom', rewrite_ttl: 0 } } },
+  { kind: 'dns', action: 'set', id: 'dns', value: { final: 'custom' } },
+  { kind: 'ntp', action: 'set', id: 'ntp', value: { domain_resolver: 'custom' } },
   { kind: 'http_client', action: 'set', id: client.id, value: {
-      domain_resolver: { server: 'local', timeout: '10s' }, headers: { http_client: 'HTTP Client' } } },
-  { kind: 'dns_rule', action: 'add', id: 'lookup', value: { server: 'local', preferred_by: 'local',
-      dns_server_address: { local: ['192.0.2.1'] }, dns_search_domain: { local: 'home' } } },
+      domain_resolver: { server: 'custom', timeout: '10s' }, headers: { http_client: 'HTTP Client' } } },
+  { kind: 'dns_rule', action: 'add', id: 'lookup', value: { server: 'custom', preferred_by: 'custom',
+      dns_server_address: { custom: ['192.0.2.1'] }, dns_search_domain: { custom: 'home' } } },
 ]);
 edit([
   { kind: 'dns_server', action: 'set', id: local.id, value: { tag: 'lan' } },
@@ -171,10 +212,11 @@ if (doc.ntp.domain_resolver != 'lan' || doc.route.default_domain_resolver.server
     doc.route.default_domain_resolver.rewrite_ttl !== 0 || doc.dns.final != 'lan' ||
     doc.http_clients[0].domain_resolver.server != 'lan' || doc.dns.rules[2].server != 'lan' ||
     doc.dns.rules[2].preferred_by != 'lan' || doc.dns.rules[2].dns_search_domain.lan != 'home' ||
-    doc.dns.rules[2].dns_server_address.lan[0] != '192.0.2.1' || exists(doc.dns.rules[2].dns_search_domain, 'local') ||
+    doc.dns.rules[2].dns_server_address.lan[0] != '192.0.2.1' || exists(doc.dns.rules[2].dns_search_domain, 'custom') ||
     doc.route.default_http_client != 'changed-client' || site.services[0].dashboard.http_client != 'changed-client' ||
     site.services[0].dashboard.extra_test_key !== false || doc.http_clients[0].headers.http_client != 'HTTP Client')
   die('native DNS and client references');
+rejected({ kind: 'dns_server', action: 'set', id: local.id, value: { type: 'udp', server: '192.0.2.5' } });
 for (let key in [ 'listen', 'listen_port' ])
   rejected({ action: 'set', kind: 'service', id: 'api', unset: [ key ] });
 rejected({ action: 'add', kind: 'service', id: 'blank', value: { type: 'api' } });

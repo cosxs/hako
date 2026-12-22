@@ -60,6 +60,11 @@ export async function readNative<K extends string, T>(kind: K) {
   return reply
 }
 
+export async function readDnsUpstreams() {
+  const { addresses } = await read<{ addresses: string[] }>('upstream-dns')
+  return addresses
+}
+
 export async function readInboundUsers(id: string) {
   const { users } = await read<{ users: string[] }>('native:inbound-users:' + id)
   if (!Array.isArray(users)) throw new Error('无法读取入站引用')

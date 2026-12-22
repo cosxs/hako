@@ -1,43 +1,52 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { BookOpenIcon, SettingsIcon } from 'lucide-react'
 import { useState } from 'react'
-import { toast } from 'sonner'
 
 import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
-import { applyEdits, deleteItem, type Item } from '@/lib/config'
+import { Button } from '@/components/ui/button'
+import { useSave } from '@/hooks/use-save'
+import type { Item } from '@/lib/config'
 import { DNS_TYPES } from '@/lib/dns-choices'
-import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import { dnsServerUsers } from '@/pages/core/dns/servers/config'
+import { DnsAddressTags } from '@/pages/core/dns/servers/address-tags'
+import { BuiltinDnsServers } from '@/pages/core/dns/servers/builtins'
+import { deleteDnsServer, dnsServerUsers, splitDnsServers } from '@/pages/core/dns/servers/config'
 import { DnsServerDialog } from '@/pages/core/dns/servers/dialog'
 
-export function DnsServers({ profile, servers }: { profile: Profile; servers: Item<'dns_server'>[] }) {
-  const queryClient = useQueryClient()
+export function DnsServers({ profile, onSettings }: { profile: Profile; onSettings: () => void }) {
+  const { builtin, custom } = splitDnsServers(profile)
+  const [showBuiltin, setShowBuiltin] = useState(false)
   const [opened, setOpened] = useState<{ section: Item<'dns_server'> | null } | null>(null)
   const [deleting, setDeleting] = useState<Item<'dns_server'> | null>(null)
-
-  const remove = useMutation({
-    mutationFn: (section: Item<'dns_server'>) => untilApplied(() => applyEdits(profile, deleteItem(section))),
-    onSuccess: ({ effect }, section) => {
-      effectToast(`已删除 DNS 服务器 ${label(section)}`, effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-      setDeleting(null)
-    },
-    onError: (error: Error, section) => toast.error(`无法删除 DNS 服务器 ${label(section)}：${error.message}`),
-  })
+  const remove = useSave(
+    (section: Item<'dns_server'>) => deleteDnsServer(profile, section),
+    section => '已删除 DNS 服务器 ' + label(section),
+    () => setDeleting(null),
+    { dns: true, failure: '无法删除 DNS 服务器' },
+  )
 
   return (
     <>
       <section className="flex flex-col gap-2">
-        <h3 className="px-0.5 text-[13px] font-semibold">DNS 服务器</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+          <h3 className="text-[13px] font-semibold">DNS 服务器</h3>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" disabled={remove.isPending} onClick={() => setShowBuiltin(true)}>
+              <BookOpenIcon /> 内置 DNS 服务器
+            </Button>
+            <Button type="button" variant="outline" size="sm" disabled={remove.isPending} onClick={onSettings}>
+              <SettingsIcon /> DNS 设置
+            </Button>
+          </div>
+        </div>
         <SectionTable
           label="DNS 服务器"
-          columns={['名称', '类型', '服务器', '出站']}
-          sections={servers}
+          columns={['名称', { title: '类型', width: 'w-20 sm:w-1/4' }, { title: '服务器', width: 'w-[45%]' }]}
+          sections={custom}
+          emptyText="暂无自定义 DNS 服务器"
           cells={(section) => [
             label(section),
-            DNS_TYPES[String(section.value.type)] ?? String(section.value.type ?? ''),
-            section.value.type === 'local' ? '系统 DNS' : String(section.value.server || '—'),
-            section.value.detour || '—',
+            DNS_TYPES[section.value.type] ?? section.value.type,
+            <DnsAddressTags key="address" server={section.value} />,
           ]}
           busy={remove.isPending}
           onOpen={(section) => setOpened({ section })}
@@ -45,6 +54,7 @@ export function DnsServers({ profile, servers }: { profile: Profile; servers: It
         />
       </section>
 
+      {showBuiltin && <BuiltinDnsServers profile={profile} servers={builtin} onClose={() => setShowBuiltin(false)} />}
       {opened && <DnsServerDialog profile={profile} section={opened.section} onOpenChange={(open) => !open && setOpened(null)} />}
       <DeleteSectionDialog
         kind="DNS 服务器"
@@ -53,7 +63,7 @@ export function DnsServers({ profile, servers }: { profile: Profile; servers: It
         open={!!deleting}
         pending={remove.isPending}
         onDelete={() => deleting && remove.mutate(deleting)}
-        onOpenChange={(open) => !open && setDeleting(null)}
+        onOpenChange={(open) => !open && !remove.isPending && setDeleting(null)}
       />
     </>
   )

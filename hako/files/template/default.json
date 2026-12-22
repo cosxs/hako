@@ -1,14 +1,15 @@
 {
   "dns": {
+    "final": "系统 DNS",
     "optimistic": true,
     "servers": [
       {
         "type": "local",
-        "tag": "local"
+        "tag": "系统 DNS"
       },
       {
         "type": "fakeip",
-        "tag": "fakeip",
+        "tag": "Fake IP",
         "inet4_range": "198.18.0.0/15",
         "inet6_range": "2001:2::/48"
       }
@@ -27,7 +28,7 @@
           "A",
           "AAAA"
         ],
-        "server": "fakeip",
+        "server": "Fake IP",
         "rewrite_ttl": 30
       }
     ]
@@ -61,7 +62,7 @@
     "final": "DIRECT",
     "default_http_client": "HTTP Client",
     "auto_detect_interface": true,
-    "default_domain_resolver": "local",
+    "default_domain_resolver": "系统 DNS",
     "rules": [
       {
         "action": "sniff"

@@ -113,6 +113,9 @@ function read_items(uci, owner, doc) {
       while (used[id] || reserved[id]) id = key + '_' + (++n);
     }
     used[id] = true;
+    // Local resolvers used to be protected. Ignore the old marker on read
+    // and let the next ordinary profile write drop it from UCI.
+    if (kind == 'dns_server' && extra.builtin == 'local') delete extra.builtin;
     if (kind == 'route_rule' && extra.builtin in [ 'cn_site', 'cn_ip', 'private', 'reject_dot', 'reject_quic' ])
       delete extra.builtin;
     push(items, { kind, value, id, extra });

@@ -1,7 +1,11 @@
 export const duration = /^(?:0|[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h|d))+)$/
 
 export function validMinutes(value: string) {
-  const ns = Number(value) * 60e9
+  return validDurationAmount(value, 'm')
+}
+
+export function validDurationAmount(value: string, unit: 's' | 'm' | 'h') {
+  const ns = Number(value) * UNITS[unit] * 1e6
   return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) && ns >= 1 && ns < 2 ** 63
 }
 

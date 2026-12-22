@@ -5,10 +5,11 @@ import type { Profile } from '@/lib/policy'
 import type { BuiltinDnsRow, DnsRow } from '@/pages/core/dns/rules/config'
 import { actionOf, dnsRulesError, matchSummary } from '@/pages/core/dns/rules/editor'
 
-export function DnsRuleDefaults({ profile, builtin, defaults, count, pending, onEdit, onRestore, onClose, children }: {
+export function DnsRuleDefaults({ profile, builtin, defaults, error, count, pending, onEdit, onRestore, onClose, children }: {
   profile: Profile
   builtin: BuiltinDnsRow[]
-  defaults: DnsRow[]
+  defaults?: DnsRow[]
+  error?: string
   children: ReactNode
   onEdit: (item: BuiltinDnsRow) => void
   count: number | null
@@ -25,11 +26,11 @@ export function DnsRuleDefaults({ profile, builtin, defaults, count, pending, on
         onEdit: () => onEdit(item),
       }))}
       count={count}
-      defaultCount={defaults.length}
-      problem={dnsRulesError(profile, defaults)}
+      defaultCount={defaults?.length ?? 0}
+      problem={defaults ? dnsRulesError(profile, defaults) : error}
       pending={pending}
       onClose={onClose}
-      onRestore={() => onRestore(defaults)}
+      onRestore={() => defaults && onRestore(defaults)}
     >
       {children}
     </BuiltinRulesDialog>

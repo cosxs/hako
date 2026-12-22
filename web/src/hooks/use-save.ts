@@ -7,7 +7,7 @@ import { effectToast, untilApplied } from '@/lib/hako'
 // re-fetching static templates, OS device lists and subscription reports.
 const affected = new Set(['profile', 'profiles', 'device', 'status', 'outbounds', 'latency', 'external-ip'])
 
-type SaveOptions = { failure?: string; outbounds?: boolean; inbounds?: boolean }
+type SaveOptions = { failure?: string; outbounds?: boolean; inbounds?: boolean; dns?: boolean }
 
 export function invalidateProfile(client: QueryClient, { outbounds, inbounds }: SaveOptions = {}) {
   return client.invalidateQueries({
@@ -41,7 +41,7 @@ export function useSave<T = void>(
       toast.error(failure + '：' + error.message)
       // The editor retains its original draft. Reopening uses a fresh snapshot.
       const refresh = scope.inbounds ? ['device', 'profile', 'settings', 'inbound-users']
-        : scope.outbounds ? ['profile', 'group-state'] : []
+        : scope.outbounds ? ['profile', 'group-state'] : scope.dns ? ['profile'] : []
       await Promise.all(refresh.map(key =>
         queryClient.invalidateQueries({ queryKey: ['hako', key] }),
       ))

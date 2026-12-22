@@ -156,17 +156,33 @@ function list_profiles() {
 function rule_defaults(kind) {
   try {
     const name = current_profile();
-    const current = kind == 'route_rule' ? read_items(cursor(), name, load_document(profile_file(name))) : [];
+    const current = read_items(cursor(), name, load_document(profile_file(name)));
     return { items: map(template_rules(kind, current), item_view) };
   } catch (e) {
     return { error: '' + e };
   }
 }
 
+// OpenWrt's advertised upstreams are display data, independent of the
+// loopback resolver and of the editable sing-box configuration.
+function upstream_dns() {
+  const addresses = [];
+  for (let line in split(readfile(UPSTREAM_DNS) ?? '', '\n')) {
+    const address = match(line, /^[[:space:]]*nameserver[[:space:]]+([^[:space:]#;]+)/)?.[1];
+    if (!address) continue;
+    const parts = split(address, '%');
+    const bytes = iptoarr(parts[0]);
+    if (!bytes || (length(parts) > 1 && (length(bytes) != 16 || length(parts) != 2 || !length(parts[1])))) continue;
+    push(addresses, address);
+  }
+  return uniq(addresses);
+}
+
 function read_config(config) {
   try {
     const db = cursor();
     if (config == 'settings') return { settings: settings(db) };
+    if (config == 'upstream-dns') return { addresses: upstream_dns() };
     const inbound = match(config ?? '', /^native:inbound-users:([A-Za-z0-9_]{1,64})$/)?.[1];
     if (inbound) {
       const site = load_document(DEVICE_FILE);
@@ -888,7 +904,8 @@ const methods = {
     call: function() {
       const net = network_state();
       const config = load_json(RUN_CONFIG);
-      const server = match(readfile(UPSTREAM_DNS) ?? '', /nameserver ([0-9.]+)/)?.[1];
+      // dns_ms uses an IPv4 socket.
+      const server = filter(upstream_dns(), (address) => index(address, ':') < 0)[0];
 
       const result = {
         gateway: net.wan?.gateway ? { address: net.wan.gateway, ms: ping_ms(net.wan.gateway) } : null,

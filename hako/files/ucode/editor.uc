@@ -49,6 +49,43 @@ function check_id(id) {
   if (type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/)) die('配置标识无效');
 }
 
+function is_fakeip_server(item) {
+  return item.kind == 'dns_server' && item.value.type == 'fakeip';
+}
+
+function check_dns_servers(previous, source) {
+  const servers = filter(source, (s) => s.kind == 'dns_server');
+  const tags = {};
+  for (let s in servers) {
+    const tag = s.value.tag;
+    if (!tag) continue;
+    if (exists(tags, tag)) die('重复的 DNS 服务器标签：' + tag);
+    tags[tag] = s;
+  }
+  function check_rule(rule, tag, dns) {
+    if (dns && tag in array(rule.preferred_by))
+      die('请先修改 DNS 规则中引用 ' + tag + ' 的 preferred_by');
+    for (let key in [ 'dns_server_address', 'dns_search_domain' ])
+      if (type(rule[key]) == 'object' && exists(rule[key], tag))
+        die('请先修改' + (dns ? ' DNS 规则' : '路由规则') + '中引用 ' + tag + ' 的 ' + key);
+    for (let child in rule.rules ?? []) check_rule(child, tag, dns);
+  }
+  const pools = filter(servers, is_fakeip_server);
+  if (length(pools) > 1) die('只能配置一个 FakeIP 服务器');
+  for (let old in previous) {
+    if (old.kind != 'dns_server') continue;
+    if (is_fakeip_server(old)) {
+      if (!length(pools) || old.extra.enabled !== pools[0].extra.enabled)
+        die('内置 FakeIP 服务器不能删除或停用');
+    } else if (old.value.type == 'local') {
+      const next = tags[old.value.tag] ?? filter(servers, (s) => s.id == old.id)[0];
+      if (!next || next.value.type == 'local') continue;
+      for (let row in source)
+        if (row.kind in RULES) check_rule(row.value, old.value.tag, row.kind == 'dns_rule');
+    }
+  }
+}
+
 // Child arrays are addressed independently. They must never be overwritten
 // by saving the DNS or route settings card.
 function item_view(item) {
@@ -59,6 +96,7 @@ function item_view(item) {
     else delete value.servers;
   }
   const extra = { ...item.extra, enabled: item.extra.enabled != '0' };
+  if (is_fakeip_server(item)) extra.builtin = 'fakeip';
   for (let k in [ 'hidden', 'include_all_proxies' ])
     if (extra[k] != null) extra[k] = extra[k] == '1';
   if (extra.include_other_group != null) extra.include_other_group = array(extra.include_other_group);
@@ -93,6 +131,13 @@ function template_rules(kind, current) {
         if (rule.outbound == 'DIRECT') rule.outbound = direct.value.tag;
   }
   const rules = filter(template_items(doc, false), (item) => item.kind == kind);
+  if (kind == 'dns_rule') {
+    const pools = filter(current, (s) => is_fakeip_server(s) && s.extra.enabled != '0' && s.value.tag);
+    if (length(pools) != 1) die('恢复默认 DNS 规则需要一个已启用且有标签的 FakeIP 服务器');
+    const target = filter(rules, (r) => r.extra.builtin == 'fakeip');
+    if (length(target) != 1) die('默认模板的 FakeIP 规则缺失');
+    target[0].value.server = pools[0].value.tag;
+  }
   if (kind == 'route_rule') {
     const markers = map(filter(rules, (item) => !!item.extra.builtin), (item) => item.extra.builtin);
     if (join(',', markers) != 'sniff,hijack_dns,mode_direct,mode_global')
@@ -477,6 +522,9 @@ function change_profile(uci, name, doc, site, data) {
         die('配置项已存在或无法创建');
     } else {
       if (!old) die('配置项已变化，请刷新');
+      if (is_fakeip_server(old) && (op.action == 'delete' || (op.value?.type ?? 'fakeip') != 'fakeip' ||
+          'type' in (op.unset ?? []) || op.extra?.enabled === false))
+        die('内置 DNS 服务器不能删除、停用或更换类型');
       if (kind == 'route_rule' && old.extra.builtin) die('固定的内置路由规则不可修改');
       if (op.action == 'delete') {
         if (kind in SINGLE || old.extra.builtin) die('内置配置不可删除');
@@ -508,6 +556,8 @@ function change_profile(uci, name, doc, site, data) {
   const source = filter(items, (item) => item.kind in PROFILE);
   const local = filter(items, (item) => !(item.kind in PROFILE));
   if (profileChanged) {
+    if (length(filter(data.ops, (op) => op.kind == 'dns_server')))
+      check_dns_servers(previous, source);
     update_references(previous, source, local, doc.endpoints);
     assemble(doc, source, false);
     save_extras(uci, name, source);
@@ -520,4 +570,4 @@ function change_profile(uci, name, doc, site, data) {
   return { profileChanged, deviceChanged, previous, subscriptions, source };
 }
 
-export { inbound_users, inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { check_dns_servers, inbound_users, inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

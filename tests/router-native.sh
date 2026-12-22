@@ -110,6 +110,17 @@ cmp "$file" "$tmp/base-profile"
 cmp "$HAKO_ROOT/sing-box.json" "$tmp/base-site"
 cmp "$tmp/hako" "$tmp/base-index"
 echo 'ok   plugin settings allowlist and atomic rejection of a multi-document edit'
+
+# The original JSON editor must enforce the same built-in protections as forms.
+for change in 'doc.dns.servers[1].type = "udp";' 'pop(doc.dns.servers);'; do
+  arg=$(ucode -e 'const doc=json(require("fs").readfile(ARGV[0])); '"$change"' print(sprintf("%J",{content:sprintf("%J",doc)}));' "$file")
+  if manage raw default profile "$arg" >/dev/null; then exit 1; fi
+  grep -q '内置' "$tmp/reply"
+  cmp "$file" "$tmp/base-profile"
+  cmp "$tmp/hako" "$tmp/base-index"
+done
+echo 'ok   native DNS protections also apply to raw JSON'
+
 # The raw device editor must not bypass the Clash API requirement.
 for body in '{}' '{"experimental":{"clash_api":{}}}' '{"experimental":{"clash_api":{"external_controller":"[::1]:65536"}}}'; do
   arg=$(ucode -e 'print(sprintf("%J", {content: ARGV[0]}))' "$body")

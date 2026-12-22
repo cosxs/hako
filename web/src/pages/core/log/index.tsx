@@ -1,10 +1,11 @@
 import { useForm, useStore } from '@tanstack/react-form'
 
-import { ChoiceSelect } from '@/components/choice-select'
-import { FieldRow, FieldSection, SaveButton, SwitchRow } from '@/components/fields'
+import { FieldSection, OptionField, SaveButton } from '@/components/fields'
 import { useSave } from '@/hooks/use-save'
 import type { Profile } from '@/lib/policy'
 import { LOG_LEVELS, logValues, saveLog, type LogValues } from '@/pages/core/log/config'
+
+const levels = Object.fromEntries(LOG_LEVELS.map(level => [level, level]))
 
 export function LogTab({ profile }: { profile: Profile }) {
   const values = logValues(profile)
@@ -15,6 +16,21 @@ function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
   const save = useSave((next: LogValues) => saveLog(profile, next), '已保存日志设置')
   const form = useForm({ defaultValues: values, onSubmit: ({ value }) => save.mutate(value) })
   const disabled = useStore(form.store, state => state.values.disabled)
+  const option = (name: keyof LogValues) => (
+    <form.Field name={name}>
+      {field => (
+        <OptionField
+          id={`log-${name}`}
+          label={name}
+          value={field.state.value}
+          choices={name === 'level' ? levels : undefined}
+          width="w-2/3"
+          invalid={false}
+          onChange={next => !Array.isArray(next) && field.handleChange(next)}
+        />
+      )}
+    </form.Field>
+  )
 
   return (
     <form
@@ -28,27 +44,11 @@ function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
       {/* cards side by side, one alone takes half the width */}
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <FieldSection title="日志">
-          <form.Field name="disabled">
-            {(field) => <SwitchRow id="log-disabled" label="关闭日志" checked={field.state.value} onCheckedChange={field.handleChange} />}
-          </form.Field>
+          {option('disabled')}
           {!disabled && (
             <>
-              <form.Field name="level">
-                {(field) => (
-                  <FieldRow label="级别" htmlFor="log-level" wide>
-                    <ChoiceSelect
-                      id="log-level"
-                      mono
-                      items={Object.fromEntries(LOG_LEVELS.map((level) => [level, level]))}
-                      value={field.state.value}
-                      onChange={field.handleChange}
-                    />
-                  </FieldRow>
-                )}
-              </form.Field>
-              <form.Field name="timestamp">
-                {(field) => <SwitchRow id="log-timestamp" label="时间戳" checked={field.state.value} onCheckedChange={field.handleChange} />}
-              </form.Field>
+              {option('level')}
+              {option('timestamp')}
             </>
           )}
         </FieldSection>

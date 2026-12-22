@@ -21,7 +21,8 @@ export function readDnsRows(profile: Profile) {
 }
 
 export async function loadDnsDefaults() {
-  const { items } = await call<{ items: Item<'dns_rule'>[] }>('luci.hako', 'dns_rule_defaults')
+  const { items, error } = await call<{ items?: Item<'dns_rule'>[]; error?: string }>('luci.hako', 'dns_rule_defaults')
+  if (error) throw new Error(error)
   if (!items?.length) throw new Error('默认模板中没有 DNS 规则')
   return items.map(dnsRow)
 }

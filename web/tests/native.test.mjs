@@ -518,8 +518,8 @@ test('DNS and HTTP edits preserve resolver objects, header multiplicity and impl
     tls: { server_name: 'test', ech: { enabled: true } }, domain_resolver: 'local', detour: 'X' })
   const client = item('http_client', 'client', { tag: 'C', version: 3, idle_timeout: '1m', headers: { 'X-Test': ['a','b'] } })
   const profile = source(base, server, client)
-  const [a] = await submitted(() => dns.saveDns(profile, { ...dns.dnsValues(profile), optimistic_timeout: '1d' }))
-  assert.deepEqual(a.value, { optimistic: { ...base.value.optimistic, timeout: '1d' } })
+  const [a] = await submitted(() => dns.saveDns(profile, { ...dns.dnsValues(profile), optimistic_timeout: '24' }))
+  assert.deepEqual(a.value, { optimistic: { ...base.value.optimistic, timeout: '24h' } })
   const [b] = await submitted(() => servers.saveDnsServer(profile, server, { ...servers.dnsServerValues(server), server_port: '8443' }))
   assert.deepEqual(b.value, { server_port: 8443 })
   const draft = clients.httpClientValues(client)
@@ -1182,4 +1182,130 @@ test('inbound patches keep explicit false and preserve the format of untouched f
   const [op] = await submitted(() => device.saveInbound(data, mixed, draft))
   assert.deepEqual(op.value, { tcp_fast_open: false })
   assert.deepEqual(op.unset, ['users'])
+})
+
+test('optimistic switches retain timeout, cache capacity and other native options', async () => {
+  const cached = item('dns', 'dns', { optimistic: { enabled: true, timeout: '12h', future: 'keep' }, cache_capacity: 4096 })
+  const profile = source(cached)
+  const [off] = await submitted(() => dns.saveDns(profile, { ...dns.dnsValues(profile), optimistic: false }))
+  assert.deepEqual(off.value.optimistic, { enabled: false, timeout: '12h', future: 'keep' })
+  assert.deepEqual(off.unset, [])
+  const disabled = source(item('dns', 'dns', { optimistic: false, disable_cache: true, disable_expire: true, cache_capacity: 4096 }))
+  const [on] = await submitted(() => dns.saveDns(disabled, { ...dns.dnsValues(disabled), optimistic: true }))
+  assert.deepEqual(on.value, { optimistic: true })
+  assert.deepEqual(on.unset.sort(), ['disable_cache', 'disable_expire'])
+  const untouched = source(item('dns', 'dns', { optimistic: { enabled: false, timeout: '18h' } }))
+  const [other] = await submitted(() => dns.saveDns(untouched, { ...dns.dnsValues(untouched), reverse_mapping: true }))
+  assert.deepEqual(other.value, { reverse_mapping: true })
+})
+
+test('changing a custom local server checks nested DNS and routing conditions, not ordinary server references', async () => {
+  const local = item('dns_server', 'custom', { type: 'local', tag: 'LAN' })
+  const next = { ...servers.dnsServerValues(local), type: 'udp', server: '192.0.2.1', server_port: '53' }
+  for (const [key, data] of [['preferred_by', ['LAN']], ['dns_search_domain', { LAN: ['lan'] }], ['dns_server_address', { LAN: ['192.0.2.0/24'] }]]) {
+    for (const kind of key === 'preferred_by' ? ['dns_rule'] : ['dns_rule', 'route_rule']) {
+      const profile = source(local, item(kind, 'rule', { type: 'logical', mode: 'and', rules: [
+        { type: 'logical', mode: 'or', rules: [{ [key]: data }] },
+      ] }))
+      await assert.rejects(async () => servers.saveDnsServer(profile, local, next), new RegExp(key))
+      assert.ok(servers.dnsServerUsers(profile, local).length)
+    }
+  }
+  const profile = source(local, item('dns_rule', 'by-name', { server: 'LAN', query_type: ['A'] }))
+  const [op] = await submitted(() => servers.saveDnsServer(profile, local, next))
+  assert.equal(op.value.type, 'udp')
+})
+
+test('only FakeIP is built in, including when local still has the legacy marker', async () => {
+  const local = item('dns_server', 'first', { type: 'local', tag: 'local' }, { builtin: 'local' })
+  const pool = item('dns_server', 'second', { type: 'fakeip', tag: 'Pool', inet4_range: '198.18.0.0/15' }, { builtin: 'fakeip' })
+  const custom = item('dns_server', 'third', { type: 'local', tag: 'LAN' })
+  const reused = item('dns_server', 'fourth', { type: 'udp', tag: 'fakeip', server: '192.0.2.1' })
+  const profile = source(local, pool, custom, reused)
+  assert.deepEqual(servers.splitDnsServers(profile), { builtin: [pool], custom: [local, custom, reused] })
+  assert.deepEqual(dns.dnsFinalChoices(profile), { local: 'local', LAN: 'LAN', fakeip: 'fakeip' })
+  assert.deepEqual(domainResolverChoices(profile), { local: 'local', LAN: 'LAN', fakeip: 'fakeip' })
+  assert.throws(() => servers.deleteDnsServer(profile, pool), /不能删除/)
+  assert.throws(() => servers.saveDnsServer(profile, pool, { ...servers.dnsServerValues(pool), type: 'udp' }), /内置/)
+  const [update] = await submitted(() => servers.saveDnsServer(profile, local, {
+    ...servers.dnsServerValues(local), tag: 'System', prefer_go: true, neighbor_domain: ['.lan'], dial: { bind_interface: 'lo' },
+  }))
+  assert.deepEqual(update.value, { tag: 'System', prefer_go: true, neighbor_domain: ['.lan'], bind_interface: 'lo' })
+  const renamed = { ...local, value: { ...local.value, ...update.value } }
+  assert.equal(servers.isBuiltinServer(renamed), false)
+  const referenced = source(item('dns', 'dns', { final: 'System' }),
+    item('route', 'route', { default_domain_resolver: { server: 'System' } }), renamed, pool, reused)
+  assert.match(servers.dnsServerUsers(referenced, renamed).join(' '), /final.*default_domain_resolver/)
+  assert.throws(() => servers.deleteDnsServer(referenced, renamed), /final/)
+  const [removed] = await submitted(() => servers.deleteDnsServer(source(renamed, reused, pool), renamed))
+  assert.deepEqual(removed, { kind: 'dns_server', id: renamed.id, action: 'delete' })
+  assert.equal(servers.fakeipValues(null).tag, 'Fake IP')
+  const value = servers.fakeipValues(pool)
+  const schema = servers.fakeipSchema(profile, pool)
+  assert.ok(schema.safeParse(value).success)
+  for (const patch of [{ tag: 'local' }, { tag: 'fakeip' }, { inet4_range: '' }, { inet4_range: '198.18.0.1/31' },
+    { inet6_range: '2001:2::/64.5' }, { inet6_range: '2001:2::/127' }]) {
+    assert.equal(schema.safeParse({ ...value, ...patch }).success, false)
+  }
+  const [rename] = await submitted(() => servers.saveFakeip(profile, pool, { ...value, tag: 'Pool2' }))
+  assert.equal(rename.id, pool.id)
+  assert.deepEqual(rename.value, { tag: 'Pool2' })
+  assert.deepEqual(rename.unset, [])
+})
+
+test('saving DNS settings never edits the FakeIP object or adds a missing pool', async () => {
+  const base = item('dns', 'dns', { optimistic: true })
+  for (const profile of [source(base), source(base, item('dns_server', 'pool', { type: 'fakeip', tag: 'Pool' }))]) {
+    const values = dns.dnsValues(profile)
+    assert.equal(Object.hasOwn(values, 'fakeip'), false)
+    const ops = await submitted(() => dns.saveDns(profile, { ...values, timeout: '20' }))
+    assert.equal(ops.length, 1)
+    assert.equal(ops[0].kind, 'dns')
+    assert.deepEqual(ops[0].value, { timeout: '20s' })
+  }
+})
+
+test('DNS tabs follow the transport and validation selects the first affected tab', () => {
+  for (const type of ['local', 'udp', 'tcp']) assert.deepEqual(servers.dnsServerTabs(type), ['basic', 'dial'])
+  for (const type of ['tls', 'quic', 'https', 'h3']) assert.deepEqual(servers.dnsServerTabs(type), ['basic', 'tls', 'dial'])
+  const draft = { ...servers.dnsServerValues(null), type: 'https', server: '192.0.2.10',
+    tls: { handshake_timeout: 'bad' }, dial: { connect_timeout: 'bad' } }
+  const first = () => servers.dnsServerErrors(source(), null, draft).first
+  assert.equal(first(), 'basic')
+  draft.tag = 'Test'
+  assert.equal(first(), 'tls')
+  draft.type = 'udp'
+  assert.equal(first(), 'dial')
+  draft.dial = { connect_timeout: '5s' }
+  assert.equal(first(), undefined)
+  draft.type = 'https'
+  assert.equal(first(), 'tls')
+})
+
+test('DNS final lists concrete servers and timeouts display in hours and seconds', async () => {
+  const local = item('dns_server', 'sys', { type: 'local', tag: '系统 DNS' })
+  const remote = item('dns_server', 'upstream', { type: 'quic', tag: 'alidns' })
+  const off = item('dns_server', 'off', { type: 'udp', tag: 'Off' }, { enabled: false })
+  const pool = item('dns_server', 'pool', { type: 'fakeip', tag: 'Fake IP' })
+  const profile = source(item('dns', 'dns', { optimistic: true }), off, remote, pool, local)
+  const values = dns.dnsValues(profile)
+  assert.equal(values.final, 'alidns')
+  assert.deepEqual(dns.dnsFinalChoices(profile), { alidns: 'alidns', '系统 DNS': '系统 DNS' })
+  assert.equal(values.optimistic_timeout, '72')
+  assert.equal(values.timeout, '10')
+  const schema = dns.dnsSchema(dns.dnsFinalChoices(profile))
+  assert.equal(schema.safeParse({ ...values, final: '' }).success, false)
+  assert.equal(schema.safeParse({ ...values, timeout: '10s' }).success, false)
+  assert.equal(schema.safeParse({ ...values, optimistic_timeout: '3d' }).success, false)
+  const next = { ...values, final: '系统 DNS', optimistic_timeout: '1.5', timeout: '0.5' }
+  assert.equal(schema.safeParse(next).success, true)
+  const [op] = await submitted(() => dns.saveDns(profile, next))
+  assert.deepEqual(op.value, { final: '系统 DNS', optimistic: { enabled: true, timeout: '1.5h' }, timeout: '0.5s' })
+  const imported = source(item('dns', 'dns', { optimistic: { enabled: true, timeout: '3d' }, timeout: '500ms' }), local)
+  const previous = dns.dnsValues(imported)
+  assert.equal(previous.optimistic_timeout, '72')
+  assert.equal(previous.timeout, '0.5')
+  const [edit] = await submitted(() => dns.saveDns(imported, { ...previous, reverse_mapping: true }))
+  assert.deepEqual(edit.value, { reverse_mapping: true })
+  assert.deepEqual(edit.unset, [])
 })

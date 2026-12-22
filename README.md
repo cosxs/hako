@@ -14,9 +14,11 @@
 新建配置使用 [geosite-cn](https://github.com/SagerNet/sing-geosite) 匹配国内域名，使用 [geoip-cn](https://github.com/SagerNet/sing-geoip) 匹配国内真实 IP。两个规则集都附带初始文件，sing-box 每 24 小时检查更新。更新软件包不会重写已有配置。
 
 - 默认 A、AAAA 查询直接返回 FakeIP，连接时还原域名。无需为 IP 分流提前查询真实地址。
-- HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。PTR、TXT、MX 等未命中规则的查询由第一台 DNS 服务器 `local` 处理。
-- 规则模式下，国内域名和国内真实 IP 走直连，未命中规则的连接也默认直连（`route.final` 为 `DIRECT`）。直连和代理节点地址按需使用 `local` 解析。
+- HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。PTR、TXT、MX 等未命中规则的查询由 `dns.final` 指定的「系统 DNS」处理。
+- 规则模式下，国内域名和国内真实 IP 走直连，未命中规则的连接也默认直连（`route.final` 为 `DIRECT`）。直连和代理节点地址按需使用「系统 DNS」解析。
 - 新建配置只包含内置出站 `DIRECT` 和 `Global`，全局模式初始只有直连可选。要让未命中规则的连接走代理，请先添加节点或创建策略组，再到「路由规则 → 设置」中将 `final` 指向它。
+
+「系统 DNS」（`local`）在 DNS 服务器主表中管理。删除前先将 `dns.final`、`route.default_domain_resolver` 和其他引用改到可用的服务器。表格显示 OpenWrt 公布的上游地址，自定义转发服务可能使用其他上游。「内置 DNS 服务器」仅保留「Fake IP」，可改标签和地址段，不能删除。恢复默认 DNS 规则会使用当前 FakeIP 的标签。
 
 ## 接管
 

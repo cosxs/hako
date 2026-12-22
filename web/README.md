@@ -47,8 +47,8 @@ pnpm build
 | 功能 | 相对 `src/pages/core/` 的目录 |
 | --- | --- |
 | 日志 | `log/` |
-| DNS 基础设置和 FakeIP | `dns/` |
-| DNS 服务器列表和编辑弹窗 | `dns/servers/` |
+| DNS 基础设置弹窗 | `dns/` |
+| DNS 服务器列表、内置 FakeIP、编辑弹窗 | `dns/servers/` |
 | DNS 规则、内置规则和编辑弹窗 | `dns/rules/` |
 | NTP | `ntp/` |
 | HTTP 客户端列表和编辑弹窗 | `http-clients/` |
@@ -56,6 +56,12 @@ pnpm build
 | Clash API 和缓存文件 | `experimental/` |
 
 跨页面的 DNS 选项和标签引用检查分别放在 `src/lib/dns-choices.ts` 和 `src/lib/rule-references.ts`。路由规则页和出站策略页直接使用这些函数，无需导入内核设置页面。
+
+DNS 服务器弹窗默认打开「基础」，TLS、QUIC、HTTPS 和 HTTP/3 在「基础」与「拨号字段」之间展示「TLS」。`local` 按普通服务器管理。只有 `fakeip` 保留在内置列表中，类型固定。
+
+在 DNS 服务器表格上方点击「DNS 设置」打开基础设置弹窗。`final` 仅列出实际可用的解析服务器，旧配置未填写时显示当前生效的名称。`optimistic.timeout` 以小时填写，默认 72 小时。`timeout` 以秒填写，默认 10 秒。
+
+DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读取快照。内置规则从当前配置读取，打开弹窗时才请求恢复模板。FakeIP 的标签和地址段独立保存，改名由后端更新引用。
 
 ### 路由规则
 

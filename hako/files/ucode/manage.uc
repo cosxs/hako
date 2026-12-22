@@ -7,7 +7,7 @@ import { readfile, writefile, unlink, stat, access } from 'fs';
 import { current_profile, valid_name, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
   load_document, read_items, save_extras, save_device_items, seed, set_profile, fingerprint } from 'hako.native';
-import { inbound_users, change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
+import { check_dns_servers, inbound_users, change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
 import { dns_listener, tun_route } from 'hako.config';
 
 const action = ARGV[0], name = ARGV[1], id = ARGV[2], work = ARGV[3];
@@ -240,6 +240,7 @@ function main() {
   }
   if (action == 'raw') {
     const next = read_items(uci, name, doc);
+    check_dns_servers(oldItems, next);
     for (let item in oldItems) {
       if (item.extra.policy_path && !length(filter(next, (v) => v.id == item.id && v.value.type in GROUPS)))
         die('请先在策略页解除订阅或重命名策略组：' + item.value.tag);

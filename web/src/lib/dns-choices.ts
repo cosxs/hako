@@ -8,9 +8,11 @@ export const STRATEGIES: Record<string, string> = {
   ipv6_only: '仅 IPv6',
 }
 
-export const DNS_TYPES: Record<string, string> = {
-  local: 'local', udp: 'UDP', tcp: 'TCP', tls: 'TLS', quic: 'QUIC', https: 'HTTPS', h3: 'HTTP/3',
+export const REMOTE_DNS_TYPES = {
+  udp: 'UDP', tcp: 'TCP', tls: 'TLS', quic: 'QUIC', https: 'HTTPS', h3: 'HTTP/3',
 }
+
+export const DNS_TYPES: Record<string, string> = { local: 'local', ...REMOTE_DNS_TYPES }
 
 export function dnsServers(profile: Profile) {
   return itemsOf(profile, 'dns_server').filter(item => item.extra.enabled)
