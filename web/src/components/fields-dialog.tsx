@@ -1,9 +1,8 @@
 import { useState, type ReactNode } from 'react'
 
+import { FieldRow } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { cn } from '@/lib/utils'
-import { FieldRow } from '@/pages/rules/form'
 
 type EditorProps<T> = {
   id: string
@@ -12,7 +11,6 @@ type EditorProps<T> = {
   onChange: (value: T) => void
   validate: (value: T) => Record<string, string>
   children: (fields: { value: T; onChange: (value: T) => void; errors?: Record<string, string> }) => ReactNode
-  compact?: boolean
 }
 
 type RowProps<T> = Omit<EditorProps<T>, 'value'> & { value: T | null; invalid: boolean; option?: string }
@@ -34,7 +32,7 @@ export function FieldsDialogRow<T extends object>({ id, value, invalid, option, 
 
 // A draft is committed to the parent form only on Done. The parent still
 // owns Save, so cancelling the dialog never writes to the router.
-export function FieldsDialog<T extends object>({ id, value, onChange, label, validate, children, compact }: EditorProps<T>) {
+export function FieldsDialog<T extends object>({ id, value, onChange, label, validate, children }: EditorProps<T>) {
   const [draft, setDraft] = useState<T | null>(null)
   const [tried, setTried] = useState(false)
   const errors = draft && tried ? validate(draft) : undefined
@@ -50,10 +48,7 @@ export function FieldsDialog<T extends object>({ id, value, onChange, label, val
       <DialogTrigger id={id} render={<Button type="button" variant="outline" size="sm" className="bg-background" />}>
         配置…
       </DialogTrigger>
-      <DialogContent showCloseButton={false} className={cn(
-        'flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0',
-        compact ? 'sm:max-w-[560px]' : 'sm:max-w-[960px]',
-      )}>
+      <DialogContent showCloseButton={false} className="flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
         <DialogTitle className="sr-only">{label}</DialogTitle>
         <DialogDescription className="sr-only">点击完成后，回到页面保存设置。</DialogDescription>
         <form

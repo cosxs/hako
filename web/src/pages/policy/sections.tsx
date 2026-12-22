@@ -3,17 +3,17 @@ import { Suspense, useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AddTile, Section, SectionAction, Tile } from '@/components/tiles'
-import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Button } from '@/components/ui/button'
+import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
+import { applyEdits, setOptions, type ConfigSection } from '@/lib/config'
 import { groupAction, groupStateQuery } from '@/lib/groups'
 import { statusQuery } from '@/lib/hako'
 import { GROUP_TYPES, isGroup, label, NODE_PROTOCOLS, NODE_TYPES, type DelayTarget, type Profile } from '@/lib/policy'
-import { applying, setOptions, type ConfigSection } from '@/lib/config'
+import { DeleteOutboundDialog } from '@/pages/policy/delete-outbound-dialog'
+import { LatencyText } from '@/pages/policy/latency-badge'
+import { GroupDialog, NodeDialog } from '@/pages/policy/lazy-dialogs'
 import { Members } from '@/pages/policy/members'
 import { usePolicyRuntime } from '@/pages/policy/runtime'
-import { DeleteOutboundDialog } from '@/pages/policy/delete-outbound-dialog'
-import { GroupDialog, NodeDialog } from '@/pages/policy/lazy-dialogs'
-import { LatencyText } from '@/pages/policy/latency-badge'
 
 function TestItem({ target, testingAll = false }: { target: DelayTarget; testingAll?: boolean }) {
   const { runtime, group, testing, test } = usePolicyRuntime()
@@ -43,8 +43,7 @@ export function NodesSection({ profile }: { profile: Profile | undefined }) {
   const nodes = useMemo(() => profile?.outbounds.filter((section) => !isGroup(section) && section.hidden !== '1') ?? [], [profile])
   const client = useQueryClient()
   const toggle = useMutation({
-    mutationFn: (node: ConfigSection) => applying(profile!.config, () =>
-      setOptions(profile!.config, node['.name'], { enabled: node.enabled === '0' ? '1' : '0' })),
+    mutationFn: (node: ConfigSection) => applyEdits(profile!.config, setOptions(node['.name'], { enabled: node.enabled === '0' ? '1' : '0' })),
     onSuccess: () => client.invalidateQueries({ queryKey: ['hako'] }),
     onError: (error: Error) => toast.error(error.message),
   })

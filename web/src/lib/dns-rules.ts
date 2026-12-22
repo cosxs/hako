@@ -1,14 +1,14 @@
 import { z } from 'zod'
 
 import { dnsMapError, DNS_SERVER_MAPS } from '@/lib/address-conditions'
-import { duration } from '@/lib/client-fields'
+import { conditionGroups, ruleSets } from '@/lib/conditions'
 import { parseRcode, RCODE_ERROR } from '@/lib/dns-rcode'
 import { dnsConfigServerChoices, dnsServers, names, ruleTree, type DnsRow, type DnsRule } from '@/lib/dns-rule-data'
+import { duration } from '@/lib/duration'
 import { label, type Profile } from '@/lib/policy'
-import { conditionGroups, ruleSets } from '@/lib/conditions'
 import { childrenOf, createMatches } from '@/lib/rule-matches'
 
-export const DNS_GROUPS = [
+const DNS_GROUPS = [
   ['query_type', 'query_client_subnet', 'query_dnssec', 'preferred_by', ...DNS_SERVER_MAPS],
   ['match_response', 'response_rcode', 'response_answer', 'response_ns', 'response_extra', 'ip_accept_any'],
   ...conditionGroups('dns'),

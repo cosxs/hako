@@ -1,5 +1,6 @@
-import { duration, resolverErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
+import { resolverErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
 import { flag, type ConfigSection } from '@/lib/config'
+import { duration } from '@/lib/duration'
 
 export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
 export const ROUTE_ACTIONS = ['route', 'bypass', 'reject', 'hijack-dns', 'route-options', 'sniff', 'resolve'] as const
@@ -106,7 +107,7 @@ export function routeActionErrors(value: RouteActionValues): OptionErrors {
   return errors
 }
 
-// UCI retains keys absent from an update. Explicitly unset every option that
+// A patch retains keys absent from an update. Explicitly unset every option that
 // the new action no longer uses, without touching match fields or rule IDs.
 export function routeActionOptions(value: RouteActionValues): Record<string, string | string[]> {
   const error = Object.values(routeActionErrors(value))[0]

@@ -1,9 +1,8 @@
+import { FieldSection, OptionField } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { isObject, type ClientOptions } from '@/lib/client-fields'
 import { nodeTlsOptions } from '@/lib/node-fields'
-import { OptionField } from '@/pages/core/fields'
 import type { NodeFieldProps } from '@/pages/policy/node-controls'
-import { FieldSection } from '@/pages/rules/form'
 
 const width = 'w-full @min-[21rem]:w-[calc(100%-9.5rem)]'
 

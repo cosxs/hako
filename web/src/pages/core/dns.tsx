@@ -5,10 +5,13 @@ import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { DialFieldsRow, TlsFieldsRow } from '@/components/client-fields'
+import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
+import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { dialErrors, duration, headerError, resolverTag, tlsErrors } from '@/lib/client-fields'
+import { dialErrors, headerError, resolverTag, tlsErrors } from '@/lib/client-fields'
+import type { ConfigSection } from '@/lib/config'
 import {
   defaultDnsPort,
   deleteProfileSection,
@@ -29,12 +32,10 @@ import {
   type DnsServerValues,
   type DnsValues,
 } from '@/lib/core'
+import { duration } from '@/lib/duration'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import type { ConfigSection } from '@/lib/config'
 import { DnsRules } from '@/pages/core/dns-rules'
-import { DeleteSectionDialog, OptionField, SaveButton, SectionTable, SingBoxDocs } from '@/pages/core/fields'
-import { FieldSection } from '@/pages/rules/form'
 
 function invalid(meta: { isTouched: boolean; isValid: boolean }) {
   return meta.isTouched && !meta.isValid

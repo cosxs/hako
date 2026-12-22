@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 
 import { KeyedListInput } from '@/components/keyed-list-input'
+import { ConditionFields } from '@/components/rules/condition-fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
@@ -11,11 +12,10 @@ import {
   addressGroup, addressGroupError, addressGroups, addressMap, addressValues, DNS_SERVER_MAPS,
   validAddress, validInterfaceName, validSearchDomain,
 } from '@/lib/address-conditions'
-import { devicesQuery } from '@/lib/hako'
-import { RCODE_ERROR } from '@/lib/dns-rcode'
-import type { Profile } from '@/lib/policy'
 import { CONDITIONS, conditionKeys, conditionOptions, conditionRows, conditionValues, initialValue, MATCH_SOURCE, validCondition, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
-import { ConditionFields } from '@/pages/rules/condition-fields'
+import { RCODE_ERROR } from '@/lib/dns-rcode'
+import { devicesQuery } from '@/lib/hako'
+import type { Profile } from '@/lib/policy'
 
 // One condition in the current rule draft. Inversion belongs to the whole rule.
 export function ConditionDialog({

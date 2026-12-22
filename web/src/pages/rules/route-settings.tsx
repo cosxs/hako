@@ -5,6 +5,7 @@ import { z } from 'zod'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { DomainResolverDialog } from '@/components/client-fields'
+import { FieldRow, FieldSection, SingBoxDocs, SwitchRow } from '@/components/fields'
 import { ListField } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -13,8 +14,7 @@ import { resolverErrors } from '@/lib/client-fields'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
 import { domainResolvers, httpClients, outboundChoices, routeValues, saveRoute, type RouteValues } from '@/lib/rules'
-import { SingBoxDocs } from '@/pages/core/fields'
-import { FieldRow, FieldSection, OutboundSelect, SwitchRow } from '@/pages/rules/form'
+import { OutboundSelect } from '@/pages/rules/outbound-select'
 
 const validLeaseRow = (row: string) => row.split(/[\s,]+/).every((file) => !file || file.startsWith('/'))
 

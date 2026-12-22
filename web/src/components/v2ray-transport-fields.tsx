@@ -1,9 +1,8 @@
 import { useId } from 'react'
 
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import type { NodeValues } from '@/lib/node-fields'
 import { V2RAY_FIELDS } from '@/lib/v2ray-transport'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
-import { FieldSection } from '@/pages/rules/form'
 
 const messages: Record<string, string> = {
   type: '请选择传输类型',

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 
 import { DnsRcodeInput } from '@/components/dns-rcode-input'
+import { FieldRow, FieldSection, OptionField, SingBoxDocs, TextInput } from '@/components/fields'
+import { RuleMatches } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -12,9 +14,6 @@ import {
   dnsRulesError, RECORD_FIELDS, responseChoices, SWITCH_FIELDS,
 } from '@/lib/dns-rules'
 import { label, type Profile } from '@/lib/policy'
-import { OptionField, SingBoxDocs, TextInput } from '@/pages/core/fields'
-import { RuleMatches } from '@/pages/rules/rule-matches'
-import { FieldRow, FieldSection } from '@/pages/rules/form'
 
 const width = 'w-full @min-[20rem]:w-[calc(100%-13rem)] @min-[26rem]:w-1/2'
 const choices = (values: string[]): Record<string, string> => Object.fromEntries(values.map((v) => [v, v]))

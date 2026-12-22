@@ -33,7 +33,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `final`、`strategy`、`optimistic`、`optimistic.timeout`、`timeout`、`reverse_mapping`、`client_subnet` | 已实现 | 内核设置 › DNS。默认开启 `optimistic`。开启时显示 `optimistic.timeout`，默认 `3d`，与查询超时 `timeout`（默认 `10s`）分别设置。新模板只预置 `local` 和 `fakeip`，省略 `final` 时使用第一台服务器 `local`。 |
 | `disable_cache`、`disable_expire`、`cache_capacity` | 已实现 | 关闭 `optimistic` 后显示。开启时保存会清除这三项。 |
 | DNS 服务器：`udp`、`tcp`、`tls`、`quic`、`https`、`h3`、`local`、`fakeip` | 已实现 | 内核设置 › DNS。七种可编辑类型和 NTP 共用拨号字段弹窗。`local` 支持 `prefer_go` 和 `neighbor_domain`。UDP 和 TCP 的默认端口为 `53`，TLS 和 QUIC 为 `853`，HTTPS 和 HTTP/3 为 `443`，后两者的默认路径为 `/dns-query`，请求头复用 HTTP 客户端的列表输入。四种加密类型均提供 TLS 弹窗，隐藏顶层 `enabled`。`fakeip` 仅在独立卡片中管理，可配置 `tag`、`inet4_range` 和 `inet6_range`。IPv4 前缀长度最多为 30，IPv6 最多为 126，至少配置一个地址段。 |
-| DNS 服务器：`dhcp`、`hosts`、`resolved`、`tailscale` 等其他类型 | 未实现 | 生成器会跳过并给出警告 |
+| DNS 服务器：`dhcp`、`hosts`、`resolved`、`tailscale` 等其他类型 | 未实现 | 暂无专用表单，原生 JSON 中的服务器由内核检查。 |
 | 默认 DNS 分流 | 已实现 | HTTPS 和 SVCB 返回 `NOTIMP`，A 和 AAAA 返回 FakeIP，其他查询由 `dns.final` 决定。模板不预设 `evaluate` 和路由 `resolve`。 |
 | DNS 规则 | 已实现 | 内核设置 › DNS。主表仅展示自定义规则，支持普通规则和逻辑规则、复制、搜索、启停及拖动排序。条件编辑器与路由共用，可按指定接口或默认接口的地址匹配。`dns_server_address` 和 `dns_search_domain` 按已启用的本地 DNS 服务器标签分组。支持六种 DNS 动作，检查服务器、规则集和预查询响应依赖。`rcode` 和 `response_rcode` 支持名称和十进制数值。`preferred_by` 仅列出已启用的 `local` 服务器。未提供控件的导入字段原样保留。 |
 | 内置 DNS 规则 | 已实现 | 独立表格按当前配置顺序展示内置规则。右侧编辑按钮复用 DNS 规则表单，保存后保留内置标记和位置。「恢复默认规则」经二次确认后按模板替换全部 DNS 规则，保留服务器、DNS 基础设置和 FakeIP 地址段。 |
@@ -64,7 +64,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `tun` | 已实现 | 接管方式 TUN：`auto_route` + `auto_redirect`，接口名、地址、MTU、绕过的地址和规则集 |
 | `tproxy` | 已实现 | 「监听字段」单独成页，复用 sing-box API 的监听组件。监听地址、端口、接口、路由标记、命名空间、TCP 参数、UDP 分段和入站转发保存到本机 JSON。`udp_timeout` 仅在「UDP NAT」中编辑。 |
 | `direct`（`dns-in`） | 已实现 | TUN 运行时的内部 DNS 监听，处理网关及本机回环 DNS 请求。 |
-| `mixed` | 已实现 | 支持多个代理端口，分别配置标签、监听地址、端口和认证信息。活动页快捷开关控制第一条 Mixed。 |
+| `mixed` | 已实现 | 基本页配置 `tag` 和多用户 `users`，空列表无需认证。监听字段复用通用组件，包含 `udp_timeout`。已有 TLS 配置原样保留。活动页快捷开关控制第一条 Mixed。 |
 | `redirect` 和其他入站 | 不做 | M1 不做 redirect 接管 |
 
 ### 1.7 出站 [`outbounds`](https://sing-box.sagernet.org/zh/configuration/outbound/)
@@ -86,7 +86,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | --- | --- | --- |
 | `final`、`find_process`、`find_neighbor`、`dhcp_lease_files`、`default_http_client` | 已实现 | 规则 › 设置。模板默认选择 `Final`，选择「第一个出站」时省略 `final`。`find_process` 和 `find_neighbor` 默认关闭。 |
 | `default_domain_resolver` | 已实现 | 模板默认选择 `local`。服务器下拉框旁的「配置…」复用拨号字段中的 `domain_resolver` 表单。仅选服务器时输出标签，设置附加参数时输出对象。 |
-| `auto_detect_interface` | 已实现 | 生成器总是开启，不在界面上 |
+| `auto_detect_interface` | 已实现 | 读取本机 JSON 的设置，未指定时开启，无独立表单控件。 |
 | `default_mark` | 已实现 | 原生 JSON 中的值由用户指定。添加 TProxy 不会生成此字段。 |
 | `default_interface`、`default_network_strategy` 等多网卡策略 | 不做 | 设计文档里不列出 |
 | 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作、出站和注释。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新建自定义规则默认排在模式规则之后、尚未改动的国内直连规则之前。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
@@ -158,7 +158,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 配置文件（多份配置） | 已实现 | 配置文件页新建、切换、删除、重命名、导出、导入 |
 | 日志 | 已实现 | 按天轮转和自动清理；日志页设置自动清理和保留天数，查看当天的插件日志和内核日志 |
 | 测速设置 | 已实现 | 设置页 |
-| 配置迁移 | 已实现 | `migrate.uc` 逐级迁移，当前版本 7，新增路由器自身设置 |
+| 配置迁移 | 已实现 | `migrate.uc` 迁移旧 UCI 格式，`native-migrate.uc` 迁移至原生 JSON 和存储版本 10。 |
 | 回归测试与 CI | 已实现 | `tests/run.sh` 覆盖生成器和迁移；CI 构建前端并打包 |
 | 分享链接导入、订阅格式转换（Clash、分享链接、base64） | 不做 | M1 不做 |
 

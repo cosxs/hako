@@ -1,8 +1,7 @@
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { label, type Profile } from '@/lib/policy'
 import { QUIC_NODE_FIELDS, usesRealm } from '@/lib/quic-nodes'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
-import { FieldSection } from '@/pages/rules/form'
 
 const fields = Object.fromEntries(QUIC_NODE_FIELDS.map((field) => [field.key, field]))
 export const quicWidth = 'w-full @min-[20rem]:w-[calc(100%-10.5rem)]'

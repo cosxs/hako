@@ -3,6 +3,9 @@ import { BookOpenIcon, SearchIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
+import { SingBoxDocs } from '@/components/fields'
+import { RuleTable } from '@/components/rules/rule-table'
+import { DeleteSectionDialog } from '@/components/section-table'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { loadDnsDefaults, readDnsRows, reorderCustomDnsRows, replaceDnsRows, splitDnsRows, writeDnsRows, type DnsRow } from '@/lib/dns-rule-data'
@@ -11,8 +14,6 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import { profileQuery, type Profile } from '@/lib/policy'
 import { DnsRuleDefaults } from '@/pages/core/dns-rule-defaults'
 import { DnsRuleDialog, type DnsEditor } from '@/pages/core/dns-rule-dialog'
-import { DeleteSectionDialog, SingBoxDocs } from '@/pages/core/fields'
-import { RuleTable } from '@/pages/rules/rule-table'
 
 function matchCell({ rule }: DnsRow, summary: string) {
   const count = matchRows(rule).length + unhandledFields(rule).length

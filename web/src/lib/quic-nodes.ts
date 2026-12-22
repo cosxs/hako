@@ -18,7 +18,7 @@ function field(key: string, show: NodeField['show'], options: Partial<NodeField>
 
 const seconds = { duration: 's', unit: '秒' } as const
 
-// Keep the UI labels local to their containing sing-box object. UCI prefixes
+// Keep the UI labels local to their containing sing-box object. Form prefixes
 // distinguish obfs.password, realm.server_url etc. from the basic options.
 export const QUIC_NODE_FIELDS: NodeField[] = [
   field('up_mbps', hy2, { unit: 'Mbps' }),

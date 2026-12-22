@@ -4,6 +4,7 @@ import { RefreshCwIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
+import { ModeSwitch } from '@/components/mode-switch'
 import { Badge } from '@/components/reui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -13,7 +14,6 @@ import { Spinner } from '@/components/ui/spinner'
 import { control, eventsQuery, externalIpQuery, latencyQuery, modeName, overviewQuery, statusQuery, type Overview } from '@/lib/hako'
 import { deviceQuery, inboundEnabled, primaryMixed, setInboundEnabled } from '@/lib/takeover'
 import { cn } from '@/lib/utils'
-import { ModeSwitch } from '@/pages/policy/mode-switch'
 
 // how long sing-box has run, in days, hours and minutes
 function uptimeText(seconds: number) {

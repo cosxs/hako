@@ -2,11 +2,21 @@ import { queryOptions } from '@tanstack/react-query'
 
 import { addressGroups, DNS_SERVER_MAPS } from '@/lib/address-conditions'
 import { headerLines, optionsText, parseOptions, resolverTag, transportKeys, type ClientOptions } from '@/lib/client-fields'
+import {
+  applyEdits,
+  deleteSection,
+  flag,
+  getConfig,
+  list,
+  text,
+  writeSection,
+  type ConfigEdit,
+  type ConfigSection,
+} from '@/lib/config'
 import { nativeRuleUsers, ruleTree } from '@/lib/dns-rule-data'
 import { listenOptions, listenValues, type ListenValues } from '@/lib/listen'
-import { deleteSections, findOutbound, list } from '@/lib/outbounds'
+import { findOutbound } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
-import { applying, flag, getConfig, writeSection, type ConfigSection } from '@/lib/config'
 
 // the core settings: the objects of the sing-box config besides the
 // outbounds and the route, each a section of the profile as sing-box has it
@@ -47,15 +57,6 @@ export function defaultDnsPort(type: string) {
   return PLAIN_DNS_TYPES.includes(type) ? '53' : ''
 }
 
-// words joined as Chinese text has them: a space before a Latin one
-export function joined(before: string, word: string) {
-  return /^[A-Za-z0-9]/.test(word) ? `${before} ${word}` : `${before}${word}`
-}
-
-function text(value: string | string[] | undefined) {
-  return typeof value === 'string' ? value : ''
-}
-
 function sectionOf(profile: Profile, type: string) {
   return profile.sections.find((section) => section['.type'] === type) ?? null
 }
@@ -66,7 +67,7 @@ export function sectionsOf(profile: Profile, type: string) {
 
 // a duration in one unit, as a field takes it: "30m" is 30 in minutes;
 // another duration is kept as it is
-export function durationIn(value: string | string[] | undefined, unit: string) {
+function durationIn(value: string | string[] | undefined, unit: string) {
   const match = new RegExp(`^(\\d+)${unit}$`).exec(text(value))
   return match ? match[1] : text(value)
 }
@@ -76,7 +77,7 @@ function durationValue(input: string, unit: string) {
   return /^\d+$/.test(value) ? (Number(value) > 0 ? `${value}${unit}` : '') : value
 }
 
-export function validJsonObject(text: string) {
+function validJsonObject(text: string) {
   return parseOptions(text) != null
 }
 
@@ -124,22 +125,19 @@ export function logValues(profile: Profile): LogValues {
 }
 
 export async function saveLog(profile: Profile, values: LogValues) {
-  await applying(profile.config, () =>
-    writeSection(
-      profile.config,
-      sectionOf(profile, 'log'),
-      'log',
-      { disabled: values.disabled ? '1' : '', level: values.level, timestamp: values.timestamp ? '1' : '0' },
-      'log',
-    ),
-  )
+  await applyEdits(profile.config, writeSection(
+    sectionOf(profile, 'log'),
+    'log',
+    { disabled: values.disabled ? '1' : '', level: values.level, timestamp: values.timestamp ? '1' : '0' },
+    'log',
+  ))
 }
 
 // DNS
 
 const DEFAULT_OPTIMISTIC_TIMEOUT = '3d'
 
-export type DnsSettings = {
+type DnsSettings = {
   final: string
   strategy: string
   optimistic: boolean
@@ -160,7 +158,7 @@ export type DnsValues = DnsSettings & {
   inet6_range: string
 }
 
-export function fakeipServer(profile: Profile) {
+function fakeipServer(profile: Profile) {
   return sectionsOf(profile, 'dns_server').find((section) => section.type === 'fakeip') ?? null
 }
 
@@ -209,7 +207,7 @@ export function dnsFinalChoices(profile: Profile): Record<string, string> {
 }
 
 // Keep the kernel defaults implicit. Empty form values are removed on save.
-export function dnsOptions(values: DnsSettings) {
+function dnsOptions(values: DnsSettings) {
   const optimisticTimeout = values.optimistic_timeout.trim()
   const timeout = values.timeout.trim()
   const capacity = values.cache_capacity.trim()
@@ -234,23 +232,22 @@ export async function saveDns(profile: Profile, values: DnsValues) {
     const users = dnsServerUsers(profile, fake, 'rename')
     if (users.length) throw new Error(`请先修改引用原标签的配置：${users.join('、')}`)
   }
-  await applying(profile.config, async () => {
-    // Compare against the same form normalization as the original. Kernel
-    // defaults, explicit false and hidden cache settings must survive a TTL edit.
-    const original = sectionOf(profile, 'dns')
-    const baseline: Record<string, string> = dnsOptions(dnsValues(profile))
-    const changes = Object.entries(dnsOptions(values)).filter(([key, value]) => !original || baseline[key] !== value)
-    if (changes.length) await writeSection(profile.config, original, 'dns', Object.fromEntries(changes), 'dns')
-    if (values.fakeip && (!fake || label(fake) !== tag || text(fake.inet4_range) !== values.inet4_range.trim() || text(fake.inet6_range) !== values.inet6_range.trim())) {
-      await writeSection(
-        profile.config,
-        fake,
-        'dns_server',
-        { type: 'fakeip', tag, inet4_range: values.inet4_range.trim(), inet6_range: values.inet6_range.trim() },
-        'fakeip',
-      )
-    }
-  })
+  const edits: ConfigEdit[] = []
+  // Compare against the same form normalization as the original. Kernel
+  // defaults, explicit false and hidden cache settings must survive a TTL edit.
+  const original = sectionOf(profile, 'dns')
+  const baseline: Record<string, string> = dnsOptions(dnsValues(profile))
+  const changes = Object.entries(dnsOptions(values)).filter(([key, value]) => !original || baseline[key] !== value)
+  if (changes.length) edits.push(writeSection(original, 'dns', Object.fromEntries(changes), 'dns'))
+  if (values.fakeip && (!fake || label(fake) !== tag || text(fake.inet4_range) !== values.inet4_range.trim() || text(fake.inet6_range) !== values.inet6_range.trim())) {
+    edits.push(writeSection(
+      fake,
+      'dns_server',
+      { type: 'fakeip', tag, inet4_range: values.inet4_range.trim(), inet6_range: values.inet6_range.trim() },
+      'fakeip',
+    ))
+  }
+  await applyEdits(profile.config, edits)
 }
 
 export type DnsServerValues = {
@@ -312,31 +309,28 @@ export async function saveDnsServer(profile: Profile, section: ConfigSection | n
   if (section?.type === 'local' && !local && routeUsesDnsServer(profile, label(section))) {
     throw new Error('请先修改路由规则中引用该服务器的 dns_server_address 或 dns_search_domain')
   }
-  await applying(profile.config, () =>
-    writeSection(
-      profile.config,
-      section,
-      'dns_server',
-      {
-        tag: values.tag.trim(),
-        type: values.type,
-        prefer_go: local && values.prefer_go ? '1' : '',
-        neighbor_domain: local ? values.neighbor_domain.map((item) => item.trim()).filter(Boolean) : [],
-        server: remote ? values.server.trim() : '',
-        server_port: remote ? port : '',
-        path: https ? values.path.trim() || DNS_QUERY_PATH : '',
-        headers: https ? headerLines(values.headers) : [],
-        tls_fields: encrypted && tls ? optionsText(tls) : '',
-        dial_fields: optionsText(dial),
-        // Older settings were folded into the two objects when the form opened.
-        tls_server_name: '',
-        tls_insecure: '',
-        detour: '',
-        domain_resolver: '',
-      },
-      `dns_${Date.now()}`,
-    ),
-  )
+  await applyEdits(profile.config, writeSection(
+    section,
+    'dns_server',
+    {
+      tag: values.tag.trim(),
+      type: values.type,
+      prefer_go: local && values.prefer_go ? '1' : '',
+      neighbor_domain: local ? values.neighbor_domain.map((item) => item.trim()).filter(Boolean) : [],
+      server: remote ? values.server.trim() : '',
+      server_port: remote ? port : '',
+      path: https ? values.path.trim() || DNS_QUERY_PATH : '',
+      headers: https ? headerLines(values.headers) : [],
+      tls_fields: encrypted && tls ? optionsText(tls) : '',
+      dial_fields: optionsText(dial),
+      // Older settings were folded into the two objects when the form opened.
+      tls_server_name: '',
+      tls_insecure: '',
+      detour: '',
+      domain_resolver: '',
+    },
+    `dns_${Date.now()}`,
+  ))
 }
 
 // DNS map keys are tags, including those in imported logical subrules.
@@ -417,7 +411,7 @@ export function httpClientValues(profile: Profile, section: ConfigSection | null
   }
 }
 
-export function httpClientOptions(values: HttpClientValues) {
+function httpClientOptions(values: HttpClientValues) {
   const { tls, dial } = values
   if (!tls || !dial) throw new Error('TLS 和拨号字段必须是 JSON 对象')
   const options: Record<string, string | string[]> = {
@@ -438,7 +432,7 @@ export function httpClientOptions(values: HttpClientValues) {
 
 export async function saveHttpClient(profile: Profile, section: ConfigSection | null, values: HttpClientValues) {
   const options = httpClientOptions(values)
-  await applying(profile.config, () => writeSection(profile.config, section, 'http_client', options, `http_client_${Date.now()}`))
+  await applyEdits(profile.config, writeSection(section, 'http_client', options, `http_client_${Date.now()}`))
 }
 
 export function httpClientUsers(profile: Profile, client: ConfigSection) {
@@ -473,8 +467,8 @@ export type ServiceValues = {
 
 // where a dashboard is kept, across reboots and upgrades as /etc/hako is,
 // and sing-box downloads it from
-export const DASHBOARD_PATH = '/etc/hako/dashboard'
-export const DASHBOARD_URL = 'https://github.com/SagerNet/sing-box-dashboard/archive/refs/heads/gh-pages.zip'
+const DASHBOARD_PATH = '/etc/hako/dashboard'
+const DASHBOARD_URL = 'https://github.com/SagerNet/sing-box-dashboard/archive/refs/heads/gh-pages.zip'
 
 // The initial form is a draft. Only enabling and saving it starts a listener.
 export function serviceValues(section: ConfigSection | null): ServiceValues {
@@ -499,29 +493,26 @@ export function serviceValues(section: ConfigSection | null): ServiceValues {
 export async function saveService(profile: Profile, section: ConfigSection | null, values: ServiceValues) {
   if (!validJsonObject(text(section?.extra_fields))) throw new Error('现有 extra_fields 不是有效的 JSON 对象，无法保存监听设置')
   const { listen, listen_port, ...extra } = listenOptions(values.listener, jsonFields(section?.extra_fields))
-  await applying(profile.config, () =>
-    writeSection(
-      profile.config,
-      section,
-      'service',
-      {
-        enabled: values.enabled ? '' : '0',
-        listen: String(listen),
-        listen_port: String(listen_port),
-        extra_fields: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : '',
-        secret: values.secret,
-        access_control_allow_origin: values.origins.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
-        access_control_allow_private_network: values.privateNetwork ? '1' : '',
-        dashboard: values.dashboard ? '1' : '',
-        // kept while the dashboard is off
-        dashboard_path: values.dashboardPath.trim(),
-        dashboard_download_url: values.dashboardUrl.trim(),
-        dashboard_http_client: values.dashboardClient,
-        dashboard_update_interval: durationValue(values.dashboardInterval, 'h'),
-      },
-      `service_${Date.now()}`,
-    ),
-  )
+  await applyEdits(profile.config, writeSection(
+    section,
+    'service',
+    {
+      enabled: values.enabled ? '' : '0',
+      listen: String(listen),
+      listen_port: String(listen_port),
+      extra_fields: Object.keys(extra).length ? JSON.stringify(extra, null, 2) : '',
+      secret: values.secret,
+      access_control_allow_origin: values.origins.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
+      access_control_allow_private_network: values.privateNetwork ? '1' : '',
+      dashboard: values.dashboard ? '1' : '',
+      // kept while the dashboard is off
+      dashboard_path: values.dashboardPath.trim(),
+      dashboard_download_url: values.dashboardUrl.trim(),
+      dashboard_http_client: values.dashboardClient,
+      dashboard_update_interval: durationValue(values.dashboardInterval, 'h'),
+    },
+    `service_${Date.now()}`,
+  ))
 }
 
 // a section of the profile deleted, as nothing uses it; what refers to an
@@ -534,7 +525,7 @@ export async function deleteProfileSection(profile: Profile, section: ConfigSect
       throw new Error('至少需要保留一个 HTTP 客户端')
     }
   }
-  await applying(profile.config, () => deleteSections(profile, [section]))
+  await applyEdits(profile.config, deleteSection(section))
 }
 
 // NTP
@@ -561,24 +552,21 @@ export function ntpValues(profile: Profile): NtpValues {
 export async function saveNtp(profile: Profile, values: NtpValues) {
   if (!values.dial) throw new Error('NTP 拨号字段格式错误')
   const dialFields = optionsText(values.dial)
-  await applying(profile.config, () =>
-    writeSection(
-      profile.config,
-      sectionOf(profile, 'ntp'),
-      'ntp',
-      {
-        enabled: values.enabled ? '1' : '0',
-        server: values.server.trim(),
-        server_port: values.server_port.trim(),
-        interval: values.interval.trim(),
-        dial_fields: dialFields,
-        // Keep one source of truth so clearing a field also clears old references.
-        detour: '',
-        domain_resolver: '',
-      },
-      'ntp',
-    ),
-  )
+  await applyEdits(profile.config, writeSection(
+    sectionOf(profile, 'ntp'),
+    'ntp',
+    {
+      enabled: values.enabled ? '1' : '0',
+      server: values.server.trim(),
+      server_port: values.server_port.trim(),
+      interval: values.interval.trim(),
+      dial_fields: dialFields,
+      // Keep one source of truth so clearing a field also clears old references.
+      detour: '',
+      domain_resolver: '',
+    },
+    'ntp',
+  ))
 }
 
 // experimental: the Clash API and the cache file, of the device
@@ -628,9 +616,8 @@ export const experimentalQuery = queryOptions({
 export async function saveExperimental(values: ExperimentalValues) {
   const sections = await getConfig('hako')
   const find = (name: string) => sections.find((section) => section['.name'] === name) ?? null
-  await applying('hako', async () => {
-    await writeSection(
-      'hako',
+  await applyEdits('hako', [
+    writeSection(
       find('clash_api'),
       'experimental',
       {
@@ -643,9 +630,8 @@ export async function saveExperimental(values: ExperimentalValues) {
         access_control_allow_private_network: values.privateNetwork ? '1' : '',
       },
       'clash_api',
-    )
-    await writeSection(
-      'hako',
+    ),
+    writeSection(
       find('cache_file'),
       'experimental',
       {
@@ -659,6 +645,6 @@ export async function saveExperimental(values: ExperimentalValues) {
         flush_interval: values.flushInterval.trim(),
       },
       'cache_file',
-    )
-  })
+    ),
+  ])
 }

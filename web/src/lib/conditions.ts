@@ -1,6 +1,6 @@
 import { addressSummary, DNS_SERVER_MAPS, validAddress } from '@/lib/address-conditions'
+import { list } from '@/lib/config'
 import { parseRcode } from '@/lib/dns-rcode'
-import { list } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
 import { PROTOCOLS } from '@/lib/route-actions'
 
@@ -149,7 +149,7 @@ export function conditionKeys(section: Record<string, unknown>) {
   })
 }
 
-// Keep the original UCI representation until an individual field is edited.
+// Keep the original form representation until an individual field is edited.
 // The source-address modifier always travels with its rule_set row.
 export function standardConditions(section: ConditionOptions): ConditionOptions[] {
   return conditionKeys(section).filter((key) => MATCH_KEYS.includes(key)).map((key) => {

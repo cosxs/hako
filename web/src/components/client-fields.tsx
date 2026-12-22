@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useId, type ReactNode } from 'react'
 
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { FieldsDialog, FieldsDialogRow } from '@/components/fields-dialog'
 import { dialErrors, isObject, resolverErrors, resolverTag, tlsErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
 import { STRATEGIES } from '@/lib/core'
 import { devicesQuery } from '@/lib/hako'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
-import { FieldSection } from '@/pages/rules/form'
 
 type Choices = Record<string, string>
 type FieldsProps = {

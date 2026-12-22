@@ -7,7 +7,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { profileQuery } from '@/lib/policy'
 import { DnsTab } from '@/pages/core/dns'
 import { ApiTab, ExperimentalTab, LogTab, NtpTab } from '@/pages/core/forms'
-import { HttpClientsTab } from '@/pages/core/services'
+import { HttpClientsTab } from '@/pages/core/http-clients'
 
 const TABS = { log: '日志', dns: 'DNS', ntp: 'NTP', http: 'HTTP 客户端', api: 'sing-box API', experimental: '实验性' }
 type Tab = keyof typeof TABS

@@ -20,7 +20,7 @@ test ! -e "$tmp/hako_default"
 if grep -Eq '^config (dns|inbound|outbound|experimental|route|http_client|ntp|service)' "$tmp/hako"; then exit 1; fi
 manage() {
   wd=$(mktemp -d "$tmp/work.XXXXXX")
-  echo "$4" > "$wd/request"
+  printf '%s\n' "$4" > "$wd/request"
   ucode "$HAKO_APP/ucode/manage.uc" "$1" "$2" "$3" "$wd" > "$tmp/reply" || { cat "$tmp/reply"; return 1; }
 }
 manage create other profile '{"title":"第二份配置"}'
@@ -82,6 +82,40 @@ manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"enabl
 test -f "$wd/next.nft"
 if grep -q 'tproxy-in' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
 echo 'ok   custom TProxy has no automatic takeover or impact on TUN'
+manage edit default profile '{"ops":[{"action":"add","kind":"inbound","id":"custom_mixed","values":{"type":"mixed","tag":"mixed-test","enabled":"0","listen":"127.0.0.1","listen_port":"17890","users":"[{\"username\":\"one\",\"password\":\"old\"},{\"username\":\"two\",\"password\":\" p two \"}]"}}]}'
+# Simulate native fields which the Mixed form does not own.
+ucode -e '
+  const fs = require("fs"), doc = json(fs.readfile(ARGV[0]));
+  const m = filter(doc.inbounds, (i) => i.type == "mixed")[0];
+  if (length(m.users) != 2 || m.users[1].password !== " p two ") die("mixed users");
+  m.tls = {enabled:false};
+  m.set_system_proxy = false;
+  fs.writefile(ARGV[0], sprintf("%J", doc));
+' "$HAKO_ROOT/sing-box.json"
+manage edit default profile '{"ops":[{"action":"set","id":"custom_mixed","values":{"udp_timeout":"7m","reuse_addr":"1","bind_interface":"lo"}}]}'
+grep -q ' p two ' "$HAKO_ROOT/sing-box.json"
+mixed_users() {
+  manage edit default profile "$(ucode -e 'print(sprintf("%J",{ops:[{action:"set",id:"custom_mixed",values:{users:ARGV[0]}}]}));' "$1")"
+}
+for invalid in 'bad-json' '[null]' '[{"username":"one","password":""}]' '[{"username":"one","password":"a"},{"username":"one","password":"b"}]'; do
+  if mixed_users "$invalid" >/dev/null 2>&1; then exit 1; fi
+done
+grep -q ' p two ' "$HAKO_ROOT/sing-box.json"
+mixed_users '[{"username":"one","password":"changed"},{"username":"two","password":" p two "}]'
+ucode -e '
+  const doc = json(require("fs").readfile(ARGV[0]));
+  const m = filter(doc.inbounds, (i) => i.type == "mixed")[0];
+  if (m.users[0].password !== "changed" || m.users[1].password !== " p two " ||
+      m.tls.enabled !== false || m.set_system_proxy !== false || m.udp_timeout !== "7m" ||
+      m.reuse_addr !== true || m.bind_interface !== "lo") die("mixed edit");
+' "$HAKO_ROOT/sing-box.json"
+if grep -q ' p two ' "$tmp/hako"; then exit 1; fi
+mixed_users '[{"username":"two","password":" p two "}]'
+if grep -q 'changed' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
+mixed_users ''
+if grep -q '"users"' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
+manage edit default profile '{"ops":[{"action":"delete","id":"custom_mixed"}]}'
+echo 'ok   Mixed users, listener edits, validation and preservation of native TLS'
 manage copy copied profile '{"source":"default","title":"本地副本"}'
 cmp "$file" "$HAKO_ROOT/profiles/copied.json"
 manage use copied profile '{}'
@@ -164,3 +198,42 @@ manage edit default profile '{"ops":[{"action":"set","id":"mine","values":{"enab
 grep -q 'example.com' "$file"
 if grep -q 'example.com' "$wd/config.json"; then exit 1; fi
 echo 'ok   disabled nodes, renamed tags, rule notes and reference checks'
+
+# Identical strings in different namespaces must survive an outbound rename.
+# Exercise the edit transaction without installing these synthetic documents.
+ucode -e '
+  import { cursor } from "uci";
+  import { change, snapshot } from "hako.editor";
+  const db = cursor(getenv("HAKO_CONFDIR"), getenv("HAKO_SAVEDIR"));
+  const doc = {
+    outbounds: [{ type: "direct", tag: "same" }],
+    http_clients: [{ tag: "client", detour: "same", headers: { detour: "same" } }],
+    route: {
+      final: "same",
+      rule_set: [{ tag: "old-set", type: "inline", rules: [{ ip_is_private: true }] }],
+      rules: [{ type: "logical", mode: "or", rules: [{ rule_set: "old-set" }], outbound: "same" }]
+    },
+    dns: { rules: [{ rule_set: ["old-set", "other"], action: "reject" }] }
+  };
+  const site = {
+    inbounds: [
+      { type: "mixed", tag: "same" },
+      { type: "mixed", tag: "listener", detour: "same" },
+      { type: "tun", tag: "tun", route_exclude_address_set: ["old-set"] }
+    ],
+    services: [{ type: "api", detour: "same" }]
+  };
+  const rows = snapshot(db, "reference_test", doc, site).rows;
+  function rename(kind, tag) {
+    const row = filter(rows, (s) => s[".type"] == kind)[0];
+    return { action: "set", id: row[".name"], values: { tag } };
+  }
+  const result = change(db, "reference_test", doc, site, [rename("outbound", "new-node"), rename("rule_set", "new-set")]);
+  if (!result.deviceChanged || doc.route.final != "new-node" || doc.route.rules[0].outbound != "new-node" ||
+      doc.http_clients[0].detour != "new-node" || doc.http_clients[0].headers.detour != "same" ||
+      site.inbounds[1].detour != "same" || site.services[0].detour != "same") die("detour namespace");
+  if (doc.route.rules[0].rules[0].rule_set !== "new-set" ||
+      join(",", doc.dns.rules[0].rule_set) != "new-set,other" ||
+      site.inbounds[2].route_exclude_address_set[0] != "new-set") die("rule set rename");
+'
+echo 'ok   listener, dial and header namespaces, nested rule set references'

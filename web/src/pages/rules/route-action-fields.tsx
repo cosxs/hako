@@ -1,4 +1,5 @@
 import { CLIENT_FIELD_WIDTH as width, ResolverRows, RouteOptionRows } from '@/components/client-fields'
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ClientOptions } from '@/lib/client-fields'
@@ -9,8 +10,7 @@ import {
   type RouteAction, type RouteActionValues,
 } from '@/lib/route-actions'
 import { outboundChoices } from '@/lib/rules'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
-import { FieldSection, OutboundSelect } from '@/pages/rules/form'
+import { OutboundSelect } from '@/pages/rules/outbound-select'
 
 const actions = Object.fromEntries(ROUTE_ACTIONS.map((name) => [name, name]))
 const methods = { default: 'default', drop: 'drop', reply: 'reply' }

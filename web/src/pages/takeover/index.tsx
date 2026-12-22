@@ -3,19 +3,20 @@ import { LockKeyholeIcon } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+import { SingBoxDocs } from '@/components/fields'
+import { DeleteSectionDialog } from '@/components/section-table'
 import { AddTile, Section, Tile } from '@/components/tiles'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import type { ConfigSection } from '@/lib/config'
 import { effectToast, statusQuery, untilApplied } from '@/lib/hako'
 import { label, profileQuery } from '@/lib/policy'
 import {
   deleteInbound, deviceQuery, editableInbound, inboundEnabled, inboundGroups, saveInbound, setInboundEnabled,
   type Inbound, type InboundValues,
 } from '@/lib/takeover'
-import type { ConfigSection } from '@/lib/config'
-import { DeleteSectionDialog, SingBoxDocs } from '@/pages/core/fields'
-import { InboundDialog } from '@/pages/inbound-dialog'
+import { InboundDialog } from '@/pages/takeover/inbound-dialog'
 
 const names: Record<string, string> = { tun: 'TUN', tproxy: 'TProxy', direct: 'Direct', mixed: 'Mixed' }
 

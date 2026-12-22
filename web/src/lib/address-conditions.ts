@@ -14,13 +14,13 @@ export function validSearchDomain(value: string) {
 }
 
 export const addressGroup = z.object({ key: z.string(), values: z.array(z.string()) })
-export type AddressGroup = z.infer<typeof addressGroup>
+type AddressGroup = z.infer<typeof addressGroup>
 
 export function addressValues(rows: string[]) {
   return rows.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean)
 }
 
-// UCI stores a map in one JSON option. Each native entry may be a
+// The form carries each map in one JSON field. Each native entry may be a
 // single string or an array, including in imported DNS rules.
 export function addressGroups(raw: unknown): AddressGroup[] {
   if (typeof raw === 'string') {

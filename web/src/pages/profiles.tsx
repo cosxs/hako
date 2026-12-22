@@ -3,6 +3,7 @@ import { CheckIcon, ChevronDownIcon, MinusIcon, PlusIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { StackedField } from '@/components/fields'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -35,7 +36,6 @@ import {
   type ProfileEntry,
   type ProfileSummary,
 } from '@/lib/profiles'
-import { StackedField } from '@/pages/rules/form'
 
 // what a profile has, as Surge describes its profiles
 function describe(summary?: ProfileSummary) {

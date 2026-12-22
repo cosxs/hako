@@ -1,11 +1,22 @@
 import { queryOptions } from '@tanstack/react-query'
 import { z } from 'zod'
 
+import { authUserErrors, readAuthUsers } from '@/lib/auth-users'
+import {
+  applyEdits,
+  deleteSection,
+  flag,
+  getConfig,
+  list,
+  setOptions,
+  text,
+  writeSection,
+  type ConfigSection,
+} from '@/lib/config'
 import { listenErrors, listenOptions, listenValues, type ListenErrors, type ListenValues } from '@/lib/listen'
 import { macList, normalizeMac } from '@/lib/mac-addresses'
 import { label, type Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
-import { applying, deleteSection, flag, getConfig, setOptions, writeSection, type ConfigSection } from '@/lib/config'
 import { udpNatErrors, udpNatOptions, udpNatValues } from '@/lib/udp-nat'
 
 // The device owns its inbounds. Only TUN manages transparent routing.
@@ -16,21 +27,13 @@ export const deviceQuery = queryOptions({
   queryFn: async (): Promise<Device> => ({ sections: await getConfig('hako') }),
 })
 
-function text(value: string | string[] | undefined) {
-  return typeof value === 'string' ? value : ''
-}
-
-function list(value: string | string[] | undefined) {
-  return Array.isArray(value) ? value : value ? [value] : []
-}
-
 function sectionNamed(sections: ConfigSection[], name: string) {
   return sections.find((section) => section['.name'] === name) ?? null
 }
 
 const isV6 = (address: string) => address.includes(':')
 
-export type InboundType = 'tun' | 'tproxy' | 'mixed'
+type InboundType = 'tun' | 'tproxy' | 'mixed'
 export type Inbound = ConfigSection & { type: InboundType }
 export const TPROXY_NETWORKS = { '': '全部', tcp: 'TCP', udp: 'UDP' }
 
@@ -67,12 +70,13 @@ export function routerExcluded(sections: ConfigSection[]) {
 }
 
 function inboundListener(section: Inbound | null, port = text(section?.listen_port)) {
+  // Mixed uses ListenOptions. TProxy edits the same key in its UDP NAT tab.
+  const timeout = section?.type === 'mixed' ? text(section.udp_timeout) : ''
   return listenValues({
-    ...(section?.type === 'tproxy' ? section : {}),
+    ...section,
     listen: text(section?.listen) || '::',
     listen_port: port,
-    // UDP NAT owns this setting, including legacy integer-second values.
-    udp_timeout: '',
+    udp_timeout: /^\d+$/.test(timeout) ? `${timeout}s` : timeout,
   })
 }
 
@@ -81,7 +85,7 @@ function listenerChanges(section: Inbound | null, listener: ListenValues) {
   const options = listenOptions(listener)
   const changes: Record<string, string> = {}
   for (const key of Object.keys(listener) as (keyof ListenValues)[]) {
-    if (key === 'udp_timeout' || (section && listener[key] === prev[key])) continue
+    if (section ? listener[key] === prev[key] : !listener[key]) continue
     changes[key] = options[key] === true ? '1' : String(options[key] ?? '')
   }
   return changes
@@ -104,8 +108,7 @@ export function inboundValues(device: Device, section: Inbound | null, create: '
     tag,
     listener: inboundListener(section, listenPort),
     network: tproxyNetwork(section?.network),
-    username: text(section?.username),
-    password: text(section?.password),
+    users: readAuthUsers(section?.users),
     udpNat: udpNatValues(section),
     tunName: text(tun?.interface_name),
     tunAddress: list(tun?.address),
@@ -161,7 +164,7 @@ export function tunAddressErrors(values: string[], field: 'address' | 'route_add
 }
 
 export type InboundValues = ReturnType<typeof inboundValues>
-export type InboundErrors = Partial<Record<Exclude<keyof InboundValues, 'listener'>, string>> & { listener?: ListenErrors }
+type InboundErrors = Partial<Record<Exclude<keyof InboundValues, 'listener'>, string>> & { listener?: ListenErrors }
 
 const listenIp = z.union([z.ipv4(), z.ipv6()])
 
@@ -182,7 +185,8 @@ export function inboundErrors(device: Device, section: Inbound | null, value: In
     const tag = value.tag.trim()
     if (!tag || /[\r\n]/.test(tag)) errors.tag = '请填写入站标签'
     else if (tag === 'dns-in' || others.some((s) => label(s) === tag)) errors.tag = '入站标签已被使用'
-    if (type === 'mixed' && value.username.trim() && !value.password) errors.password = '请填写密码'
+    if (type === 'mixed' && (!value.users || Object.keys(authUserErrors(value.users)).length))
+      errors.users = '请检查用户列表'
     const listener = listenErrors(value.listener) ?? {}
     if (!listener.listen && !listener.listen_port) {
       const conflict = others.find((s) => Number(s.listen_port) === Number(value.listener.listen_port)
@@ -245,17 +249,14 @@ export async function saveInbound(device: Device, section: Inbound | null, value
   if (values.type !== 'tun') {
     if (section && label(section) !== values.tag.trim()) await ensureUnused(section)
     const type = values.type
-    const fields: Record<string, string> = type === 'tproxy' ? {
-      ...listenerChanges(section, values.listener),
-      network: values.network,
-      ...udpNatOptions(values.udpNat, udpNatValues(section)),
-    } : {
-      listen: values.listener.listen.trim(),
-      listen_port: values.listener.listen_port.trim(),
-      username: values.username.trim(),
-      password: values.username.trim() ? values.password : '',
+    const fields = listenerChanges(section, values.listener)
+    if (type === 'tproxy') {
+      fields.network = values.network
+      Object.assign(fields, udpNatOptions(values.udpNat, udpNatValues(section)))
+    } else if (values.users && JSON.stringify(values.users) !== JSON.stringify(readAuthUsers(section?.users))) {
+      fields.users = values.users.length ? JSON.stringify(values.users) : ''
     }
-    return applying('hako', () => writeSection('hako', section, 'inbound', {
+    return applyEdits('hako', writeSection(section, 'inbound', {
       ...(!section && { type, enabled: '0' }),
       tag: values.tag.trim(),
       ...fields,
@@ -264,7 +265,7 @@ export async function saveInbound(device: Device, section: Inbound | null, value
   if (!section) throw new Error('请编辑内置 TUN')
   const excluded = items(values.routeExcludeAddress)
   const changed = JSON.stringify(excluded) !== JSON.stringify(list(section.route_exclude_address))
-  return applying('hako', () => writeSection('hako', section, 'inbound', {
+  return applyEdits('hako', writeSection(section, 'inbound', {
     ...(changed && { route_exclude_address: excluded }),
     interface_name: values.tunName.trim(),
     address: items(values.tunAddress),
@@ -286,11 +287,11 @@ export async function saveInbound(device: Device, section: Inbound | null, value
 export async function setInboundEnabled(device: Device, section: Inbound, on: boolean) {
   if (!editableInbound(section)) throw new Error('该入站由 Hako 管理')
   if (on) validate(device, section, inboundValues(device, section))
-  await applying('hako', () => setOptions('hako', section['.name'], { enabled: on ? '1' : '0' }))
+  await applyEdits('hako', setOptions(section['.name'], { enabled: on ? '1' : '0' }))
 }
 
 export async function deleteInbound(section: Inbound) {
   if (!editableInbound(section) || section.type === 'tun') throw new Error('内置入站不可删除')
   await ensureUnused(section)
-  await applying('hako', () => deleteSection('hako', section['.name']))
+  await applyEdits('hako', deleteSection(section))
 }

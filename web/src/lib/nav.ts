@@ -13,7 +13,7 @@ import {
 // Sidebar pages in display order.
 export type PagePath = '/activity' | '/takeover' | '/policy' | '/rules' | '/core' | '/profiles' | '/logs' | '/settings'
 
-export type Page = {
+type Page = {
   path: PagePath
   label: string
   icon: LucideIcon

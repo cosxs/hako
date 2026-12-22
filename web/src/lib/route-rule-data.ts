@@ -1,11 +1,10 @@
 import { hashKey } from '@tanstack/react-query'
 
+import { addSection, applyEdits, deleteSection, list, type ConfigSection } from '@/lib/config'
 import { resolveSection } from '@/lib/dns-rule-data'
-import { deleteSections, list } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
 import { fixedRouteRules, routeBuiltin, routeRules } from '@/lib/rules'
 import { call } from '@/lib/ubus'
-import { addSection, applying, type ConfigSection } from '@/lib/config'
 
 type RouteDefaults = { sections: ConfigSection[]; rules: ConfigSection[] }
 type Options = Record<string, string | string[]>
@@ -100,8 +99,8 @@ export async function replaceRouteRules(profile: Profile, defaults: RouteDefault
   const previous = profile.sections.filter((s) => s['.type'] === 'route_rule' || s['.type'] === 'route_subrule')
   const next = defaultSections(profile, defaults)
   if (!next.length) throw new Error('默认模板中没有路由规则')
-  await applying(profile.config, async () => {
-    if (previous.length) await deleteSections(profile, previous)
-    for (const { type, values } of next) await addSection(profile.config, type, values)
-  })
+  await applyEdits(profile.config, [
+    ...previous.map(deleteSection),
+    ...next.map(({ type, values }) => addSection(type, values)),
+  ])
 }

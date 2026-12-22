@@ -1,11 +1,11 @@
 import { DnsRcodeInput } from '@/components/dns-rcode-input'
+import { StackedField } from '@/components/fields'
 import { ListInput } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { label, type Profile } from '@/lib/policy'
 import { CONDITIONS, conditionValues, ruleSets, validValues, type ConditionChoices } from '@/lib/conditions'
-import { StackedField } from '@/pages/rules/form'
+import { label, type Profile } from '@/lib/policy'
 
 // Edit one field at a time. The containing list decides which types are available.
 export function ConditionFields({

@@ -69,6 +69,17 @@ make package/luci-app-hako/compile
 
 用本地的仓库时，feed 写成 `src-link hako /path/to/hako`，在该仓库的 `web/` 里构建即可。`node_modules` 构建完就删掉，免得 feed 扫描时遍历它。React 是唯一的业务界面，LuCI 提供菜单入口和登录会话。缺少前端产物时打包会失败。CI 会先构建前端再打包。
 
+## 源码结构
+
+| 位置 | 职责 |
+| --- | --- |
+| [web](web/README.md) | React 页面、共享组件和表单编辑操作 |
+| [luci-app-hako](luci-app-hako/) | LuCI 登录入口、权限、rpcd 接口与前端打包 |
+| [hako/files](hako/files/) | OpenWrt 服务、内核安装、订阅、配置与防火墙 |
+| [tests](tests/) | 旧配置迁移、原生 JSON 编辑、策略和防火墙回归测试 |
+
+在 `hako/files/ucode/` 中，`native.uc` 关联 JSON 配置项与 UCI 扩展信息，`forms.uc` 负责原生字段与表单字段的转换，`editor.uc` 处理一组编辑并更新引用。`manage.uc` 调用 `generate.uc` 生成运行副本，通过检查后写入，应用失败时回滚。
+
 ## 测试
 
 `tests/run.sh` 用 `tests/cases` 下的旧 UCI 样例在临时目录迁移到原生 JSON，运行 `generate.uc`，与各用例的预期结果比对，并用 `sing-box check` 检查生成的配置。在装有 Hako 依赖的设备上，或装有 ucode（含 uci 模块）和 sing-box 的 Linux 上，于仓库根目录运行 `tests/run.sh` 即可；命令路径可用 `UCODE`、`SING_BOX` 环境变量指定。修改生成逻辑后，用 `tests/run.sh --update` 重新生成预期结果，再核对差异。

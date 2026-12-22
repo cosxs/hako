@@ -2,11 +2,10 @@ import { hashKey } from '@tanstack/react-query'
 
 import { DNS_SERVER_MAPS } from '@/lib/address-conditions'
 import { isObject } from '@/lib/client-fields'
+import { applyEdits, deleteSection, setOptions, writeSection, type ConfigEdit, type ConfigSection } from '@/lib/config'
 import { parseRcode } from '@/lib/dns-rcode'
-import { deleteSections } from '@/lib/outbounds'
 import { label, type Profile } from '@/lib/policy'
 import { call } from '@/lib/ubus'
-import { applying, deleteOptions, order, writeSection, type ConfigSection } from '@/lib/config'
 
 export type DnsRule = Record<string, unknown>
 export type DnsRow = {
@@ -152,7 +151,7 @@ export function names(value: unknown): string[] {
   return value == null ? [] : (Array.isArray(value) ? value : [value]).map(String)
 }
 
-// The field-based sections already participate in UCI reference checks.
+// The field-based sections already participate in reference checks.
 export function nativeRuleUsers(profile: Profile, target: ConfigSection) {
   const tag = label(target)
   return profile.sections.reduce((count, section) => {
@@ -186,7 +185,7 @@ export function replaceDnsRows(profile: Profile, defaults: DnsRow[]) {
   return writeDnsRows(profile, before, next)
 }
 
-// Persist only changed rows. Import legacy custom_rules once, in the same UCI
+// Persist only changed rows. Import legacy custom_rules once, in the same
 // transaction as the first edit, and keep unrelated sections in their slots.
 type PreviousRow = { id: string; section?: ConfigSection; rule?: DnsRule }
 export async function writeDnsRows(profile: Profile, before: PreviousRow[], next: DnsRow[]) {
@@ -195,44 +194,45 @@ export async function writeDnsRows(profile: Profile, before: PreviousRow[], next
   const previous = new Map(before.map((row) => [row.id, row]))
   const keep = new Set(next.map((row) => row.id))
   const deleted = before.flatMap((row) => row.section && !keep.has(row.id) ? [row.section] : [])
-  await applying(config, async () => {
-    const ids: string[] = []
-    const added: string[] = []
-    const taken = new Set(sections.map((s) => s['.name']))
-    const prefix = `dns_rule_${Date.now()}_`
-    let seq = 0
-    for (const row of next) {
-      const old = previous.get(row.id)
-      const section = old?.section
-      if (section && row === old) {
-        ids.push(row.id)
-        continue
-      }
-      const values: Record<string, string> = { enabled: row.enabled ? '' : '0', comment: row.comment.trim(), builtin: row.builtin ?? '' }
-      if (!section || row.rule !== old?.rule) {
-        // A section has exactly one representation, even after a change of action.
-        if (section) for (const key of Object.keys(section)) {
-          if (!key.startsWith('.') && !['enabled', 'comment', 'builtin', 'hidden'].includes(key)) values[key] = ''
-        }
-        values.json = JSON.stringify(row.rule)
-      }
-      let newName: string | undefined
-      if (!section) {
-        do { newName = prefix + seq++ } while (taken.has(newName))
-        taken.add(newName)
-      }
-      const name = await writeSection(config, section ?? null, 'dns_rule', values, newName)
-      ids.push(name)
-      if (!section) added.push(name)
+  const edits: ConfigEdit[] = []
+  const ids: string[] = []
+  const added: string[] = []
+  const taken = new Set(sections.map((s) => s['.name']))
+  const prefix = `dns_rule_${Date.now()}_`
+  let seq = 0
+  for (const row of next) {
+    const old = previous.get(row.id)
+    const section = old?.section
+    if (section && row === old) {
+      ids.push(row.id)
+      continue
     }
-    if (dns?.custom_rules != null) await deleteOptions(config, dns['.name'], ['custom_rules'])
-    if (deleted.length) await deleteSections(profile, deleted)
-    const remaining = sections.filter((s) => !deleted.includes(s))
-    const current = remaining.filter((s) => s['.type'] === 'dns_rule').map((s) => s['.name']).concat(added)
-    if (current.some((name, i) => name !== ids[i])) {
-      let i = 0
-      const all = remaining.map((s) => s['.type'] === 'dns_rule' ? ids[i++] : s['.name'])
-      await order(config, all.concat(ids.slice(i)))
+    const values: Record<string, string> = { enabled: row.enabled ? '' : '0', comment: row.comment.trim(), builtin: row.builtin ?? '' }
+    if (!section || row.rule !== old?.rule) {
+      // A section has exactly one representation, even after a change of action.
+      if (section) for (const key of Object.keys(section)) {
+        if (!key.startsWith('.') && !['enabled', 'comment', 'builtin', 'hidden'].includes(key)) values[key] = ''
+      }
+      values.json = JSON.stringify(row.rule)
     }
-  })
+    let newName: string | undefined
+    if (!section) {
+      do { newName = prefix + seq++ } while (taken.has(newName))
+      taken.add(newName)
+    }
+    const edit = writeSection(section ?? null, 'dns_rule', values, newName)
+    edits.push(edit)
+    ids.push(edit.id)
+    if (!section) added.push(edit.id)
+  }
+  if (dns?.custom_rules != null) edits.push(setOptions(dns['.name'], { custom_rules: '' }))
+  for (const section of deleted) edits.push(deleteSection(section))
+  const remaining = sections.filter((s) => !deleted.includes(s))
+  const current = remaining.filter((s) => s['.type'] === 'dns_rule').map((s) => s['.name']).concat(added)
+  if (current.some((name, i) => name !== ids[i])) {
+    let i = 0
+    const all = remaining.map((s) => s['.type'] === 'dns_rule' ? ids[i++] : s['.name'])
+    edits.push({ action: 'order', sections: all.concat(ids.slice(i)) })
+  }
+  await applyEdits(config, edits)
 }

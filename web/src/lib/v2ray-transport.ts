@@ -1,4 +1,5 @@
-import { duration, headerError } from '@/lib/client-fields'
+import { headerError } from '@/lib/client-fields'
+import { duration } from '@/lib/duration'
 import type { NodeField } from '@/lib/node-fields'
 
 export const V2RAY_NODES = ['vmess', 'vless', 'trojan']
@@ -9,8 +10,8 @@ const types: [string, string][] = [
 const timeout = (value: string) => duration.test(value) && !value.startsWith('-')
 const host = (value: string) => /^[^\s/]+$/.test(value)
 
-// Keep the form, its validation and the UCI options in sync. HTTP and
-// HTTPUpgrade share a UCI key, but only HTTP accepts a list of hosts.
+// Keep the form, its validation and the stored options in sync. HTTP and
+// HTTPUpgrade share a form field, but only HTTP accepts a list of hosts.
 function field(name: string, transports: string[], kind: NodeField['kind'] = 'text', check?: NodeField['check']): NodeField {
   const option = 'transport_' + name
   return {

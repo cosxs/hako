@@ -2,15 +2,27 @@ import { queryOptions } from '@tanstack/react-query'
 
 import { dnsMapError } from '@/lib/address-conditions'
 import { optionsText, parseOptions, type ClientOptions } from '@/lib/client-fields'
-import { activeDnsServers, dnsServerDetour } from '@/lib/core'
 import { conditionKeys, conditionText, MATCH_KEYS, MATCH_SOURCE, ruleSets, type ConditionOptions } from '@/lib/conditions'
+import {
+  addSection,
+  applyEdits,
+  deleteSection,
+  flag,
+  getConfig,
+  list,
+  setOptions,
+  writeSection,
+  type ConfigEdit,
+  type ConfigSection,
+} from '@/lib/config'
+import { activeDnsServers, dnsServerDetour } from '@/lib/core'
 import { dnsConfigServerChoices, names, nativeRuleUsers, resolveSection, ruleTree } from '@/lib/dns-rule-data'
+import { durationField } from '@/lib/duration'
 import { headlessRulesError, headlessSummary, readHeadlessRules } from '@/lib/headless-rules'
-import { deleteSections, durationField, findOutbound, list } from '@/lib/outbounds'
+import { findOutbound } from '@/lib/outbounds'
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { routeAction, routeActionOptions, type RouteActionValues } from '@/lib/route-actions'
 import { readRouteChild, routeMatches, subruleError, type MatchRule } from '@/lib/rule-matches'
-import { addSection, applying, deleteOptions, flag, getConfig, order, setOptions, writeSection, type ConfigSection } from '@/lib/config'
 
 export { ruleSets }
 
@@ -129,10 +141,8 @@ function clearedConditions(): ConditionOptions {
 
 // the inbounds of the device settings, which may name rule sets of the
 // profile: the routes tun takes, or leaves, by rule sets
-const INBOUND_RULE_SETS = ['route_address_set', 'route_exclude_address_set']
-
 async function deviceInbounds() {
-  const sections = await getConfig('hako').catch(() => [])
+  const sections = await getConfig('hako')
   return sections.filter((section) => section['.type'] === 'inbound')
 }
 
@@ -146,7 +156,7 @@ export type RouteRuleValues = {
 
 // A flat rule has one entry per field. Never overwrite a second row or
 // turn the rows into logical subrules: sing-box combines each group itself.
-export function standardMatchOptions(rows: ConditionOptions[]): ConditionOptions {
+function standardMatchOptions(rows: ConditionOptions[]): ConditionOptions {
   const options = clearedConditions()
   const used = new Set<string>()
   for (const row of rows) {
@@ -194,47 +204,6 @@ function orderedSections(profile: Profile, slots: Set<string>, names: string[]) 
   return all.concat(names.slice(i))
 }
 
-async function writeRouteRule(profile: Profile, section: ConfigSection | null, options: ConditionOptions, before?: string) {
-  if (section) {
-    if (section.builtin) options.builtin = routeBuiltin(section)
-    await writeSection(profile.config, section, 'route_rule', options)
-    return
-  }
-  // Named custom sections stay editable even when identical to a legacy default.
-  const name = await writeSection(profile.config, null, 'route_rule', options, `route_rule_${Date.now()}`)
-  if (!before) return
-  const names = routeRules(profile).map((s) => s['.name'])
-  const index = names.indexOf(before)
-  if (index < 0) throw new Error('路由规则列表已变化，请刷新后重试')
-  const slots = new Set(names)
-  names.splice(index, 0, name)
-  await order(profile.config, orderedSections(profile, slots, names))
-}
-
-export async function saveStandardRule(profile: Profile, section: ConfigSection | null, values: RouteRuleValues, before?: string) {
-  requireEditableRule(section)
-  const { config } = profile
-  checkRouteConditions(profile, values.conditions)
-  const action = routeActionOptions(values.action)
-  const match = standardMatchOptions(values.conditions)
-  await applying(config, async () => {
-    const options = {
-      ...match,
-      type: '',
-      mode: '',
-      id: '',
-      invert: values.invert ? '1' : '',
-      comment: values.comment.trim(),
-      ...action,
-    }
-    if (section) {
-      const subrules = subrulesOf(profile, section)
-      if (subrules.length) await deleteSections(profile, subrules)
-    }
-    await writeRouteRule(profile, section, options, before)
-  })
-}
-
 function newId(profile: Profile) {
   const taken = new Set(profile.sections.map((section) => section.id))
   for (;;) {
@@ -243,44 +212,50 @@ function newId(profile: Profile) {
   }
 }
 
-// a logical rule saved, its conditions written again in their order
-export async function saveLogicalRule(profile: Profile, section: ConfigSection | null, values: RouteRuleValues, before?: string) {
+// Replace the parent and its children together, keeping the same id and slot.
+export async function saveRule(profile: Profile, section: ConfigSection | null, kind: RuleKind, values: RouteRuleValues, before?: string) {
   requireEditableRule(section)
-  const { config } = profile
-  checkRouteConditions(profile, values.conditions, true)
-  const action = routeActionOptions(values.action)
-  await applying(config, async () => {
-    const id = (section?.type === 'logical' && typeof section.id === 'string' && section.id) || newId(profile)
-    if (section) {
-      const subrules = subrulesOf(profile, section)
-      if (subrules.length) await deleteSections(profile, subrules)
-    }
-    await writeRouteRule(profile, section, {
-      ...clearedConditions(),
-      type: 'logical',
-      mode: values.mode,
-      invert: values.invert ? '1' : '',
-      id,
-      comment: values.comment.trim(),
-      ...action,
-    }, before)
-    for (const condition of values.conditions) await addSection(config, 'route_subrule', { ...condition, rule: id })
-  })
+  const logical = kind === 'logical'
+  checkRouteConditions(profile, values.conditions, logical)
+  const previousId = section?.type === 'logical' && typeof section.id === 'string' ? section.id : ''
+  const id = logical ? previousId || newId(profile) : ''
+  const options: ConditionOptions = {
+    ...(logical ? clearedConditions() : standardMatchOptions(values.conditions)),
+    type: logical ? 'logical' : '',
+    mode: logical ? values.mode : '',
+    id,
+    invert: values.invert ? '1' : '',
+    comment: values.comment.trim(),
+    ...routeActionOptions(values.action),
+  }
+  if (section?.builtin) options.builtin = routeBuiltin(section)
+  const edits: ConfigEdit[] = section ? subrulesOf(profile, section).map(deleteSection) : []
+  const parent = writeSection(section, 'route_rule', options)
+  edits.push(parent)
+  if (!section && before) {
+    const names = routeRules(profile).map((s) => s['.name'])
+    const index = names.indexOf(before)
+    if (index < 0) throw new Error('路由规则列表已变化，请刷新后重试')
+    const slots = new Set(names)
+    names.splice(index, 0, parent.id)
+    edits.push({ action: 'order', sections: orderedSections(profile, slots, names) })
+  }
+  if (logical) {
+    for (const condition of values.conditions) edits.push(addSection('route_subrule', { ...condition, rule: id }))
+  }
+  await applyEdits(profile.config, edits)
 }
 
-// a rule deleted with its conditions
 export async function deleteRule(profile: Profile, section: ConfigSection) {
   requireEditableRule(section)
-  await applying(profile.config, async () => {
-    await deleteSections(profile, [section, ...subrulesOf(profile, section)])
-  })
+  await applyEdits(profile.config, [section, ...subrulesOf(profile, section)].map(deleteSection))
 }
 
 // the rule sets: where a rule set is, as sing-box has them, and the format of
 // a file, which sing-box needs to be told
 
 export const RULE_SET_TYPES = { remote: '远程', local: '本地', inline: '内联' }
-export type RuleSetType = keyof typeof RULE_SET_TYPES
+type RuleSetType = keyof typeof RULE_SET_TYPES
 export const RULE_SET_FORMATS = { '': '自动识别', binary: 'binary', source: 'source' }
 const DEFAULT_RULE_SET_HOURS = '24'
 
@@ -398,8 +373,7 @@ export function ruleSetValues(section: ConfigSection | null): RuleSetValues {
   }
 }
 
-// a rule set saved. What named it by its tag names it by its section then, so
-// that a new tag leaves it as it is
+// The server updates references in the profile and device in the same transaction.
 export async function saveRuleSet(profile: Profile, section: ConfigSection | null, values: RuleSetValues) {
   const { config } = profile
   const tag = values.tag.trim()
@@ -411,71 +385,50 @@ export async function saveRuleSet(profile: Profile, section: ConfigSection | nul
   if (section && label(section) !== tag && profile.sections.some((child) => nativeChildUsesSet(profile, child, label(section)))) {
     throw new Error('请先修改引用原标签的路由子规则')
   }
-  await applying(config, async () => {
-    const remote = values.type === 'remote'
-    const name = await writeSection(
-      config,
-      section,
-      'rule_set',
-      {
-        tag,
-        type: values.type,
-        format: values.type === 'inline' ? '' : values.format,
-        url: remote ? values.url.trim() : '',
-        path: values.type === 'local' ? values.path.trim() : '',
-        rules: values.type === 'inline' ? JSON.stringify(values.rules) : '',
-        initial_path: remote ? values.initial_path.trim() : '',
-        http_client: remote ? values.http_client : '',
-        update_interval: remote ? ruleSetInterval(values.update_interval, section?.update_interval) : '',
-      },
-      `rule_set_${Date.now()}`,
-    )
-
-    const old = typeof section?.tag === 'string' ? section.tag : ''
-    if (!old || old === tag) return
-    const renamed = (refs: string | string[] | undefined) => list(refs).map((ref) => (ref === old ? name : ref))
-    for (const other of profile.sections)
-      if (['route_rule', 'route_subrule', 'dns_rule'].includes(other['.type']) && list(other.rule_set).includes(old))
-        await setOptions(config, other['.name'], { rule_set: renamed(other.rule_set) })
-    for (const inbound of await deviceInbounds())
-      for (const key of INBOUND_RULE_SETS) if (list(inbound[key]).includes(old)) await setOptions('hako', inbound['.name'], { [key]: renamed(inbound[key]) })
-  })
+  const remote = values.type === 'remote'
+  await applyEdits(config, writeSection(
+    section,
+    'rule_set',
+    {
+      tag,
+      type: values.type,
+      format: values.type === 'inline' ? '' : values.format,
+      url: remote ? values.url.trim() : '',
+      path: values.type === 'local' ? values.path.trim() : '',
+      rules: values.type === 'inline' ? JSON.stringify(values.rules) : '',
+      initial_path: remote ? values.initial_path.trim() : '',
+      http_client: remote ? values.http_client : '',
+      update_interval: remote ? ruleSetInterval(values.update_interval, section?.update_interval) : '',
+    },
+    `rule_set_${Date.now()}`,
+  ))
 }
 
-// a rule set nothing uses deleted
 export async function deleteRuleSet(profile: Profile, section: ConfigSection) {
-  await applying(profile.config, async () => {
-    const inbounds = await deviceInbounds()
-    if (ruleSetUsers(profile, inbounds, section).length) throw new Error('规则集仍在使用')
-    await deleteSections(profile, [section])
-  })
+  const inbounds = await deviceInbounds()
+  if (ruleSetUsers(profile, inbounds, section).length) throw new Error('规则集仍在使用')
+  await applyEdits(profile.config, deleteSection(section))
 }
 
 export async function setRuleEnabled(profile: Profile, section: ConfigSection, enabled: boolean) {
   requireEditableRule(section)
-  await applying(profile.config, async () => {
-    if (enabled) await deleteOptions(profile.config, section['.name'], ['enabled'])
-    else await setOptions(profile.config, section['.name'], { enabled: '0' })
-  })
+  await applyEdits(profile.config, setOptions(section['.name'], { enabled: enabled ? '' : '0' }))
 }
 
-// the rules in a new order, in the places they had among the sections
 export async function reorderRules(profile: Profile, custom: ConfigSection[], names: string[]) {
   custom.forEach(requireEditableRule)
   const slots = new Set(custom.map((section) => section['.name']))
   if (names.length !== slots.size || new Set(names).size !== slots.size || names.some((id) => !slots.has(id))) {
     throw new Error('路由规则列表已变化，请重新排序')
   }
-  await applying(profile.config, () => order(profile.config, orderedSections(profile, slots, names)))
+  await applyEdits(profile.config, { action: 'order', sections: orderedSections(profile, slots, names) })
 }
 
-export function routeSection(profile: Profile) {
+function routeSection(profile: Profile) {
   return profile.sections.find((section) => section['.type'] === 'route')
 }
 
-// the fields of the route besides its rules and rule sets that a router has
-// a use for, in the order of sing-box. auto_detect_interface, which the
-// takeover needs, the generator always turns on
+// The device owns auto_detect_interface. Profiles own these routing options.
 export type RouteValues = {
   // the outbound of what matches no rule
   final: string
@@ -511,26 +464,23 @@ export async function saveRoute(profile: Profile, values: RouteValues) {
   if (!resolver.disable_cache) delete resolver.disable_cache
   if (!resolver.disable_optimistic_cache) delete resolver.disable_optimistic_cache
   if (typeof resolver.timeout === 'string') resolver.timeout = resolver.timeout.trim() || undefined
-  await applying(config, async () => {
-    await writeSection(
-      config,
-      routeSection(profile) ?? null,
-      'route',
-      {
-        final: values.final,
-        find_process: values.findProcess ? '1' : '',
-        find_neighbor: values.findNeighbor ? '1' : '',
-        dhcp_lease_files: values.leaseFiles.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
-        default_http_client: values.httpClient,
-        default_domain_resolver: values.domainResolver,
-        default_domain_resolver_fields: values.domainResolver ? optionsText(resolver) : '',
-      },
-      'route',
-    )
-  })
+  await applyEdits(config, writeSection(
+    routeSection(profile) ?? null,
+    'route',
+    {
+      final: values.final,
+      find_process: values.findProcess ? '1' : '',
+      find_neighbor: values.findNeighbor ? '1' : '',
+      dhcp_lease_files: values.leaseFiles.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
+      default_http_client: values.httpClient,
+      default_domain_resolver: values.domainResolver,
+      default_domain_resolver_fields: values.domainResolver ? optionsText(resolver) : '',
+    },
+    'route',
+  ))
 }
 
-export function finalChoice(profile: Profile) {
+function finalChoice(profile: Profile) {
   const ref = String(routeSection(profile)?.final ?? '')
   if (!ref) return ''
   return findOutbound(profile, ref)?.['.name'] ?? ref

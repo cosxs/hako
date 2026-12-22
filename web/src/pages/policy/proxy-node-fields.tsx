@@ -1,7 +1,9 @@
 import { DialFields, Http2Fields, MultiplexFields, QuicFields, TlsFields, UdpOverTcpFields } from '@/components/client-fields'
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { V2RayTransportFields } from '@/components/v2ray-transport-fields'
 import { dialErrors, isObject, multiplexErrors, optionsText, parseOptions, udpOverTcpErrors } from '@/lib/client-fields'
+import type { ConfigSection } from '@/lib/config'
 import { dialChoices } from '@/lib/core'
 import {
   multiplexPatch, multiplexValues, NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors, nodeTlsOptions,
@@ -11,14 +13,11 @@ import {
 import { httpErrors, nodeTransportErrors, nodeTransportOptions, nodeTransportPatch } from '@/lib/node-transport'
 import type { Profile } from '@/lib/policy'
 import { hopping, QUIC_NODES, usesRealm } from '@/lib/quic-nodes'
-import type { ConfigSection } from '@/lib/config'
 import { cn } from '@/lib/utils'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { NaiveTlsFields } from '@/pages/policy/naive-tls-fields'
 import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
 import { ObfsFields, QuicNodeField, quicWidth, RealmFields } from '@/pages/policy/quic-node-fields'
 import { SshFields } from '@/pages/policy/ssh-fields'
-import { FieldSection } from '@/pages/rules/form'
 
 const width = 'w-full @min-[13rem]:w-[calc(100%-6.25rem)] @min-[20rem]:w-[calc(100%-7rem)]'
 const fields = Object.fromEntries(NODE_FIELDS.map((field) => [field.key, field]))

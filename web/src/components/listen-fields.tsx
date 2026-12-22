@@ -14,7 +14,7 @@ type ListenFieldsProps = {
   onChange: (value: ListenValues) => void
   errors?: ListenErrors
   inputWidth?: string
-  advanced?: 'collapsible' | 'visible' | 'hidden'
+  advanced?: 'collapsible' | 'visible'
   // Standalone listeners can edit the timeout here. Inbounds with a UDP
   // NAT editor keep that field in the dialog instead.
   showUdpTimeout?: boolean
@@ -25,7 +25,7 @@ export function ListenFields({ value, onChange, errors, inputWidth, advanced = '
   const [expanded, setExpanded] = useState(false)
   const hasAdvancedError = Object.keys(errors ?? {}).some((key) =>
     key !== 'listen' && key !== 'listen_port' && (showUdpTimeout || key !== 'udp_timeout'))
-  const open = advanced === 'visible' || (advanced === 'collapsible' && (expanded || hasAdvancedError))
+  const open = advanced === 'visible' || expanded || hasAdvancedError
   const devices = useQuery({ ...devicesQuery, enabled: open })
 
   function row(key: keyof ListenValues) {
@@ -84,22 +84,20 @@ export function ListenFields({ value, onChange, errors, inputWidth, advanced = '
           <ChevronDownIcon aria-hidden="true" className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-180')} />
         </button>
       )}
-      {advanced !== 'hidden' && (
-        <div id={`${id}-advanced`} className="divide-y" hidden={!open}>
-          {row('bind_interface')}
-          {row('routing_mark')}
-          {row('reuse_addr')}
-          {row('netns')}
-          {row('tcp_fast_open')}
-          {row('tcp_multi_path')}
-          {row('disable_tcp_keep_alive')}
-          {row('tcp_keep_alive')}
-          {row('tcp_keep_alive_interval')}
-          {row('udp_fragment')}
-          {showUdpTimeout && row('udp_timeout')}
-          {row('detour')}
-        </div>
-      )}
+      <div id={`${id}-advanced`} className="divide-y" hidden={!open}>
+        {row('bind_interface')}
+        {row('routing_mark')}
+        {row('reuse_addr')}
+        {row('netns')}
+        {row('tcp_fast_open')}
+        {row('tcp_multi_path')}
+        {row('disable_tcp_keep_alive')}
+        {row('tcp_keep_alive')}
+        {row('tcp_keep_alive_interval')}
+        {row('udp_fragment')}
+        {showUdpTimeout && row('udp_timeout')}
+        {row('detour')}
+      </div>
     </>
   )
 }

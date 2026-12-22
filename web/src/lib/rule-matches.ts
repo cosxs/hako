@@ -1,11 +1,11 @@
 import { addressSummary } from '@/lib/address-conditions'
 import { isObject, parseOptions } from '@/lib/client-fields'
 import { CONDITION_GROUPS, CONDITIONS, MATCH_KEYS, MATCH_SOURCE, conditionKeys, conditionOptions, findRuleSet, standardConditions, type ConditionOptions } from '@/lib/conditions'
+import { flag } from '@/lib/config'
 import { parseRcode } from '@/lib/dns-rcode'
 import { names } from '@/lib/dns-rule-data'
 import { label, type Profile } from '@/lib/policy'
 import { ACTION_FIELDS } from '@/lib/route-actions'
-import { flag } from '@/lib/config'
 
 export type MatchRule = Record<string, unknown>
 
@@ -98,7 +98,7 @@ export function createMatches(groups: string[][], actionKeys: Set<string>) {
 export type Matches = ReturnType<typeof createMatches>
 export const routeMatches = createMatches(CONDITION_GROUPS, new Set(['action', ...ACTION_FIELDS]))
 
-// UCI stores immediate children as fields or native JSON. In older profiles
+// The form represents immediate children as fields or native JSON. In older profiles
 // the section can carry an invert flag in addition to the JSON payload.
 export function readRouteChild(profile: Profile, row: ConditionOptions): MatchRule | null {
   try {
@@ -117,7 +117,7 @@ export function writeRouteChild(profile: Profile, child: MatchRule, previous: Co
     row.json = JSON.stringify(child)
     return row
   }
-  // Keep field-based child references as UCI section names. Only nested
+  // Keep field-based child references as form section IDs. Only nested
   // groups and previously imported JSON use sing-box tags on disk.
   for (const key of [...MATCH_KEYS, MATCH_SOURCE]) delete row[key]
   for (const match of routeMatches.matchRows(child)) {

@@ -1,4 +1,4 @@
-import { durationField } from '@/lib/outbounds'
+import { durationField } from '@/lib/duration'
 
 const DEFAULT_TIMEOUT = 300
 const DEFAULT_BEHAVIOR = 'endpoint_independent'

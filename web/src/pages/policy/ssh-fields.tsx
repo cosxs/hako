@@ -1,7 +1,6 @@
+import { FieldSection, OptionField } from '@/components/fields'
 import { Textarea } from '@/components/ui/textarea'
-import { OptionField } from '@/pages/core/fields'
 import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
-import { FieldSection } from '@/pages/rules/form'
 
 const grid = 'grid min-w-0 grid-cols-1 items-start gap-5 md:grid-cols-2'
 const width = 'w-full @min-[23rem]:w-[calc(100%-12rem)]'

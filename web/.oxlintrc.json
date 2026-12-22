@@ -4,5 +4,19 @@
   "rules": {
     "react/rules-of-hooks": "error",
     "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/components/**/*", "src/hooks/**/*"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": ["@/pages/**", "**/pages/**"] }]
+      }
+    },
+    {
+      "files": ["src/lib/**/*"],
+      "rules": {
+        "no-restricted-imports": ["error", { "patterns": ["@/pages/**", "@/components/**", "**/pages/**", "**/components/**"] }]
+      }
+    }
+  ]
 }

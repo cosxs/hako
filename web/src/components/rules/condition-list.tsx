@@ -1,14 +1,14 @@
 import { MinusIcon, PencilIcon, PlusIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
+import { SingBoxDocs } from '@/components/fields'
+import { ConditionDialog } from '@/components/rules/condition-dialog'
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { Profile } from '@/lib/policy'
 import { availableConditionGroups, CONDITION_GROUPS, conditionKeys, conditionText, MATCH_SOURCE, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
+import type { Profile } from '@/lib/policy'
 import { cn } from '@/lib/utils'
-import { SingBoxDocs } from '@/pages/core/fields'
-import { ConditionDialog } from '@/pages/rules/condition-dialog'
 
 // Each row is a field on a flat rule or a complete child of a logical rule.
 // Never split an existing multi-field or JSON child into separate subrules.

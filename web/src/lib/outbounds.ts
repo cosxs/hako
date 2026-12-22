@@ -1,16 +1,10 @@
-import { duration } from '@/lib/client-fields'
+import { list, type ConfigSection } from '@/lib/config'
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { ACTION_FIELDS } from '@/lib/route-actions'
 import { call } from '@/lib/ubus'
-import { deleteSection, type ConfigSection } from '@/lib/config'
 
 // editing the outbounds of a profile, groups and nodes alike. A reference to
 // an outbound is its section name or its tag, as the generator looks one up
-
-export function list(value: string | string[] | undefined) {
-  if (value == null || value === '') return []
-  return Array.isArray(value) ? value : [value]
-}
 
 // the outbound a reference names: a group or node of the profile
 export function findOutbound(profile: Profile, ref: string) {
@@ -78,7 +72,7 @@ const SECTION_NAMES: Record<string, string> = { dns_server: 'DNS 服务器', ntp
 const RULE_OPTIONS = new Set(['action', ...ACTION_FIELDS, 'builtin', 'hidden', 'enabled', 'comment', 'type', 'mode', 'id', 'invert'])
 
 // a rule as its comment, or else its first condition
-export function describeRule(rule: ConfigSection) {
+function describeRule(rule: ConfigSection) {
   if (rule.comment) return String(rule.comment)
   const key = Object.keys(rule).find((key) => !key.startsWith('.') && !RULE_OPTIONS.has(key))
   if (!key) return '没有条件的规则'
@@ -103,11 +97,6 @@ export async function saveNode(profile: string, section: ConfigSection | null, v
   if (!response.result) throw new Error(response.error || '节点保存失败')
 }
 
-// Native section identities are independent of a row's position.
-export async function deleteSections(profile: Profile, deleted: ConfigSection[]) {
-  for (const section of deleted) await deleteSection(profile.config, section['.name'])
-}
-
 // a name not taken by any outbound, for a copy
 export function copyName(profile: Profile, name: string, subscribed: ReadonlySet<string> = new Set()) {
   const taken = new Set(profile.outbounds.map(label))
@@ -115,22 +104,4 @@ export function copyName(profile: Profile, name: string, subscribed: ReadonlySet
     const candidate = i === 1 ? `${name} 副本` : `${name} 副本 ${i}`
     if (!taken.has(candidate) && !subscribed.has(candidate)) return candidate
   }
-}
-
-// Display durations in the fixed unit chosen by each form.
-const UNITS: Record<string, number> = {
-  ns: 1e-6, us: 1e-3, µs: 1e-3, μs: 1e-3, ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000,
-}
-
-function durationMs(value: string) {
-  if (!duration.test(value) || value.startsWith('-')) return null
-  let ms = 0
-  for (const [, n, unit] of value.matchAll(/([\d.]+)(ns|us|µs|μs|ms|s|m|h|d)/g)) ms += Number(n) * UNITS[unit]
-  return ms
-}
-
-export function durationField(value: string | string[] | undefined, unit: 's' | 'm' | 'h') {
-  const ms = durationMs(typeof value === 'string' ? value : '')
-  return ms && Number.isFinite(ms)
-    ? (ms / UNITS[unit]).toLocaleString('en-US', { useGrouping: false, maximumSignificantDigits: 15 }) : ''
 }

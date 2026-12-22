@@ -6,7 +6,7 @@ import { call } from '@/lib/ubus'
 
 // the rpcd plugin of Hako, luci.hako
 
-export type CoreInfo = {
+type CoreInfo = {
   installed: boolean
   version?: string
   min_version: string
@@ -15,7 +15,7 @@ export type CoreInfo = {
   service_active?: boolean
 }
 
-export type Status = {
+type Status = {
   enabled: boolean
   running: boolean
   uptime: number | null
@@ -80,7 +80,7 @@ type Applied = { running: boolean; current?: boolean; restarting?: boolean; api?
 
 // how a change took effect: sing-box runs it, nothing runs to take it, or
 // it did not run it in time
-export type Effect = 'applied' | 'stopped' | 'timeout'
+type Effect = 'applied' | 'stopped' | 'timeout'
 
 const APPLY_TIMEOUT = 20_000
 
@@ -113,7 +113,7 @@ export async function control(action: 'start' | 'stop' | 'restart' | 'reload' | 
 }
 
 // the sing-box release tested with Hako for this router
-export type CoreLatest = { version?: string; arch?: string; size?: number; free_space?: number; error?: string }
+type CoreLatest = { version?: string; arch?: string; size?: number; free_space?: number; error?: string }
 
 export function coreLatest() {
   return call<CoreLatest>('luci.hako', 'core_latest')
@@ -128,7 +128,7 @@ export async function coreInstall(source: 'github' | 'upload') {
   if (!result.result) throw new Error(result.error === 'busy' ? '正在安装，请稍候' : (result.error ?? '无法开始安装'))
 }
 
-export type CoreInstallStatus = { running: boolean; success: boolean | null; log: string }
+type CoreInstallStatus = { running: boolean; success: boolean | null; log: string }
 
 export function coreInstallStatus() {
   return call<CoreInstallStatus>('luci.hako', 'core_install_status')
@@ -150,7 +150,7 @@ export const overviewQuery = queryOptions({
 
 // the latency to the gateway, to the first DNS server of the WAN, and of the
 // node the default outbound uses now, in milliseconds
-export type Latency = {
+type Latency = {
   gateway: { address: string; ms: number | null } | null
   dns: { server: string; ms: number | null } | null
   proxy: { name: string; type: string; ms: number | null } | null

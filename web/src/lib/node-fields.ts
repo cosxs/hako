@@ -1,14 +1,14 @@
 import { z } from 'zod'
 
 import { dialErrors, headerError, isObject, multiplexErrors, optionsText, parseOptions, tlsErrors, udpOverTcpErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
+import { flag, list, type ConfigSection } from '@/lib/config'
+import { durationField } from '@/lib/duration'
 import { httpErrors, httpVersion, NODE_TRANSPORT_FIELDS, nodeTransportErrors } from '@/lib/node-transport'
-import { durationField, list } from '@/lib/outbounds'
 import { NODE_PROTOCOLS } from '@/lib/policy'
 import { hopping, initQuicNode, QUIC_NODE_FIELDS, QUIC_NODES, quicNodeErrors, usesRealm } from '@/lib/quic-nodes'
-import { flag, type ConfigSection } from '@/lib/config'
 import { V2RAY_FIELDS, V2RAY_NODES } from '@/lib/v2ray-transport'
 
-// One form for all protocols. Switches use UCI's '1' or '', lists are
+// One form for all protocols. Switches use '1' or '', lists are
 // string arrays, and the TLS and dial editors own complete JSON objects.
 export type NodeValues = Record<string, string | string[]>
 
@@ -317,7 +317,7 @@ export function nodeTlsErrors(tls: ClientOptions): OptionErrors {
   return errors
 }
 
-// Start with cleared UCI options. Only active fields may populate them,
+// Start with cleared form fields. Only active fields may populate them,
 // including fields that share a key (version, transport_host, receive windows).
 export function nodeOptions(values: NodeValues): Record<string, string | string[]> {
   const type = str(values, 'type')
@@ -355,7 +355,7 @@ export function nodeOptions(values: NodeValues): Record<string, string | string[
   return options
 }
 
-export function nodeSchema(values: NodeValues, taken: string[], subscribed?: ReadonlySet<string>) {
+function nodeSchema(values: NodeValues, taken: string[], subscribed?: ReadonlySet<string>) {
   const shape: Record<string, z.ZodType> = {}
   const type = str(values, 'type')
   for (const field of NODE_FIELDS) {

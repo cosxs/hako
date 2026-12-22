@@ -20,9 +20,8 @@
     "jsx": "react-jsx",
 
     /* Linting */
-    /* off: the ReUI sources, kept as they come, have unused bindings; oxlint reports ours */
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },

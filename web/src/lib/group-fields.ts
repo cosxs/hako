@@ -1,9 +1,10 @@
+import { flag, list, type ConfigSection } from '@/lib/config'
+import { durationField } from '@/lib/duration'
 import type { GroupOptions, GroupState } from '@/lib/groups'
-import { durationField, findOutbound, list } from '@/lib/outbounds'
+import { findOutbound } from '@/lib/outbounds'
 import { isGroup, label, type Profile } from '@/lib/policy'
 import { outboundText } from '@/lib/rules'
 import { DEFAULT_TEST_URL } from '@/lib/settings'
-import { flag, type ConfigSection } from '@/lib/config'
 
 const testDefaults = { interval: '3', tolerance: '50', idle_timeout: '30' }
 export const groupTypes = { selector: 'selector', urltest: 'urltest' }
@@ -36,7 +37,7 @@ export function groupFields(section: ConfigSection | null, tag: string) {
 }
 
 export type GroupFields = ReturnType<typeof groupFields>
-export type GroupErrors = Partial<Record<keyof GroupFields, string>>
+type GroupErrors = Partial<Record<keyof GroupFields, string>>
 
 function validMinutes(value: string) {
   const ns = Number(value) * 60e9

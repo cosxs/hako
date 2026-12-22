@@ -5,6 +5,7 @@ import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { FieldRow, FieldSection, SwitchRow } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
@@ -13,8 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { routerOptionsQuery, saveSettings, settingsQuery, type Settings } from '@/lib/settings'
-import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
-import { SingBoxSection } from '@/pages/sing-box'
+import { SingBoxSection } from '@/pages/settings/sing-box'
 
 const URL_PATTERN = /^https?:\/\/\S+$/
 

@@ -51,6 +51,7 @@ jobs:
         working-directory: web
         run: |
           pnpm install --frozen-lockfile
+          pnpm lint
           pnpm build
           test -f ../luci-app-hako/root/www/hako/index.html
           # the whole checkout becomes the SDK feed, keep it free of node_modules

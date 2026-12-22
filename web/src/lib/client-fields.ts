@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+import { duration } from '@/lib/duration'
+
 // JSON keys stay in sing-box spelling. Nested groups edit one child object
 // at a time, leaving keys that don't have a control untouched.
 export type ClientOptions = Record<string, unknown>
@@ -55,8 +57,8 @@ export function isObject(value: unknown): value is ClientOptions {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-export const HTTP2_KEYS = ['idle_timeout', 'keep_alive_period', 'stream_receive_window', 'connection_receive_window', 'max_concurrent_streams']
-export const QUIC_KEYS = ['initial_packet_size', 'disable_path_mtu_discovery']
+const HTTP2_KEYS = ['idle_timeout', 'keep_alive_period', 'stream_receive_window', 'connection_receive_window', 'max_concurrent_streams']
+const QUIC_KEYS = ['initial_packet_size', 'disable_path_mtu_discovery']
 
 export function transportKeys(version: string) {
   if (version === '1') return []
@@ -80,7 +82,6 @@ export function optionsText(options: ClientOptions) {
   return clean === '{}' ? '' : clean
 }
 
-export const duration = /^(?:0|[+-]?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:ns|us|µs|μs|ms|s|m|h|d))+)$/
 const size = /^\d+(?: *[kmgtpe]b?| *b)?$/i
 const ipv4 = z.union([z.ipv4(), z.cidrv4()])
 const ipv6 = z.union([z.ipv6(), z.cidrv6()])

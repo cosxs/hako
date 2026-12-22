@@ -2,18 +2,17 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import type { ConfigSection } from '@/lib/config'
 import { defaultChoices, groupErrors, groupFields, groupOptions, groupTypes, type GroupFields } from '@/lib/group-fields'
 import { groupAction, type GroupState } from '@/lib/groups'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { copyName, groupContainers } from '@/lib/outbounds'
 import { ago, isGroup, label, type Profile } from '@/lib/policy'
-import type { ConfigSection } from '@/lib/config'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
 import { MemberList } from '@/pages/policy/group-members'
-import { FieldSection } from '@/pages/rules/form'
 
 const units: Partial<Record<keyof GroupFields, string>> = {
   interval: '分钟', idle_timeout: '分钟', tolerance: '毫秒', update_interval: '小时',

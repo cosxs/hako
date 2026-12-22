@@ -102,7 +102,7 @@ const INBOUND_FIELDS = {
   include_interface: 'list', exclude_interface: 'list',
   include_mac_address: 'list', exclude_mac_address: 'list', exclude_uid: 'numbers',
   udp_timeout: 'string', udp_mapping: 'string', udp_filtering: 'string', udp_nat_max: 'number',
-  username: 'string', password: 'string'
+  users: 'hako'
 };
 
 const RULE_SET_FIELDS = {
@@ -783,10 +783,15 @@ function encode(s, refs) {
     o.optimistic = { enabled: true, timeout: s.optimistic_timeout };
   if (k == 'route' && o.default_domain_resolver && s.default_domain_resolver_fields)
     o.default_domain_resolver = { ...json(s.default_domain_resolver_fields), server: o.default_domain_resolver };
-  if (k == 'inbound') {
-    if (s.username && s.password) o.users = [ { username: s.username, password: s.password } ];
-    delete o.username;
-    delete o.password;
+  if (k == 'inbound' && s.type == 'mixed') {
+    if (s.users != null) {
+      // A parse failure must never turn authentication off.
+      try { o.users = json(s.users); }
+      catch (e) { die('用户列表格式错误'); }
+      if (type(o.users) != 'array' || index(o.users, null) >= 0) die('用户列表格式错误');
+    }
+    // v8 UCI profiles stored one pair directly on the inbound.
+    else if (s.username && s.password) o.users = [ { username: s.username, password: s.password } ];
   }
   return clean(o);
 }
@@ -845,9 +850,8 @@ function to_form(item, refs) {
     if (k == 'route') delete v.rule_set;
     if (k == 'dns') delete v.servers;
   }
-  if (k == 'inbound' && v.users?.[0]) {
-    v.username = v.users[0].username;
-    v.password = v.users[0].password;
+  if (k == 'inbound' && v.type == 'mixed' && v.users != null) {
+    s.users = scalar(v.users);
     delete v.users;
   }
   if (k in [ 'http_client', 'dns_server', 'outbound', 'ntp' ]) {

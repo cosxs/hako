@@ -3,31 +3,30 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { FieldRow, FieldSection, SwitchRow } from '@/components/fields'
+import { ConditionList } from '@/components/rules/condition-list'
+import { SubruleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { standardConditions, type ConditionOptions } from '@/lib/conditions'
+import type { ConfigSection } from '@/lib/config'
 import { dnsConfigServerChoices } from '@/lib/dns-rule-data'
 import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
 import { routeActionErrors, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
+import { routeMatches } from '@/lib/rule-matches'
 import {
   logicalMode,
   outboundChoice,
   outboundChoices,
-  saveLogicalRule,
-  saveStandardRule,
+  saveRule,
   subrulesOf,
   type RouteRuleValues,
   type RuleKind,
 } from '@/lib/rules'
-import { routeMatches } from '@/lib/rule-matches'
-import type { ConfigSection } from '@/lib/config'
-import { ConditionList } from '@/pages/rules/condition-list'
-import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
-import { SubruleList } from '@/pages/rules/rule-matches'
 import { RouteActionFields } from '@/pages/rules/route-action-fields'
 
 const MODES = { and: 'AND', or: 'OR' }
@@ -57,9 +56,8 @@ export function RuleDialog({
 }) {
   const queryClient = useQueryClient()
   const logical = kind === 'logical'
-  const save = logical ? saveLogicalRule : saveStandardRule
   const mutation = useMutation({
-    mutationFn: (values: RouteRuleValues) => untilApplied(() => save(profile, section, values, insertBefore)),
+    mutationFn: (values: RouteRuleValues) => untilApplied(() => saveRule(profile, section, kind, values, insertBefore)),
     onSuccess: ({ effect }) => {
       effectToast(section ? '已保存规则' : '已添加规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })

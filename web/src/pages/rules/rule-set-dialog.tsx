@@ -3,9 +3,12 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import type { ConfigSection } from '@/lib/config'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { headlessMatches, headlessRulesError } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
@@ -19,10 +22,6 @@ import {
   validRuleSetHours,
   type RuleSetValues,
 } from '@/lib/rules'
-import type { ConfigSection } from '@/lib/config'
-import { OptionField, SingBoxDocs } from '@/pages/core/fields'
-import { FieldSection } from '@/pages/rules/form'
-import { NativeRuleList } from '@/pages/rules/rule-matches'
 
 const types = { remote: 'remote', local: 'local', inline: 'inline' }
 const width = 'w-full @min-[20rem]:w-[calc(100%-10rem)]'

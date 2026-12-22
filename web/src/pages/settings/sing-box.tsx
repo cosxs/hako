@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { FieldRow, FieldSection } from '@/components/fields'
 import { Badge } from '@/components/reui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -9,7 +10,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { control, CORE_UPLOAD, coreInstall, coreInstallStatus, coreLatest, statusQuery } from '@/lib/hako'
 import { upload } from '@/lib/ubus'
-import { FieldRow, FieldSection } from '@/pages/rules/form'
 
 // sing-box in the settings: its version and build tags, installing or
 // updating it, and the service of its own package taken over by Hako

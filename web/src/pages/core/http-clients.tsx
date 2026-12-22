@@ -4,11 +4,14 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import { DialFields, Http2Fields, QuicFields, TlsFields } from '@/components/client-fields'
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { dialErrors, headerError, tlsErrors, transportErrors, type OptionErrors } from '@/lib/client-fields'
+import type { ConfigSection } from '@/lib/config'
 import {
   deleteProfileSection,
   dialChoices,
@@ -20,9 +23,6 @@ import {
 } from '@/lib/core'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import type { ConfigSection } from '@/lib/config'
-import { DeleteSectionDialog, OptionField, SectionTable, SingBoxDocs } from '@/pages/core/fields'
-import { FieldSection } from '@/pages/rules/form'
 
 const HTTP_VERSIONS = { '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }
 

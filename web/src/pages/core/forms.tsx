@@ -5,8 +5,11 @@ import { z } from 'zod'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { DialFieldsRow } from '@/components/client-fields'
+import { FieldRow, FieldSection, OptionField, SaveButton, SingBoxDocs, SwitchRow } from '@/components/fields'
 import { ListenFields } from '@/components/listen-fields'
 import { Skeleton } from '@/components/ui/skeleton'
+import { dialErrors } from '@/lib/client-fields'
+import type { ConfigSection } from '@/lib/config'
 import {
   dialChoices,
   experimentalQuery,
@@ -25,13 +28,10 @@ import {
   type NtpValues,
   type ServiceValues,
 } from '@/lib/core'
-import { dialErrors, duration } from '@/lib/client-fields'
+import { duration } from '@/lib/duration'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { listenErrors } from '@/lib/listen'
 import { label, type Profile } from '@/lib/policy'
-import type { ConfigSection } from '@/lib/config'
-import { OptionField, SaveButton, SingBoxDocs } from '@/pages/core/fields'
-import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 
 const URL_PATTERN = /^https?:\/\/\S+$/
 

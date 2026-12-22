@@ -1,5 +1,7 @@
 import { useId, useState } from 'react'
 
+import { FieldSection, OptionField } from '@/components/fields'
+import { ConditionList } from '@/components/rules/condition-list'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { ConditionChoices, ConditionOptions } from '@/lib/conditions'
@@ -8,9 +10,6 @@ import {
   childrenOf, readRouteChild, subruleError, updateMatches, writeRouteChild,
   type Matches, type MatchRule,
 } from '@/lib/rule-matches'
-import { OptionField } from '@/pages/core/fields'
-import { ConditionList } from '@/pages/rules/condition-list'
-import { FieldSection } from '@/pages/rules/form'
 
 const width = 'w-full @min-[20rem]:w-1/2'
 const modes = { and: 'AND', or: 'OR' }

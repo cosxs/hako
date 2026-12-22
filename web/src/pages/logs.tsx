@@ -2,12 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { FieldRow, FieldSection, SaveButton, SwitchRow, UnitInput } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { logSettingsQuery, readLog, saveLogSettings, validDays, type LogName, type LogSettings } from '@/lib/logs'
-import { SaveButton, UnitInput } from '@/pages/core/fields'
-import { FieldRow, FieldSection, SwitchRow } from '@/pages/rules/form'
 
 const LOGS: Record<LogName, string> = { app: '插件日志', core: '内核日志' }
 const REFRESH = 3000
