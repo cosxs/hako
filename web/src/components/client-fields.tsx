@@ -1,11 +1,10 @@
 import { useId } from 'react'
 
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
-import { fragmentModes, spoofMethods, useClientRows, type ClientFieldsProps } from '@/hooks/use-client-rows'
+import { useClientRows, type ClientFieldsProps } from '@/hooks/use-client-rows'
 import { isObject } from '@/lib/client-fields'
 
 const COLUMNS = 'grid items-start gap-5 @min-[44rem]:grid-cols-2'
-const networkStrategies = { '': '不指定', default: 'default', hybrid: 'hybrid', fallback: 'fallback' }
 
 export function Http2Fields(props: ClientFieldsProps) {
   const row = useClientRows(props)
@@ -36,25 +35,6 @@ export function QuicFields(props: ClientFieldsProps) {
       <QuicSection {...props} />
       <Http2Fields {...props} />
     </div>
-  )
-}
-
-export function RouteOptionRows(props: ClientFieldsProps) {
-  const row = useClientRows(props)
-  return (
-    <>
-      {row('override_address')}
-      {row('override_port', 'number')}
-      {row('network_strategy', networkStrategies)}
-      {row('fallback_delay')}
-      {row('udp_disable_domain_unmapping', 'switch')}
-      {row('udp_connect', 'switch')}
-      {row('udp_timeout')}
-      {row('tls_fragment', fragmentModes)}
-      {props.value.tls_fragment === 'segment' && row('tls_fragment_fallback_delay')}
-      {row('tls_spoof')}
-      {!!props.value.tls_spoof && row('tls_spoof_method', spoofMethods)}
-    </>
   )
 }
 

@@ -34,6 +34,11 @@ function rejected(op, revision) {
 }
 
 const current = view();
+const outbounds = items('outbound');
+if (length(outbounds) != 2 || outbounds[0].id != 'direct' || outbounds[1].id != 'global' ||
+    !outbounds[0].extra.hidden || !outbounds[1].extra.hidden ||
+    outbounds[0].value.tag != 'DIRECT' || join(',', outbounds[1].value.outbounds) != 'DIRECT')
+  die('new profiles should contain only built-in DIRECT and Global');
 const controllers = json(readfile(sourcepath(0, true) + '/clash-controller.json'));
 const clash = items('clash_api')[0];
 if (clash.value.external_controller !== '127.0.0.1:9090') die('missing default Clash API address');
@@ -51,6 +56,8 @@ if (items('dns')[0].value.rules || items('dns')[0].value.servers || items('route
   die('child collections must have a single owner');
 
 const log = items('log')[0], client = items('http_client')[0];
+if (client.value.tag != 'HTTP Client' || doc.route.default_http_client != client.value.tag)
+  die('the template must reference its HTTP client by tag');
 const dns = items('dns_rule'), route = items('route_rule');
 const stale = current.revision;
 edit([
@@ -71,24 +78,47 @@ rejected({ action: 'delete', kind: 'http_client', id: client.id });
 rejected({ action: 'delete', kind: 'route_rule', id: route[0].id });
 rejected({ action: 'set', kind: 'outbound', id: 'global', value: { tag: 'Renamed' } });
 rejected({ action: 'order', kind: 'dns_rule', ids: [ dns[1].id, dns[0].id ] });
-rejected({ action: 'set', kind: 'outbound', id: 'proxy', value: { policy_path: 'forbidden' } });
+rejected({ action: 'add', kind: 'outbound', id: 'group', value: {
+  type: 'selector', tag: 'Group', outbounds: [ 'DIRECT' ], policy_path: 'forbidden' } });
 rejected({ action: 'set', kind: 'dns_rule', id: dns[0].id, extra: { builtin: 'fakeip' } });
+for (let rule in [ dns[0], route[4] ]) {
+  if (exists(rule.extra, 'comment')) die('unexpected rule comment in template');
+  rejected({ action: 'set', kind: rule.kind, id: rule.id, extra: { comment: 'retired' } });
+}
+
+// New route rules lead the custom list regardless of kind. Edits keep their position.
+const normal = { action: 'add', kind: 'route_rule', id: 'first_normal',
+  value: { rule_set: [ 'geoip-cn' ], rule_set_ip_cidr_match_source: true, outbound: 'DIRECT' } };
+const logical = { action: 'add', kind: 'route_rule', id: 'first_logical',
+  value: { type: 'logical', mode: 'and', rules: [ { port: 443 } ], action: 'reject' } };
+edit([ normal ]);
+if (items('route_rule')[4].id != normal.id) die('new normal rule must precede custom rules');
+edit([ logical ]);
+edit([ { action: 'set', kind: 'route_rule', id: normal.id, value: { invert: true } } ]);
+const inserted = items('route_rule');
+const expected = map(route, (row) => row.id);
+splice(expected, 4, 0, logical.id, normal.id);
+if (join(',', map(inserted, (row) => row.id)) != join(',', expected) ||
+    doc.route.rules[4].type != 'logical' || !doc.route.rules[5].invert || !doc.route.rules[5].rule_set_ip_cidr_match_source)
+  die('new route rules must follow built-ins and preserve existing order');
+edit([ { action: 'delete', kind: 'route_rule', id: logical.id },
+       { action: 'delete', kind: 'route_rule', id: normal.id } ]);
 
 // A rule's extra information and ID follow the rule, even after a content
 // change followed by inserting the original condition again.
 const old = route[4];
 edit([
-  { kind: 'route_rule', id: old.id, action: 'set', value: { domain_suffix: [ 'edited.test' ] }, unset: [ 'rule_set' ] },
+  { kind: 'route_rule', id: old.id, action: 'set', value: { domain_suffix: [ 'edited.test' ] }, unset: [ 'rule_set' ], extra: { enabled: false } },
   { kind: 'route_rule', id: 'manual_rule', action: 'add', value: old.value },
   { kind: 'route_rule', action: 'order', ids: [ 'manual_rule', route[5].id, old.id ] },
   { kind: 'dns_rule', id: 'custom_dns', action: 'add', value: { type: 'logical', mode: 'or',
       rules: [ { query_type: [ 28, 'A' ] }, { type: 'logical', mode: 'and', rules: [ { domain: 'x.test' } ] } ],
-      action: 'reject' }, extra: { comment: 'test', enabled: false } },
+      action: 'reject' }, extra: { enabled: false } },
   { kind: 'dns_rule', action: 'order', ids: [ 'custom_dns', dns[0].id, dns[1].id ] },
 ]);
 const ordered = items('route_rule'), custom = items('dns_rule')[0];
 if (ordered[0].id != route[0].id || ordered[4].id != 'manual_rule' || ordered[6].id != old.id ||
-    ordered[6].extra.comment != old.extra.comment || ordered[4].extra.comment ||
+    ordered[6].extra.enabled !== false || !ordered[4].extra.enabled ||
     custom.extra.enabled !== false || custom.value.rules[0].query_type[0] !== 28 ||
     custom.value.rules[1].rules[0].domain != 'x.test' || exists(custom.value, 'comment'))
   die('native rules lost order or metadata');
@@ -99,11 +129,14 @@ if (length(doc.dns.rules) != 2 || length(doc.route.rules) != 7 || doc.dns.rules[
 edit([ { kind: 'route_rule', action: 'restore' } ]);
 if (length(doc.route.rules) != 6 || doc.ntp.server_port !== 125 || items('route_rule')[0].extra.builtin != 'sniff')
   die('route reset touched other config');
+if (doc.route.rules[2].clash_mode != 'Direct' || doc.route.rules[2].outbound != 'DIRECT' ||
+    doc.route.rules[4].outbound != 'DIRECT' || doc.route.rules[5].outbound != 'DIRECT')
+  die('restored rules must keep the Direct mode and reference the DIRECT outbound');
 
 const local = items('dns_server')[0];
 edit([
   { kind: 'route', action: 'set', id: 'route', value: {
-      default_domain_resolver: { server: 'local', rewrite_ttl: 0 }, default_http_client: 'HTTP Client' } },
+      default_domain_resolver: { server: 'local', rewrite_ttl: 0 } } },
   { kind: 'dns', action: 'set', id: 'dns', value: { final: 'local' } },
   { kind: 'ntp', action: 'set', id: 'ntp', value: { domain_resolver: 'local' } },
   { kind: 'http_client', action: 'set', id: client.id, value: {

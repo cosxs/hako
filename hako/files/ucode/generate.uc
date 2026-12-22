@@ -25,7 +25,6 @@ assemble(device, active('@device', device), true);
 
 if (device.log) config.log = device.log;
 config.inbounds = device.inbounds ?? [];
-config.route = { ...(config.route ?? {}), auto_detect_interface: device.route?.auto_detect_interface ?? true };
 config.experimental = { ...(config.experimental ?? {}) };
 for (let name in [ 'clash_api', 'cache_file' ]) {
   if (device.experimental?.[name]) config.experimental[name] = device.experimental[name];

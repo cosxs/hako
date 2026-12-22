@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { findOutbound } from '@/lib/outbounds'
 import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
-import { outboundText } from '@/lib/rules'
 
 export function MemberList({ profile, name, items, available, error, onChange }: {
   profile: Profile
@@ -38,7 +37,7 @@ export function MemberList({ profile, name, items, available, error, onChange }:
                 <DropdownMenuLabel>{choice.title}</DropdownMenuLabel>
                 {choice.items.map((item) => (
                   <DropdownMenuItem key={item.id} onClick={() => onChange([...items, label(item)])}>
-                    {outboundText(profile, label(item))}
+                    {label(item)}
                     {isGroup(item) && item.extra.hidden && <span className="ml-auto text-xs text-muted-foreground">已隐藏</span>}
                   </DropdownMenuItem>
                 ))}
@@ -52,15 +51,14 @@ export function MemberList({ profile, name, items, available, error, onChange }:
         <Sortable value={items} getItemValue={(ref) => ref} onValueChange={onChange} className="mt-1.5 mb-1 divide-y overflow-hidden rounded-md border bg-background">
           {items.map((ref) => {
             const section = findOutbound(profile, ref)
-            const text = outboundText(profile, ref)
             return (
               <SortableItem key={ref} value={ref} className="flex h-10 items-center gap-2 bg-background pr-1.5 pl-2">
-                <SortableItemHandle className="text-muted-foreground" aria-label={`拖动 ${text}`}>
+                <SortableItemHandle className="text-muted-foreground" aria-label={`拖动 ${ref}`}>
                   <GripVerticalIcon className="size-4" />
                 </SortableItemHandle>
-                <span className="min-w-0 flex-1 truncate">{text}</span>
+                <span className="min-w-0 flex-1 truncate">{ref}</span>
                 <Badge variant="secondary">{!section ? '订阅节点 / 外部引用' : isGroup(section) ? '策略组' : section.value.type === 'direct' ? '直连' : '节点'}</Badge>
-                <Button type="button" variant="ghost" size="icon-sm" aria-label={`移除 ${text}`} onClick={() => onChange(items.filter((item) => item !== ref))}>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={`移除 ${ref}`} onClick={() => onChange(items.filter((item) => item !== ref))}>
                   <XIcon />
                 </Button>
               </SortableItem>

@@ -75,12 +75,12 @@ export function DnsRules({ profile }: { profile: Profile }) {
   }
 
   const tableRows = custom.map((row) => {
-    const { id, enabled, rule, comment } = row
+    const { id, enabled, rule } = row
     const target = rule.server ? String(rule.server) : '—'
     const action = actionOf(rule)
     return {
       id, enabled, item: row, searchText: JSON.stringify(rule),
-      cells: [matchSummary(rule), action, rule.tag ? `${target} · ${rule.tag}` : target, comment],
+      cells: [matchSummary(rule), action, rule.tag ? `${target} · ${rule.tag}` : target],
     }
   })
   const without = deleting ? rows.filter((row) => row.id !== deleting.id) : []
@@ -122,8 +122,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
           columns={[
             { title: '匹配条件', style: 'font-mono text-[13px]', render: matchCell },
             { title: '动作', width: 'w-28 @2xl:w-36', style: 'font-mono text-[13px]' },
-            { title: '服务器', width: 'w-24 @2xl:w-40', style: 'font-mono text-[13px]' },
-            { title: '注释', width: 'w-0 overflow-hidden px-0 @2xl:w-36 @2xl:px-2', style: 'px-0 text-muted-foreground @2xl:pl-2 @2xl:pr-4' },
+            { title: '服务器', width: 'w-24 @2xl:w-40', style: 'pr-4 font-mono text-[13px]' },
           ]}
           selected={selected}
           search={search}
@@ -135,7 +134,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
             // An unselected insert must precede the built-in FakeIP catch-all.
             const index = at >= 0 ? at + 1 : builtin[0]?.index ?? rows.length
             const rule = kind === 'logical' ? { type: 'logical', mode: 'and', rules: [] } : {}
-            setEditor({ index, row: { id: 'new', rule, comment: '', enabled: true }, insert: true })
+            setEditor({ index, row: { id: 'new', rule, enabled: true }, insert: true })
           }}
           onCopy={(source) => {
             const row = { ...source, id: 'copy', builtin: undefined, rule: { ...source.rule } }
@@ -161,7 +160,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
           {editDialog}
         </DnsRuleDefaults>
       ) : editDialog}
-      <DeleteSectionDialog kind="DNS 规则" name={deleting ? deleting.comment || `${actionOf(deleting.rule)} · ${matchSummary(deleting.rule)}` : ''}
+      <DeleteSectionDialog kind="DNS 规则" name={deleting ? `${actionOf(deleting.rule)} · ${matchSummary(deleting.rule)}` : ''}
         users={blocked ? [blocked] : []} open={!!deleting} pending={save.isPending}
         onDelete={() => apply(without, '已删除 DNS 规则')} onOpenChange={(open) => !open && setDeleting(null)} />
     </section>

@@ -9,10 +9,10 @@ export function TlsConnection(props: ClientFieldsProps) {
       {row('curve_preferences', 'text', undefined, '曲线')}
       {row('kernel_tx', 'switch')}
       {row('kernel_rx', 'switch')}
-      {row('fragment', fragmentModes)}
+      {row('fragment', { '': '默认', ...fragmentModes })}
       {row('fragment_fallback_delay')}
       {row('spoof')}
-      {row('spoof_method', spoofMethods)}
+      {row('spoof_method', { '': '默认', ...spoofMethods })}
     </FieldSection>
   )
 }

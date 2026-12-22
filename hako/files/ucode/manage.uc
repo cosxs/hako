@@ -162,9 +162,7 @@ function main() {
     siteText = data.content;
     const next = parse(siteText);
     for (let key in keys(next))
-      if (!(key in [ 'log', 'inbounds', 'experimental', 'route', 'services' ])) die('设备设置不包含 ' + key);
-    for (let key in keys(next.route ?? {}))
-      if (key != 'auto_detect_interface') die('设备路由只支持 auto_detect_interface');
+      if (!(key in [ 'log', 'inbounds', 'experimental', 'services' ])) die('设备设置不包含 ' + key);
     for (let key in keys(next.experimental ?? {}))
       if (!(key in [ 'clash_api', 'cache_file' ])) die('设备不管理 ' + key);
     check_clash_controller(next.experimental?.clash_api?.external_controller);

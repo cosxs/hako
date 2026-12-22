@@ -74,6 +74,7 @@ export type ConfigValues = {
   }
   outbound: Outbound
   route: NativeObject & {
+    auto_detect_interface?: boolean; default_interface?: string; default_mark?: number | string
     final?: string; find_process?: boolean; find_neighbor?: boolean; dhcp_lease_files?: Listable<string>
     default_http_client?: string; default_domain_resolver?: Resolver
   }

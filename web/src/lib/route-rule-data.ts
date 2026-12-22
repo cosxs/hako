@@ -8,7 +8,7 @@ type RouteDefaults = { rules: RouteItem[] }
 export async function loadRouteDefaults(): Promise<RouteDefaults> {
   const { items } = await call<{ items: RouteItem[] }>('luci.hako', 'route_rule_defaults')
   if (!items?.length) throw new Error('无法读取 Hako 默认模板')
-  for (const { marker } of fixedRouteRules) {
+  for (const marker of fixedRouteRules) {
     if (items.filter(item => item.extra.builtin === marker).length !== 1)
       throw new Error('默认模板的内置路由规则标记缺失或重复')
   }
@@ -18,7 +18,7 @@ export async function loadRouteDefaults(): Promise<RouteDefaults> {
 // Imported rules with the same content remain editable without a template marker.
 export function splitRouteRules(profile: Profile) {
   const all = routeRules(profile)
-  const builtin = fixedRouteRules.flatMap(({ marker }) => all.filter(item => item.extra.builtin === marker))
+  const builtin = fixedRouteRules.flatMap(marker => all.filter(item => item.extra.builtin === marker))
   const custom = all.filter(item => !fixedRouteRule(item))
   return { builtin, custom }
 }

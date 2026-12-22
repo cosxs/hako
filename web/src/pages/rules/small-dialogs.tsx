@@ -39,7 +39,7 @@ export function DeleteRuleDialog({
   })
 
   const text = section ? ruleText(section) : null
-  const action = section ? [routeAction(section), routeActionTarget(profile, section)].filter(Boolean).join(' · ') : ''
+  const action = section ? [routeAction(section), routeActionTarget(section)].filter(Boolean).join(' · ') : ''
   return (
     <AlertDialog open={!!section} onOpenChange={onOpenChange}>
       <AlertDialogContent>

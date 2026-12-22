@@ -1,8 +1,9 @@
 import { DnsRcodeInput } from '@/components/dns-rcode-input'
 import { StackedField } from '@/components/fields'
 import { ListInput } from '@/components/list-input'
+import { MacAddressPicker } from '@/components/mac-address-picker'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { CONDITIONS, conditionValues, ruleSets, validValues, type ConditionChoices } from '@/lib/conditions'
 import { label, type Profile } from '@/lib/policy'
@@ -50,20 +51,13 @@ export function ConditionFields({
         </Select>
       </StackedField>
       {condition.kind !== 'flag' && condition.kind !== 'map' && (
-        <StackedField label={condition.label} htmlFor={valueId}>
+        <StackedField label="值" htmlFor={valueId}>
           {condition.kind === 'rcode' ? (
             <DnsRcodeInput id={valueId} value={value[0] ?? ''} invalid={invalid} onChange={(next) => onValueChange([next])} />
+          ) : condition.kind === 'mac' ? (
+            <MacAddressPicker id={valueId} value={value} invalid={invalid} onChange={onValueChange} />
           ) : condition.kind === 'set' || condition.kind === 'multiselect' ? (
-            <Select multiple items={choices} value={value} onValueChange={onValueChange}>
-              <SelectTrigger id={valueId} aria-invalid={invalid} className="w-full font-mono text-[13px]">
-                <SelectValue className="min-w-0 truncate">{(values: string[]) => values.map((name) => choices[name] ?? name).join(', ')}</SelectValue>
-              </SelectTrigger>
-              <SelectContent className="max-h-80">
-                {Object.entries(choices).map(([name, text]) => (
-                  <SelectItem key={name} value={name} className="font-mono text-[13px]">{text}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <MultiSelect id={valueId} items={choices} value={value} invalid={invalid} onChange={onValueChange} />
           ) : condition.kind === 'choice' ? (
             <Select items={choices} value={value[0] ?? ''} onValueChange={(next) => next && onValueChange([next])}>
               <SelectTrigger id={valueId} aria-invalid={invalid} className="w-full font-mono text-[13px]">
@@ -75,8 +69,6 @@ export function ConditionFields({
                 ))}
               </SelectContent>
             </Select>
-          ) : condition.kind === 'text' ? (
-            <Input id={valueId} className="font-mono text-[13px]" value={value[0] ?? ''} aria-invalid={invalid} onChange={(event) => onValueChange([event.target.value])} />
           ) : (
             <ListInput
               id={valueId}

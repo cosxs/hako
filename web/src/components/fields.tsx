@@ -32,15 +32,15 @@ export function FieldPair({ children }: { children: ReactNode }) {
   )
 }
 
-export function FieldRow({ label, htmlFor, children, wide }: { label: string; htmlFor?: string; children: ReactNode; wide?: boolean }) {
+export function FieldRow({ label, htmlFor, children, wide, responsive }: { label: string; htmlFor?: string; children: ReactNode; wide?: boolean; responsive?: boolean }) {
   return (
-    <Field orientation="horizontal" className="items-center gap-4 py-2.5 has-[>[data-slot=field-content]]:items-center">
-      <FieldContent className="min-w-0 gap-0.5">
+    <Field orientation="horizontal" className={cn('items-center gap-4 py-2.5 has-[>[data-slot=field-content]]:items-center', responsive && '@container flex-wrap gap-y-1.5')}>
+      <FieldContent className={cn('min-w-0 gap-0.5', responsive && '@max-[27rem]:basis-full')}>
         <FieldLabel htmlFor={htmlFor} className="font-normal">
           {label}
         </FieldLabel>
       </FieldContent>
-      <div className={cn('shrink-0', wide ? 'w-2/3' : 'w-[56%]')}>{children}</div>
+      <div className={cn('shrink-0', wide ? 'w-2/3' : 'w-[56%]', responsive && '@max-[27rem]:w-full')}>{children}</div>
     </Field>
   )
 }
@@ -93,7 +93,7 @@ export function SingBoxDocs({ page }: { page: string }) {
   )
 }
 
-type TextInputProps = Pick<ComponentProps<'input'>, 'inputMode' | 'autoComplete' | 'spellCheck' | 'required'>
+type TextInputProps = Pick<ComponentProps<'input'>, 'inputMode' | 'autoComplete' | 'spellCheck' | 'required' | 'disabled'>
 
 export function TextInput({
   id,
@@ -203,7 +203,7 @@ export function OptionField({
               onChange={(event) => onChange(event.target.value)}
             />
           ) : choices ? (
-            <ChoiceSelect id={id} items={choices} value={value} invalid={invalid} clearLabel={clearLabel} onChange={onChange} />
+            <ChoiceSelect id={id} items={choices} value={value} invalid={invalid} disabled={inputProps?.disabled} clearLabel={clearLabel} onChange={onChange} />
           ) : unit ? (
             <UnitInput id={id} unit={unit} numeric={inputType === 'number'} value={value} invalid={invalid} onChange={onChange} />
           ) : (

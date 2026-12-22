@@ -5,26 +5,54 @@ import { z } from 'zod'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { DomainResolverDialog } from '@/components/dial-fields'
-import { FieldRow, FieldSection, SingBoxDocs, SwitchRow } from '@/components/fields'
-import { ListField } from '@/components/list-input'
+import { FieldPair, FieldRow, FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { FieldsDialogRow } from '@/components/fields-dialog'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { resolverErrors } from '@/lib/dial'
+import { domainResolverChoices } from '@/lib/dns-choices'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { label, type Profile } from '@/lib/policy'
-import { domainResolvers, httpClients, outboundChoices, routeValues, saveRoute, type RouteValues } from '@/lib/rules'
+import type { Profile } from '@/lib/policy'
+import {
+  routeAdvancedErrors, routeHttpClientChoices, routeValues, saveRoute,
+  type RouteAdvancedValues, type RouteValues,
+} from '@/lib/rules'
 import { OutboundSelect } from '@/pages/rules/outbound-select'
 
-const validLeaseRow = (row: string) => row.split(/[\s,]+/).every((file) => !file || file.startsWith('/'))
+function AdvancedRouteFields({ value, onChange, errors }: {
+  value: RouteAdvancedValues
+  onChange: (next: RouteAdvancedValues) => void
+  errors?: Record<string, string>
+}) {
+  const row = (key: keyof RouteAdvancedValues, label: string) => (
+    <OptionField
+      id={`route-${key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())}`}
+      label={label}
+      value={value[key]}
+      itemLabel="文件"
+      inputProps={{ disabled: key === 'defaultInterface' && value.autoDetectInterface, autoComplete: 'off', spellCheck: false }}
+      invalid={!!errors?.[key]}
+      error={errors?.[key]}
+      onChange={(next) => onChange({ ...value, [key]: next })}
+    />
+  )
 
-// the route of the profile besides its rules and rule sets, as sing-box has
-// it: where what matches no rule goes, and what the router needs to route.
-// Saved together, as the settings page is
+  return (
+    <FieldSection title="路由" action={<SingBoxDocs page="route" />}>
+      <FieldPair>{row('autoDetectInterface', 'auto_detect_interface')}{row('defaultInterface', 'default_interface')}</FieldPair>
+      <FieldPair>{row('findProcess', 'find_process')}{row('findNeighbor', 'find_neighbor')}</FieldPair>
+      <FieldPair>{row('defaultMark', 'default_mark')}{row('leaseFiles', 'dhcp_lease_files')}</FieldPair>
+    </FieldSection>
+  )
+}
+
 export function RouteSettings({ profile }: { profile: Profile }) {
   const values = routeValues(profile)
-  // a form of the route read, again once it is saved
-  return <RouteForm key={profile.revision} profile={profile} values={values} />
+  return (
+    <div className="grid w-full max-w-[1120px] gap-6 xl:grid-cols-2">
+      <RouteForm key={profile.revision} profile={profile} values={values} />
+    </div>
+  )
 }
 
 function RouteForm({ profile, values }: { profile: Profile; values: RouteValues }) {
@@ -39,28 +67,23 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
     onError: (error: Error) => toast.error(`保存失败：${error.message}`),
   })
 
-  // the empty choice is sing-box's own: the first http client, when there is one
-  const clients: Record<string, string> = Object.fromEntries([
-    ['', httpClients(profile).length ? '第一个 HTTP 客户端' : '未定义 HTTP 客户端'],
-    ...httpClients(profile).map((client) => [label(client), label(client)]),
-  ])
-  const resolvers: Record<string, string> = Object.fromEntries(domainResolvers(profile).map((server) => [label(server), label(server)]))
+  const clients = routeHttpClientChoices(profile)
+  const resolvers = domainResolverChoices(profile)
 
+  const { final, httpClient, domainResolver, resolverFields, ...advanced } = values
   const form = useForm({
-    defaultValues: values,
+    defaultValues: { final, httpClient, domainResolver, resolverFields, advanced },
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z.object({
         final: z.string(),
-        findProcess: z.boolean(),
-        findNeighbor: z.boolean(),
-        leaseFiles: z.array(z.string()).refine((rows) => rows.every(validLeaseRow)),
+        advanced: z.custom<RouteAdvancedValues>().refine((value) => !Object.keys(routeAdvancedErrors(value)).length),
         httpClient: z.string(),
         domainResolver: z.string(),
         resolverFields: z.custom<RouteValues['resolverFields']>().refine((value) => !!value && !Object.keys(resolverErrors(value)).length),
       }),
     },
-    onSubmit: ({ value }) => save.mutate(value),
+    onSubmit: ({ value: { advanced, ...basic } }) => save.mutate({ ...basic, ...advanced }),
   })
 
   const invalid = (meta: { isTouched: boolean; isValid: boolean }) => meta.isTouched && !meta.isValid
@@ -68,7 +91,7 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
   return (
     <form
       noValidate
-      className="flex w-full max-w-[720px] flex-col gap-6"
+      className="flex w-full min-w-0 max-w-xl flex-col gap-6"
       onSubmit={(event) => {
         event.preventDefault()
         form.handleSubmit()
@@ -77,10 +100,11 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
       <FieldSection title="路由" action={<SingBoxDocs page="route" />}>
         <form.Field name="final">
           {(field) => (
-            <FieldRow label="final" htmlFor="route-final" wide>
+            <FieldRow label="final" htmlFor="route-final" responsive>
               <OutboundSelect
                 id="route-final"
-                choices={outboundChoices(profile, values.final, 'final')}
+                profile={profile}
+                target="final"
                 value={field.state.value}
                 invalid={invalid(field.state.meta)}
                 onChange={field.handleChange}
@@ -88,50 +112,23 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
             </FieldRow>
           )}
         </form.Field>
-        <form.Field name="findProcess">
-          {(field) => <SwitchRow id="route-find-process" label="find_process" checked={field.state.value} onCheckedChange={field.handleChange} />}
-        </form.Field>
-        <form.Field name="findNeighbor">
-          {(field) => <SwitchRow id="route-find-neighbor" label="find_neighbor" checked={field.state.value} onCheckedChange={field.handleChange} />}
-        </form.Field>
-        <form.Field name="leaseFiles">
-          {(field) => (
-            <ListField
-              id="route-lease-files"
-              label="dhcp_lease_files"
-              itemLabel="文件"
-              value={field.state.value}
-              invalid={(row) => invalid(field.state.meta) && !validLeaseRow(row)}
-              onChange={field.handleChange}
-              onBlur={field.handleBlur}
-            />
-          )}
-        </form.Field>
         <form.Field name="httpClient">
           {(field) => (
-            <FieldRow label="default_http_client" htmlFor="route-http-client" wide>
-              <Select
-                items={clients}
-                value={field.state.value in clients ? field.state.value : ''}
-                onValueChange={(next) => field.handleChange(String(next ?? ''))}
-              >
-                <SelectTrigger id="route-http-client" className="w-full bg-background data-placeholder:text-foreground">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(clients).map(([value, text]) => (
-                    <SelectItem key={value} value={value}>
-                      {text}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <FieldRow label="default_http_client" htmlFor="route-http-client" responsive>
+              <ChoiceSelect
+                id="route-http-client"
+                items={clients.items}
+                disabled={clients.disabled}
+                placeholder={field.state.value || clients.placeholder}
+                value={Object.hasOwn(clients.items, field.state.value) ? field.state.value : ''}
+                onChange={field.handleChange}
+              />
             </FieldRow>
           )}
         </form.Field>
         <form.Field name="domainResolver">
           {(field) => (
-            <FieldRow label="default_domain_resolver" htmlFor="route-domain-resolver" wide>
+            <FieldRow label="default_domain_resolver" htmlFor="route-domain-resolver" responsive>
               <div className="flex min-w-0 items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <ChoiceSelect id="route-domain-resolver" items={resolvers} value={field.state.value} onChange={field.handleChange} />
@@ -145,6 +142,21 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
                 )}
               </div>
             </FieldRow>
+          )}
+        </form.Field>
+        <form.Field name="advanced">
+          {(field) => (
+            <FieldsDialogRow
+              id="route-advanced"
+              compact
+              label="高级配置"
+              value={field.state.value}
+              onChange={field.handleChange}
+              invalid={invalid(field.state.meta)}
+              validate={routeAdvancedErrors}
+            >
+              {(fields) => <AdvancedRouteFields {...fields} />}
+            </FieldsDialogRow>
           )}
         </form.Field>
       </FieldSection>

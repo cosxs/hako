@@ -9,12 +9,11 @@ export type DnsRow = {
   builtin?: string
   rule: DnsRule
   enabled: boolean
-  comment: string
 }
 export type BuiltinDnsRow = { row: DnsRow; index: number }
 
 function dnsRow({ id, value, extra }: Item<'dns_rule'>): DnsRow {
-  return { id, rule: value, builtin: extra.builtin, enabled: extra.enabled, comment: extra.comment ?? '' }
+  return { id, rule: value, builtin: extra.builtin, enabled: extra.enabled }
 }
 
 export function readDnsRows(profile: Profile) {
@@ -53,19 +52,16 @@ export function writeDnsRows(profile: Profile, next: DnsRow[]) {
   const keep = new Set(next.map(row => row.id))
   const edits: Edit[] = old.filter(row => !keep.has(row.id)).map(deleteItem)
   const current = old.filter(row => keep.has(row.id)).map(row => row.id)
-  const ids = next.map(({ id, rule, comment, enabled }) => {
+  const ids = next.map(({ id, rule, enabled }) => {
     const original = previous.get(id)
     if (!original) {
       const fresh = newId('dns_rule')
-      edits.push(addItem('dns_rule', rule, { enabled, comment: comment.trim() }, fresh))
+      edits.push(addItem('dns_rule', rule, { enabled }, fresh))
       current.push(fresh)
       return fresh
     }
-    const extra = {
-      ...(enabled !== original.extra.enabled && { enabled }),
-      ...(comment !== (original.extra.comment ?? '') && { comment: comment.trim() }),
-    }
-    if (rule !== original.value || Object.keys(extra).length) edits.push(patchItem(original, rule, extra))
+    const extra = enabled !== original.extra.enabled ? { enabled } : undefined
+    if (rule !== original.value || extra) edits.push(patchItem(original, rule, extra))
     return id
   })
   if (ids.some((id, i) => id !== current[i])) edits.push({ action: 'order', kind: 'dns_rule', ids })

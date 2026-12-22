@@ -44,10 +44,3 @@ export function headlessRulesError(rules: MatchRule[] | null) {
     if (error) return `第 ${index + 1} 条规则：${error}`
   }
 }
-
-export function headlessSummary(raw: unknown) {
-  const rules = readHeadlessRules(raw)
-  if (!rules) return '无头规则格式错误'
-  if (!rules.length) return '暂无无头规则'
-  return `${rules.length} 条规则 · ${rules.map(headlessMatches.matchSummary).join(' ｜ ')}`
-}

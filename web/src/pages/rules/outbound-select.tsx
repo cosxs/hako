@@ -1,25 +1,43 @@
+import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
-import type { ChoiceGroup } from '@/lib/rules'
+import { groupStateQuery } from '@/lib/groups'
+import type { Profile } from '@/lib/policy'
+import { implicitFinalLabel, outboundChoices } from '@/lib/rules'
 
 // the outbound of a rule: DIRECT first, then the nodes, then policy groups
 export function OutboundSelect({
   id,
-  choices,
+  profile,
+  target,
   value,
   invalid,
   onChange,
 }: {
   id: string
-  choices: ChoiceGroup[]
+  profile: Profile
+  target: 'final' | 'route' | 'bypass'
   value: string
   invalid?: boolean
   onChange: (value: string) => void
 }) {
-  const items = Object.fromEntries(choices.flatMap((group) => group.items))
+  const subscribed = profile.outbounds.some(item => item.extra.enabled && item.extra.policy_path)
+  const { data: state } = useQuery(groupStateQuery(subscribed ? profile.name : ''))
+  const { choices, items } = useMemo(() => {
+    const choices = outboundChoices(profile, state, target === 'bypass')
+    return { choices, items: Object.fromEntries(choices.flatMap(group => group.items)) }
+  }, [profile, state, target])
+  const placeholder = value || (target === 'final' ? implicitFinalLabel(profile, state) : undefined)
   return (
-    <Select items={items} value={value in items ? value : null} onValueChange={(next) => onChange(String(next ?? ''))}>
+    <Select
+      items={items}
+      disabled={!choices.length}
+      value={Object.hasOwn(items, value) ? value : null}
+      onValueChange={(next) => { if (next != null) onChange(next) }}
+    >
       <SelectTrigger id={id} aria-invalid={invalid} className="w-full bg-background">
-        <SelectValue />
+        <SelectValue className="min-w-0 truncate" placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent className="max-h-80">
         {choices.map((group, index) => (

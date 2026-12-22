@@ -8,7 +8,7 @@ const ROOT = getenv('HAKO_ROOT') || '/etc/hako';
 const TEMPLATES = getenv('HAKO_TEMPLATE_DIR') || '/usr/share/hako/template';
 const DEVICE_FILE = ROOT + '/sing-box.json';
 const PROFILES = ROOT + '/profiles';
-const EXTRA = [ 'hidden', 'builtin', 'comment', 'policy_path', 'include_other_group',
+const EXTRA = [ 'policy_path', 'include_other_group',
   'include_all_proxies', 'policy_regex_filter', 'update_interval', 'user_agent',
   'external_policy_name_prefix', 'last_update', 'last_error' ];
 const GROUPS = [ 'selector', 'urltest' ];
@@ -76,11 +76,11 @@ function identity(kind, value, counts) {
 }
 
 function extension_keys(kind) {
-  const fields = [ 'builtin', 'comment', 'hidden' ];
+  const fields = [ 'builtin', 'hidden' ];
   if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'http_client', 'rule_set', 'service' ])
     push(fields, 'enabled');
   if (kind == 'outbound') push(fields, ...EXTRA);
-  return uniq(fields);
+  return fields;
 }
 
 function extensions(uci, owner) {
@@ -181,17 +181,11 @@ function template_items(doc, device) {
     dns_rule: [ 'service_binding', 'fakeip' ],
     route_rule: [ 'sniff', 'hijack_dns', 'mode_direct', 'mode_global' ]
   };
-  const comments = {
-    dns_rule: [ '拒绝服务绑定地址提示', '公网地址查询返回 FakeIP' ],
-    route_rule: [ '', '', '', '', '国内域名直连', '国内 IP 直连' ]
-  };
   const pos = { dns_rule: 0, route_rule: 0 };
   for (let item in items) {
     const v = item.value, k = item.kind;
-    if (k in [ 'dns_rule', 'route_rule' ]) {
-      const i = pos[k]++;
-      item.extra = { builtin: marks[k][i], comment: comments[k][i] };
-    }
+    if (k in [ 'dns_rule', 'route_rule' ] && pos[k] < length(marks[k]))
+      item.extra.builtin = marks[k][pos[k]++];
     if (k == 'outbound') {
       item.id = lc(v.tag);
       if (item.id in [ 'direct', 'global' ]) item.extra.hidden = '1';

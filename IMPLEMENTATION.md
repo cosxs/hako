@@ -9,7 +9,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 - **未实现**：计划要做，还没有做。
 - **不做**：有意不支持，原因写在说明里。
 
-所有已提供的 sing-box 配置表单使用带版本号的原生 JSON 读写接口，启停、注释和订阅等 Hako 扩展保存在 UCI。表格记录表单可编辑的功能。原始 JSON 可以包含更多内核支持的字段。生成器在运行副本上展开订阅和设备设置，完整的存储及覆盖规则见 [配置文件管理](README.md#配置文件)。
+所有已提供的 sing-box 配置表单使用带版本号的原生 JSON 读写接口，启停和订阅等 Hako 扩展保存在 UCI。表格记录表单可编辑的功能。原始 JSON 可以包含更多内核支持的字段。生成器在运行副本上展开订阅和设备设置，完整的存储及覆盖规则见 [配置文件管理](README.md#配置文件)。
 
 ## 1. sing-box 配置
 
@@ -84,15 +84,16 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `final`、`find_process`、`find_neighbor`、`dhcp_lease_files`、`default_http_client` | 已实现 | 规则 › 设置。模板默认选择 `Final`，选择「第一个出站」时省略 `final`。`find_process` 和 `find_neighbor` 默认关闭。 |
-| `default_domain_resolver` | 已实现 | 模板默认选择 `local`。服务器下拉框旁的「配置…」复用拨号字段中的 `domain_resolver` 表单。仅选服务器时输出标签，设置附加参数时输出对象。 |
-| `auto_detect_interface` | 已实现 | 读取本机 JSON 的设置，未指定时开启，无独立表单控件。 |
-| `default_mark` | 已实现 | 原生 JSON 中的值由用户指定。添加 TProxy 不会生成此字段。 |
-| `default_interface`、`default_network_strategy` 等多网卡策略 | 不做 | 设计文档里不列出 |
-| 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作、出站和注释。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新建自定义规则默认排在模式规则之后、尚未改动的国内直连规则之前。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
-| 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑，同一字段的多个值在同一行编辑。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。暂未提供路由 `preferred_by`、Wi-Fi 和移动平台专用条件。 |
+| `final`、`default_http_client` | 已实现 | 路由规则 › 设置。模板默认选择内置 `DIRECT`。`final` 只列出具体的出站标签，包括订阅节点和 `Global`。导入配置省略该项时显示当前出站，主动选择后才写入标签。模板通过标签明确选择 `HTTP Client`。导入时未指定客户端则显示当前客户端，已失效的引用显示原名。 |
+| `default_domain_resolver` | 已实现 | 模板默认选择 `local`。复用拨号字段的 DNS 候选项和配置弹窗，允许选择配置了 `detour` 的服务器。仅选服务器时输出标签，设置附加参数时输出对象。 |
+| `auto_detect_interface`、`default_interface` | 已实现 | 高级配置。按配置文件保存，模板开启自动检测。开启时禁用手动接口输入，保留原值。 |
+| `default_mark` | 已实现 | 高级配置。默认留空，支持十进制或十六进制的 32 位无符号整数。 |
+| `find_process`、`find_neighbor`、`dhcp_lease_files` | 已实现 | 高级配置。两个开关默认关闭。租约文件默认留空，一行一个绝对路径，保留路径中的空格和逗号。 |
+| `default_network_strategy` 等多网卡策略 | 不做 | 表单不展示，保留原生配置。 |
+| 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作和出站。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新增普通规则和逻辑规则均置于自定义列表首位，内置规则顺序不变。`rule_set` 在值列标明来源地址或目标地址。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
+| 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑，同一字段的多个值在同一行编辑。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。`protocol`、`inbound` 支持多选，入站列表包含配置的标签和运行时生成的 DNS 入站。`clash_mode` 从已有模式中单选。`source_mac_address` 与 TUN 共用 MAC 地址选择器。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。暂未提供路由 `preferred_by`、Wi-Fi 和移动平台专用条件。 |
 | 路由规则：逻辑规则 `and` / `or` | 已实现 | 与 DNS 共用子规则编辑器。普通子规则可组合多个匹配字段，逻辑子规则可逐层嵌套，每层可反向匹配。动作由最外层规则设置。子规则按原生数组递归编辑，保存前检查嵌套的规则集及 DNS 服务器引用。 |
-| 路由动作 | 已实现 | 普通规则和逻辑规则共用独立的 `action` 选择框。选择 `route` 时必须指定出站，`bypass` 可不指定。两者与 `route-options` 共用地址、端口、网络、UDP、TLS 参数。`route-options` 至少需要一项生效的参数。 |
+| 路由动作 | 已实现 | 普通规则和逻辑规则共用独立的 `action` 选择框。`route` 和 `bypass` 与 `route.final` 共用出站选择器，列出直连、本地节点、带前缀的订阅节点及包括 `Global` 在内的策略组。`route` 必选出站，`bypass` 可选「不指定」。两者在 `outbound` 下方通过 `route_options` 打开配置弹窗。选择 `route-options` 动作时，直接在 `action` 下方展示同一组字段。默认显示 `network_strategy` 为 `default`、`tls_fragment` 为空、`tls_spoof_method` 为 `wrong-sequence`。仅当 `tls_fragment` 为 `segment` 时显示 `tls_fragment_fallback_delay`，填写 `tls_spoof` 后才能选择方法。`route-options` 至少需要一项生效的参数。 |
 | `reject`、`hijack-dns`、`sniff` | 已实现 | 拒绝方式支持 `default`、`drop` 和 `reply`，`drop` 时隐藏并清除 `no_drop`。DNS 劫持无附加参数。协议探测支持多选 `sniffer` 和设置 `timeout`。 |
 | `resolve` | 已实现 | 默认按 DNS 规则解析，也可指定 `server`。复用解析器的六个选项。基线 1.15.0-beta.3 不支持 `route_only`。 |
 
@@ -102,14 +103,14 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| `tag`、`type`、`format`、`url`、`path`、`rules`、`update_interval`、`http_client` | 已实现 | 远程和本地规则集的 `format` 默认自动识别。按 `.json` 或 `.srs` 识别，其他文件需要手选。远程规则集的更新间隔按小时输入，默认 24，支持小数。保存时自动添加 `h`。 |
+| `tag`、`type`、`format`、`url`、`path`、`rules`、`update_interval`、`http_client` | 已实现 | 列表展示名称、类型、格式、值。值列显示远程 URL、本地路径或内联规则的顶层条数。删除时检查路由、DNS 和入站引用。远程和本地规则集的 `format` 默认自动识别。按 `.json` 或 `.srs` 识别，其他文件需要手选。远程规则集的更新间隔按小时输入，默认 24，支持小数。保存时自动添加 `h`。远程规则集的 `http_client` 直接选中继承的路由默认客户端。只有单独指定时才保存引用，清空后恢复继承。 |
 | `initial_path` | 已实现 | 远程规则集可设置或清空初始文件路径。 |
 | 内联无头规则 | 已实现 | 与 DNS 和路由规则共用子规则编辑器，提供 16 个匹配字段、反向匹配和多层 AND / OR 分组。读取单条对象或数组，保存为原生规则数组。内联规则不包含动作、出站和规则集引用。 |
 | 国内域名 `geosite-cn` 和国内 IP `geoip-cn` | 已实现 | SagerNet 远程二进制规则集，CI 分别更新随包附带的 `initial_path` 文件，sing-box 按 `24h` 间隔更新。按域名和真实 IP 分别匹配直连，TUN 地址排除只使用 IP 规则集。 |
 
 ### 1.10 HTTP 客户端 [`http_clients`](https://sing-box.sagernet.org/zh/configuration/shared/http-client/)
 
-**部分实现。** 内核设置 › HTTP 客户端可以增删改，最后一个客户端不能删除。新配置预置一个 `HTTP Client`，显式设置 `version` 为 `2`，路由默认使用第一项。
+**部分实现。** 内核设置 › HTTP 客户端可以增删改，最后一个客户端不能删除。新配置预置一个 `HTTP Client`，显式设置 `version` 为 `2`，`route.default_http_client` 指向 `HTTP Client`。
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
@@ -158,7 +159,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 配置文件（多份配置） | 已实现 | 配置文件页新建、切换、删除、重命名、导出、导入 |
 | 日志 | 已实现 | 按天轮转和自动清理；运行日志页设置自动清理和保留天数，查看当天的插件日志和内核日志 |
 | 测速设置 | 已实现 | 插件设置页 |
-| 配置迁移 | 已实现 | `migrate.uc` 迁移旧 UCI 格式，`native-migrate.uc` 迁移至原生 JSON 和存储版本 10。 |
+| 配置迁移 | 已实现 | `migrate.uc` 迁移旧 UCI 格式，`native-migrate.uc` 迁移至原生 JSON 和存储版本 11。 |
 | 回归测试与 CI | 已实现 | `tests/run.sh` 覆盖原生配置编辑、生成器和迁移。CI 运行前端原生读写测试后构建并打包 |
 | 分享链接导入、订阅格式转换（Clash、分享链接、base64） | 不做 | M1 不做 |
 

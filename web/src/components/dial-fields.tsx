@@ -69,7 +69,7 @@ export function ResolverRows({ nested, ...props }: FieldsProps & { nested?: bool
 
 export function DomainResolverDialog(props: Omit<FieldsProps, 'errors'> & { id: string }) {
   return (
-    <FieldsDialog {...props} label="default_domain_resolver" validate={resolverErrors}>
+    <FieldsDialog {...props} compact label="default_domain_resolver" validate={resolverErrors}>
       {(fields) => (
         <FieldSection title="default_domain_resolver" action={<SingBoxDocs page="shared/dial" />}>
           <ResolverRows {...fields} />

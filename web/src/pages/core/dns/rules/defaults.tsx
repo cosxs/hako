@@ -20,7 +20,7 @@ export function DnsRuleDefaults({ profile, builtin, defaults, count, pending, on
     <BuiltinRulesDialog
       kind="dns"
       builtin={builtin.map((item) => ({
-        id: item.row.id, enabled: item.row.enabled, comment: item.row.comment,
+        id: item.row.id, enabled: item.row.enabled,
         summary: matchSummary(item.row.rule), action: actionOf(item.row.rule), target: String(item.row.rule.server ?? ''),
         onEdit: () => onEdit(item),
       }))}

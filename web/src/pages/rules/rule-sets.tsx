@@ -19,26 +19,24 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import { type SetItem, deleteRuleSet, RULE_SET_TYPES, ruleSetFormat, ruleSets, ruleSetSource, ruleSetType, ruleSetUsers } from '@/lib/rule-sets'
-import { deviceQuery, type Inbound } from '@/lib/takeover'
+import { type SetItem, deleteRuleSet, RULE_SET_TYPES, ruleSetFormat, ruleSetMatches, ruleSets, ruleSetSource, ruleSetType, ruleSetUsers } from '@/lib/rule-sets'
+import { deviceQuery } from '@/lib/takeover'
 import { RuleSetDialog } from '@/pages/rules/rule-set-dialog'
 
 // the rule sets of the profile, which rules name by their tags: selected by
 // a click, opened by a double click. One a rule or anything else uses is not
 // deleted
 export function RuleSetList({ profile, search }: { profile: Profile | undefined; search: string }) {
-  const inboundsResult = useQuery(deviceQuery)
-  const inbounds = inboundsResult.data?.items ?? []
   const [selected, setSelected] = useState<string | null>(null)
   const [opened, setOpened] = useState<{ section: SetItem | null } | null>(null)
   const [deleting, setDeleting] = useState<SetItem | null>(null)
 
   const sets = profile ? ruleSets(profile) : []
   const query = search.trim().toLowerCase()
-  const shown = sets.filter((set) => !query || [label(set), ruleSetSource(set)].some((part) => part.toLowerCase().includes(query)))
-  const selectedSet = sets.find((set) => set.id === selected) ?? null
+  const shown = sets.filter((set) => ruleSetMatches(set, query))
+  const selectedSet = shown.find((set) => set.id === selected) ?? null
   const open = (set: SetItem) => setOpened({ section: set })
-  const ready = !!profile && inboundsResult.isSuccess
+  const ready = !!profile
 
   const keyDown = (event: KeyboardEvent, set: SetItem) => {
     if (event.key === 'Enter') {
@@ -52,21 +50,20 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
 
   return (
     <div className="flex flex-col overflow-hidden rounded-xl border shadow-xs">
-      <Table className="min-w-[760px] table-fixed select-none">
+      <Table aria-label="规则集" className="min-w-[600px] table-fixed select-none">
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-48 pl-4">名称</TableHead>
             <TableHead className="w-20">类型</TableHead>
             <TableHead className="w-20">格式</TableHead>
-            <TableHead>地址、路径或匹配条件</TableHead>
-            <TableHead className="w-20 pr-4 text-right">引用</TableHead>
+            <TableHead className="pr-4">值</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {!ready
             ? Array.from({ length: 3 }, (_, index) => (
                 <TableRow key={index} className="hover:bg-transparent">
-                  <TableCell colSpan={5} className="px-4">
+                  <TableCell colSpan={4} className="px-4">
                     <Skeleton className="h-5 w-full" />
                   </TableCell>
                 </TableRow>
@@ -87,16 +84,15 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
                     <TableCell className="truncate pl-4 font-mono text-[13px]">{label(set)}</TableCell>
                     <TableCell>{RULE_SET_TYPES[ruleSetType(set)]}</TableCell>
                     <TableCell className="font-mono text-[13px]">{ruleSetFormat(set)}</TableCell>
-                    <TableCell className="truncate font-mono text-[13px]" title={source}>
+                    <TableCell className="truncate pr-4 font-mono text-[13px]" title={source}>
                       {source}
                     </TableCell>
-                    <TableCell className="pr-4 text-right tabular-nums">{ruleSetUsers(profile, inbounds, set).length}</TableCell>
                   </TableRow>
                 )
               })}
           {ready && !shown.length && (
             <TableRow className="hover:bg-transparent">
-              <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
+              <TableCell colSpan={4} className="h-24 text-center text-muted-foreground">
                 {query ? '没有匹配的规则集' : '还没有规则集'}
               </TableCell>
             </TableRow>
@@ -117,7 +113,6 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
       {profile && (
         <DeleteRuleSetDialog
           profile={profile}
-          inbounds={inbounds}
           section={deleting}
           onOpenChange={(open) => {
             if (open) return
@@ -133,16 +128,15 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
 // a rule set deleted; one still used is not, and the dialog says where
 function DeleteRuleSetDialog({
   profile,
-  inbounds,
   section,
   onOpenChange,
 }: {
   profile: Profile
-  inbounds: Inbound[]
   section: SetItem | null
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
+  const inbounds = useQuery({ ...deviceQuery, enabled: !!section })
   const mutation = useMutation({
     mutationFn: (target: SetItem) => untilApplied(() => deleteRuleSet(profile, target)),
     onSuccess: ({ effect }, target) => {
@@ -153,9 +147,14 @@ function DeleteRuleSetDialog({
     onError: (error: Error, target) => toast.error(`无法删除规则集 ${label(target)}：${error.message}`),
   })
 
-  const users = section ? ruleSetUsers(profile, inbounds, section) : []
+  const users = section ? ruleSetUsers(profile, inbounds.data?.items ?? [], section) : []
   const blocked = users.length > 0
+  const canDelete = !blocked && inbounds.isSuccess && !inbounds.isFetching
   const name = section ? label(section) : ''
+  let message = '正在检查引用…'
+  if (blocked) message = '下面这些仍在使用它，请先改掉。'
+  else if (inbounds.isError) message = '无法检查入站引用，请稍后重试。'
+  else if (canDelete) message = '这一步不能撤销。'
 
   return (
     <AlertDialog open={!!section} onOpenChange={onOpenChange}>
@@ -163,7 +162,7 @@ function DeleteRuleSetDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{blocked ? `不能删除规则集「${name}」` : `删除规则集「${name}」？`}</AlertDialogTitle>
           <AlertDialogDescription render={<div />} className="flex flex-col gap-2">
-            <p>{blocked ? '下面这些仍在使用它，请先改掉。' : '这一步不能撤销。'}</p>
+            <p>{message}</p>
             {blocked && (
               <ul className="list-disc pl-5 break-all text-foreground">
                 {users.map((text) => (
@@ -174,8 +173,8 @@ function DeleteRuleSetDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{blocked ? '知道了' : '取消'}</AlertDialogCancel>
-          {!blocked && (
+          <AlertDialogCancel>{blocked || inbounds.isError ? '知道了' : '取消'}</AlertDialogCancel>
+          {canDelete && (
             <AlertDialogAction variant="destructive" disabled={mutation.isPending} onClick={() => section && mutation.mutate(section)}>
               {mutation.isPending && <Spinner />}
               删除

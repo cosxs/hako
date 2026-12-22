@@ -4,13 +4,11 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
-import { FieldRow, FieldSection, SwitchRow } from '@/components/fields'
+import { FieldSection, OptionField } from '@/components/fields'
 import { ConditionList } from '@/components/rules/condition-list'
 import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { dnsConfigServerChoices } from '@/lib/dns-choices'
 import { effectToast, untilApplied } from '@/lib/hako'
@@ -56,7 +54,6 @@ export function RuleDialog({
         mode: z.enum(['and', 'or']),
         invert: z.boolean(),
         action: z.custom<RouteActionValues>().refine((value) => !Object.keys(routeActionErrors(value)).length),
-        comment: z.string(),
         conditions: z.array(z.record(z.string(), z.unknown())).min(logical ? 1 : 0),
       }),
     },
@@ -86,20 +83,8 @@ export function RuleDialog({
                   <FieldSection title="规则">
                     <form.Field name="mode">
                       {(field) => (
-                        <FieldRow label="运算符" htmlFor="rule-mode">
-                          <Select items={MODES} value={field.state.value} onValueChange={(next) => field.handleChange(next as RouteRuleValues['mode'])}>
-                            <SelectTrigger id="rule-mode" className="w-full bg-background font-mono text-[13px]">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {Object.entries(MODES).map(([value, text]) => (
-                                <SelectItem key={value} value={value} className="font-mono text-[13px]">
-                                  {text}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </FieldRow>
+                        <OptionField id="rule-mode" label="mode" choices={MODES} value={field.state.value}
+                          invalid={false} onChange={(mode) => field.handleChange(mode as RouteRuleValues['mode'])} />
                       )}
                     </form.Field>
                   </FieldSection>
@@ -122,17 +107,8 @@ export function RuleDialog({
 
                 <FieldSection title="选项">
                   <form.Field name="invert">
-                    {(field) => <SwitchRow id="rule-invert" label="反向匹配" checked={field.state.value} onCheckedChange={field.handleChange} />}
-                  </form.Field>
-                </FieldSection>
-
-                <FieldSection title="杂项">
-                  <form.Field name="comment">
-                    {(field) => (
-                      <FieldRow label="注释" htmlFor="rule-comment">
-                        <Input id="rule-comment" className="bg-background" value={field.state.value} onChange={(event) => field.handleChange(event.target.value)} />
-                      </FieldRow>
-                    )}
+                    {(field) => <OptionField id="rule-invert" label="invert" value={field.state.value}
+                      invalid={false} onChange={(value) => field.handleChange(value === true)} />}
                   </form.Field>
                 </FieldSection>
               </div>

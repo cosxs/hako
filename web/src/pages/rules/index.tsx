@@ -12,7 +12,7 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import { profileQuery } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { loadRouteDefaults, replaceRouteRules, routeDefaultsProblem, splitRouteRules } from '@/lib/route-rule-data'
-import { type RouteItem, fixedRouteRule, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
+import { type RouteItem, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
 import { cn } from '@/lib/utils'
 import { RouteSettings } from '@/pages/rules/route-settings'
 import { RuleDialog } from '@/pages/rules/rule-dialog'
@@ -100,10 +100,10 @@ export function RulesPage() {
 
   const rows = ordered.map((section) => {
     const text = ruleText(section)
-    const target = routeActionTarget(profile!, section)
+    const target = routeActionTarget(section)
     return {
       id: section.id, item: section, enabled: section.extra.enabled,
-      cells: [text.type, text.value, routeAction(section), target || '—', String(section.extra.comment ?? '')],
+      cells: [text.type, text.value, routeAction(section), target || '—'],
     }
   })
 
@@ -156,8 +156,7 @@ export function RulesPage() {
             { title: '类型', width: 'w-32 @3xl:w-40', style: 'font-mono text-[13px]' },
             { title: '值', style: 'font-mono text-[13px]' },
             { title: '动作', width: 'w-30 @3xl:w-36', style: 'font-mono text-[13px]' },
-            { title: '出站 / 服务器', width: 'w-28 @3xl:w-36' },
-            { title: '注释', width: 'hidden w-36 @3xl:table-cell', style: 'hidden pr-4 text-muted-foreground @3xl:table-cell' },
+            { title: '出站 / 服务器', width: 'w-28 @3xl:w-48', style: 'pr-4' },
           ]}
           loading={!profile || defaults.isPending}
           busy={busy}
@@ -177,11 +176,10 @@ export function RulesPage() {
           kind="route"
           builtin={builtin.map((section) => {
             const { type, value } = ruleText(section)
-            const fixed = fixedRouteRule(section)
             return {
-              id: section.id, enabled: section.extra.enabled, comment: String(section.extra.comment || fixed?.comment || ''),
+              id: section.id, enabled: section.extra.enabled,
               summary: type, parameter: value, action: routeAction(section),
-              target: routeActionTarget(profile, section),
+              target: routeActionTarget(section),
             }
           })}
           count={routeRules(profile).length}

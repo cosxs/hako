@@ -15,7 +15,8 @@
 
 - 默认 A、AAAA 查询直接返回 FakeIP，连接时还原域名。无需为 IP 分流提前查询真实地址。
 - HTTPS、SVCB 查询返回 `NOTIMP`，避免客户端使用记录中的地址提示。PTR、TXT、MX 等未命中规则的查询由第一台 DNS 服务器 `local` 处理。
-- 规则模式下，匹配国内域名或国内真实 IP 的连接走 `Direct`，其余交给 `Final`。直连和代理节点地址按需使用 `local` 解析。新配置的 `Proxy` 组初始仅含 `Direct`，使用代理前需添加并选用节点。
+- 规则模式下，国内域名和国内真实 IP 走直连，未命中规则的连接也默认直连（`route.final` 为 `DIRECT`）。直连和代理节点地址按需使用 `local` 解析。
+- 新建配置只包含内置出站 `DIRECT` 和 `Global`，全局模式初始只有直连可选。要让未命中规则的连接走代理，请先添加节点或创建策略组，再到「路由规则 → 设置」中将 `final` 指向它。
 
 ## 接管
 
@@ -29,9 +30,9 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `/etc/config/hako` | 插件设置、接管权限、配置索引、订阅关系、隐藏和启停状态、规则备注 |
-| `/etc/hako/sing-box.json` | 全部配置共用的入站、日志、Clash API、sing-box API、缓存与出口接口检测 |
-| `/etc/hako/profiles/<id>.json` | sing-box 原生配置，保留导入文件中的本机同名字段 |
+| `/etc/config/hako` | 插件设置、接管权限、配置索引、订阅关系、隐藏和启停状态 |
+| `/etc/hako/sing-box.json` | 全部配置共用的入站、日志、Clash API、sing-box API 和缓存 |
+| `/etc/hako/profiles/<id>.json` | sing-box 原生配置，包含各自的出口接口设置，保留导入文件中的本机同名字段 |
 | `/etc/hako/subscriptions/<id>/<group-id>.json` | 各策略组的订阅缓存 |
 | `/var/run/hako/config.json` | 合并并通过检查的运行副本，重载时重建 |
 
@@ -40,6 +41,8 @@
 升级到存储版本 9 时，Hako 先在 `/etc/hako/backup-v8/` 备份旧 UCI，再迁移各份配置。以升级时当前配置的日志和 API 设置为本机设置。首次安装使用 [默认配置](hako/files/template/default.json) 和 [本机模板](hako/files/template/sing-box.json)。
 
 存储版本 10 移除 TProxy 自动接管和旧防火墙设置。版本 9 的 UCI 和本机 JSON 备份在 `/etc/hako/backup-v9/`。已启用或改过参数的旧 TProxy、Mixed 保留为自定义入站。**之前使用 TProxy 自动接管的设备，升级前请先切换到 TUN，或准备好自己的转发规则。**
+
+存储版本 11 将 `route.auto_detect_interface` 移到各份配置。升级时只为缺少此字段的本地配置补上原本机设置，保留显式值和远程原文。版本 10 的 UCI 和受影响的 JSON 备份在 `/etc/hako/backup-v10/`。新建配置默认开启自动检测，导入配置沿用原文。
 
 ## 安装
 

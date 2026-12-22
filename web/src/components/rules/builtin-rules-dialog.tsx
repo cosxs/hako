@@ -17,7 +17,6 @@ type BuiltinRow = {
   parameter?: string
   action: string
   target: string
-  comment: string
   onEdit?: () => void
 }
 
@@ -52,31 +51,26 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
                   <TableHead className="pl-4">匹配条件</TableHead>
                   {route && <TableHead className="w-20 @2xl:w-36">参数</TableHead>}
                   <TableHead className={route ? 'w-30 @2xl:w-36' : 'w-30'}>动作</TableHead>
-                  <TableHead className={route ? 'w-20 @2xl:w-32' : 'w-20 @2xl:w-24'}>{route ? '出站' : '服务器'}</TableHead>
-                  <TableHead className={route ? 'w-24 @2xl:w-40' : 'hidden w-48 @2xl:table-cell'}>注释</TableHead>
+                  <TableHead className={route ? 'w-24 pr-4 @2xl:w-40' : 'w-20 @2xl:w-32'}>{route ? '出站' : '服务器'}</TableHead>
                   {!route && <TableHead className="w-16 text-center">操作</TableHead>}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {!builtin.length && (
-                  <TableRow><TableCell colSpan={5} className="h-20 text-center text-muted-foreground">
+                  <TableRow><TableCell colSpan={4} className="h-20 text-center text-muted-foreground">
                     {count == null ? `无法读取当前${name}` : `暂无${title}`}
                   </TableCell></TableRow>
                 )}
-                {builtin.map(({ id, summary, parameter, action, target, comment, enabled, onEdit }) => (
+                {builtin.map(({ id, summary, parameter, action, target, enabled, onEdit }) => (
                   <TableRow key={id} className={enabled ? undefined : 'text-muted-foreground'}>
-                    <TableCell className="pl-4">
-                      <div title={summary} className="truncate font-mono text-[13px]">{summary}</div>
-                      {!route && comment && <div className="mt-1 truncate text-xs text-muted-foreground @2xl:hidden">{comment}</div>}
-                    </TableCell>
+                    <TableCell title={summary} className="truncate pl-4 font-mono text-[13px]">{summary}</TableCell>
                     {route && <TableCell title={parameter} className="truncate font-mono text-[13px]">{parameter || '—'}</TableCell>}
                     <TableCell className="font-mono text-[13px]">{action}</TableCell>
-                    <TableCell title={target} className="truncate font-mono text-[13px]">{target || '—'}</TableCell>
-                    <TableCell title={comment} className={route ? 'truncate py-3.5 pr-4 text-muted-foreground' : 'hidden truncate text-muted-foreground @2xl:table-cell'}>{comment}</TableCell>
+                    <TableCell title={target} className="truncate py-3.5 pr-4 font-mono text-[13px]">{target || '—'}</TableCell>
                     {!route && (
                       <TableCell className="text-center">
                         <Button type="button" variant="ghost" size="icon-sm" disabled={pending}
-                          aria-label={`编辑${title} ${comment || summary}`} onClick={onEdit}>
+                          aria-label={`编辑${title} ${summary}`} onClick={onEdit}>
                           <PencilIcon className="text-muted-foreground" />
                         </Button>
                       </TableCell>

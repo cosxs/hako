@@ -96,7 +96,7 @@ function patch_native(kind, value, patch, unset) {
         key in extension_keys(kind) ||
         (key == 'enabled' && !(kind in [ 'ntp', 'cache_file' ])) ||
         (kind == 'dns' && key in [ 'rules', 'servers' ]) ||
-        (kind == 'route' && key in [ 'rules', 'rule_set', 'auto_detect_interface' ]))
+        (kind == 'route' && key in [ 'rules', 'rule_set' ]))
       die('无效的原生配置字段');
   }
   const next = { ...value, ...patch };
@@ -113,8 +113,7 @@ function patch_extra(item, changes) {
   const group = item.kind == 'outbound' && item.value.type in GROUPS;
   for (let key, v in changes) {
     if (!(key in extension_keys(item.kind)) ||
-        !(key == 'enabled' || (key == 'comment' && item.kind in RULES) ||
-          (group && !(key in [ 'builtin', 'last_error', 'last_update' ]))))
+        !(key == 'enabled' || (group && !(key in [ 'builtin', 'last_error', 'last_update' ]))))
       die('无效的扩展字段');
     if (key in [ 'enabled', 'hidden', 'include_all_proxies' ]) {
       if (type(v) != 'bool') die('开关值必须为布尔值');
@@ -439,7 +438,12 @@ function change_profile(uci, name, doc, site, data) {
       }
     }
     if (old) items[at] = next;
-    else push(items, next);
+    else if (kind == 'route_rule') {
+      // New rules take priority over existing custom rules, never over the built-ins.
+      let pos = 0;
+      while (pos < length(items) && (items[pos].kind != kind || items[pos].extra.builtin)) pos++;
+      splice(items, pos, 0, next);
+    } else push(items, next);
   }
   const source = filter(items, (item) => item.kind in PROFILE);
   const local = filter(items, (item) => !(item.kind in PROFILE));

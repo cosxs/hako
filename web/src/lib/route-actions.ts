@@ -64,28 +64,23 @@ export function usesRouteOptions(action: RouteAction) {
   return action === 'route' || action === 'route-options' || action === 'bypass'
 }
 
+export function routeOptionDisabled(value: ClientOptions, key: string) {
+  if (key === 'tls_fragment_fallback_delay') return value.tls_fragment !== 'segment'
+  if (key === 'tls_spoof_method') return !String(value.tls_spoof ?? '').trim()
+  return false
+}
+
 function activeFields(value: RouteActionValues) {
   return fields[value.action].filter((key) => {
     if (key === 'no_drop') return value.method !== 'drop'
-    if (key === 'tls_fragment_fallback_delay') return value.tls_fragment === 'segment'
-    if (key === 'tls_spoof_method') return !!String(value.tls_spoof ?? '').trim()
-    return true
+    return !routeOptionDisabled(value, key)
   })
 }
 
-export function routeActionErrors(value: RouteActionValues): OptionErrors {
-  if (!Object.hasOwn(fields, value.action)) return { action: '请选择支持的路由动作' }
-  if (value.action === 'resolve') return resolverErrors(value)
+// Validate individual fields independently of the outer action and outbound.
+export function routeParameterErrors(value: RouteActionValues): OptionErrors {
   const errors: OptionErrors = {}
-  if (value.action === 'route' && !value.outbound) errors.outbound = '请选择出站'
-  if (value.action === 'reject' && value.method && !['default', 'drop', 'reply'].includes(value.method)) {
-    errors.method = '请选择拒绝方式'
-  }
-  if (value.action === 'sniff' && value.sniffer?.some((name) => !PROTOCOLS.includes(name))) {
-    errors.sniffer = '请选择支持的探测器'
-  }
-  const keys = activeFields(value)
-  for (const key of keys) {
+  for (const key of activeFields(value)) {
     const text = String(value[key] ?? '').trim()
     if (!text) continue
     if (key === 'override_port' && (!/^\d+$/.test(text) || Number(text) < 1 || Number(text) > 65535)) {
@@ -95,7 +90,21 @@ export function routeActionErrors(value: RouteActionValues): OptionErrors {
       errors[key] = '请填写带单位的时间，如 300ms 或 5s'
     }
   }
-  if (value.action === 'route-options' && !keys.some((key) => {
+  return errors
+}
+
+export function routeActionErrors(value: RouteActionValues): OptionErrors {
+  if (!Object.hasOwn(fields, value.action)) return { action: '请选择支持的路由动作' }
+  if (value.action === 'resolve') return resolverErrors(value)
+  const errors = routeParameterErrors(value)
+  if (value.action === 'route' && !value.outbound) errors.outbound = '请选择出站'
+  if (value.action === 'reject' && value.method && !['default', 'drop', 'reply'].includes(value.method)) {
+    errors.method = '请选择拒绝方式'
+  }
+  if (value.action === 'sniff' && value.sniffer?.some((name) => !PROTOCOLS.includes(name))) {
+    errors.sniffer = '请选择支持的探测器'
+  }
+  if (value.action === 'route-options' && !activeFields(value).some((key) => {
     const raw = value[key]
     if (typeof raw === 'boolean') return raw
     const text = String(raw ?? '').trim()

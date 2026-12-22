@@ -26,11 +26,15 @@ export function activeDnsServers(profile: Profile) {
   return dnsServers(profile).filter(s => s.value.type === 'fakeip' || Object.hasOwn(DNS_TYPES, s.value.type))
 }
 
+export function domainResolverChoices(profile: Profile, exclude?: Item | null) {
+  const resolvers = activeDnsServers(profile).filter(s => s !== exclude && s.value.type !== 'fakeip')
+  return Object.fromEntries(resolvers.map(s => [label(s), label(s)]))
+}
+
 export function dialChoices(profile: Profile, exclude?: Item | null) {
   const outbounds = profile.outbounds.filter(s => s !== exclude && s.value.type !== 'direct' && s.id !== 'global' && s.extra.enabled)
-  const resolvers = activeDnsServers(profile).filter(s => s !== exclude && s.value.type !== 'fakeip')
   return {
     outbounds: Object.fromEntries(outbounds.map(s => [label(s), label(s)])),
-    resolvers: Object.fromEntries(resolvers.map(s => [label(s), label(s)])),
+    resolvers: domainResolverChoices(profile, exclude),
   }
 }

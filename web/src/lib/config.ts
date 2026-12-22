@@ -5,7 +5,6 @@ type Extra = {
   enabled: boolean
   hidden?: boolean
   builtin?: string
-  comment?: string
   include_all_proxies?: boolean
   include_other_group?: string[]
   policy_path?: string

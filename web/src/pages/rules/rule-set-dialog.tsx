@@ -13,7 +13,7 @@ import { validHours } from '@/lib/duration'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { headlessMatches, headlessRulesError } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
-import { httpClients } from '@/lib/rules'
+import { routeHttpClientChoices } from '@/lib/rules'
 import {
   inferRuleSetFormat,
   RULE_SET_FORMATS,
@@ -34,10 +34,7 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
   const others = ruleSets(profile)
     .filter((set) => set !== section)
     .map(label)
-  const clients: Record<string, string> = Object.fromEntries([
-    ['', '默认 HTTP 客户端'],
-    ...httpClients(profile).map((client) => [label(client), label(client)]),
-  ])
+  const clients = routeHttpClientChoices(profile)
 
   const mutation = useMutation({
     mutationFn: (values: RuleSetValues) => untilApplied(() => saveRuleSet(profile, section, values)),
@@ -100,7 +97,9 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
   const option = (name: Exclude<keyof RuleSetValues, 'rules'>, choices?: Record<string, string>) => (
     <form.Field key={name} name={name}>
       {(field) => (
-        <OptionField id={`rule-set-${name}`} label={name} width={width} choices={choices} value={field.state.value}
+        <OptionField id={`rule-set-${name}`} label={name} width={width} choices={choices}
+          value={name === 'http_client' ? field.state.value || clients.inherited : field.state.value}
+          clearLabel={name === 'http_client' && field.state.value ? '清空 http_client' : undefined}
           unit={name === 'update_interval' ? '小时' : undefined}
           inputType={name === 'update_interval' ? 'number' : undefined}
           invalid={invalid(field.state.meta)} error={field.state.meta.errors[0]?.message}
@@ -137,7 +136,7 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
                 <>
                   {option('url')}
                   {option('initial_path')}
-                  {option('http_client', clients)}
+                  {option('http_client', clients.items)}
                   {option('update_interval')}
                 </>
               )}

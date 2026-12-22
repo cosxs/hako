@@ -3,7 +3,6 @@ import { durationField, validMinutes } from '@/lib/duration'
 import type { GroupState } from '@/lib/groups'
 import { findOutbound } from '@/lib/outbounds'
 import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
-import { outboundText } from '@/lib/rules'
 import { DEFAULT_TEST_URL } from '@/lib/settings'
 
 const testDefaults = { interval: '3', tolerance: '50', idle_timeout: '30' }
@@ -141,11 +140,9 @@ export function defaultChoices(profile: Profile, state: GroupState | undefined, 
   const result: Record<string, string> = { '': '第一个成员' }
   const filter = pattern(value.policy_regex_filter)
   const sources = new Map(Object.values(state?.nodes ?? {}).flat().map((node) => [node.tag, node.name]))
-  const add = (ref: string, dynamic = true, original?: string) => {
-    const item = findOutbound(profile, ref)
-    const name = item ? label(item) : ref
+  const add = (name: string, dynamic = true, original?: string) => {
     if (dynamic && !filter?.test(original ?? sources.get(name) ?? name)) return
-    result[name] = outboundText(profile, ref)
+    result[name] = name
   }
   for (const ref of value.outbounds) add(ref, false)
   for (const ref of value.include_other_group) {

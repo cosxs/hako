@@ -2,12 +2,13 @@ import { dnsMapError } from '@/lib/address-conditions'
 import { isObject, type ClientOptions } from '@/lib/client-fields'
 import { conditionKeys, conditionText, ruleSets, type ConditionOptions } from '@/lib/conditions'
 import { addItem, applyEdits, deleteItem, editItem, first, itemsOf, list, setExtra, singletonEdit, type Item } from '@/lib/config'
-import { activeDnsServers, dnsConfigServerChoices } from '@/lib/dns-choices'
-import { findOutbound } from '@/lib/outbounds'
+import { dnsConfigServerChoices } from '@/lib/dns-choices'
+import type { GroupState } from '@/lib/groups'
 import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
 import { routeAction, routeActionErrors, routeActionOptions, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
 import { childrenOf, routeMatches, subruleError } from '@/lib/rule-matches'
 import { ruleTree } from '@/lib/rule-references'
+import { routingMarkError } from '@/lib/socket'
 import type { ConfigValues } from '@/sing-box/config'
 
 export type RuleKind = 'standard' | 'logical'
@@ -21,15 +22,10 @@ export function routeRules(profile: Profile) {
   return itemsOf(profile, 'route_rule')
 }
 
-export const fixedRouteRules = [
-  { marker: 'sniff', comment: '协议探测' },
-  { marker: 'hijack_dns', comment: 'DNS 劫持' },
-  { marker: 'mode_direct', comment: '直接连接' },
-  { marker: 'mode_global', comment: '全局代理' },
-]
+export const fixedRouteRules = ['sniff', 'hijack_dns', 'mode_direct', 'mode_global']
 
 export function fixedRouteRule(item: RouteItem) {
-  return fixedRouteRules.find(rule => rule.marker === item.extra.builtin)
+  return fixedRouteRules.includes(item.extra.builtin ?? '')
 }
 
 function requireEditableRule(item: RouteItem) {
@@ -37,42 +33,50 @@ function requireEditableRule(item: RouteItem) {
 }
 
 export function ruleText({ value }: RouteItem) {
-  if (value.type !== 'logical') return conditionText(value)
+  if (value.type !== 'logical') return conditionText(value, true)
   const mode = value.mode === 'or' ? 'or' : 'and'
-  const parts = childrenOf(value).map(child => '(' + routeMatches.matchSummary(child) + ')')
+  const parts = childrenOf(value).map(child => '(' + routeMatches.matchSummary(child, true) + ')')
   return { type: (value.invert ? 'not ' : '') + mode, value: parts.join(mode === 'or' ? ' OR ' : ' AND ') }
 }
 
-function outboundLabel(item: OutboundItem) {
-  const tag = label(item)
-  return item.value.type === 'direct' && item.extra.hidden && tag === 'Direct' ? 'DIRECT' : tag
+type ChoiceGroup = { title: string; items: [string, string][] }
+
+// The generator skips disabled outbounds and groups still waiting for their first subscription.
+function activeOutbound(item: OutboundItem, state?: GroupState) {
+  return item.extra.enabled && (!item.extra.policy_path || !state || Object.hasOwn(state.members, item.id))
 }
 
-export function outboundText(profile: Profile, choice: string) {
-  const item = findOutbound(profile, choice)
-  return item ? outboundLabel(item) : choice
+// This is a placeholder only. Selecting the same tag explicitly must still write route.final.
+export function implicitFinalLabel(profile: Profile, state?: GroupState) {
+  const first = profile.outbounds.find(item => activeOutbound(item, state))?.value
+  return first ? first.tag || first.type : '直连（未配置出站）'
 }
 
-export type ChoiceGroup = { title: string; items: [string, string][] }
-
-export function outboundChoices(profile: Profile, current: string, target: 'rule' | 'final' | 'bypass' = 'rule'): ChoiceGroup[] {
-  const outbounds = profile.outbounds.filter(item => item.value.type !== 'shadowtls')
-  const named = (items: OutboundItem[]) => items.map((item): [string, string] => [label(item), outboundLabel(item)])
-  const groups: ChoiceGroup[] = [
-    { title: '', items: named(outbounds.filter(s => !isGroup(s) && s.extra.hidden)) },
-    { title: '节点', items: named(outbounds.filter(s => !isGroup(s) && !s.extra.hidden && s.extra.enabled)) },
-    { title: '策略组', items: named(outbounds.filter(s => isGroup(s) && s.id !== 'global' && s.extra.enabled)) },
-  ]
-  if (current && !groups.some(group => group.items.some(([value]) => value === current)))
-    groups[0].items.unshift([current, outboundText(profile, current)])
-  if (target === 'final') groups[0].items.unshift(['', '第一个出站'])
-  if (target === 'bypass') groups[0].items.unshift(['', '不指定'])
-  return groups.filter(group => group.items.length)
+export function outboundChoices(profile: Profile, state?: GroupState, allowEmpty = false): ChoiceGroup[] {
+  const builtin: ChoiceGroup = { title: '', items: [] }
+  const nodes: ChoiceGroup = { title: '节点', items: [] }
+  const groups: ChoiceGroup = { title: '策略组', items: [] }
+  if (allowEmpty) builtin.items.push(['', '不指定'])
+  for (const item of profile.outbounds) {
+    const { tag, type } = item.value
+    if (!tag || type === 'shadowtls' || !activeOutbound(item, state)) continue
+    if (isGroup(item)) groups.items.push([tag, tag])
+    else if (item.extra.hidden) builtin.items.push([tag, tag])
+    else nodes.items.push([tag, tag])
+  }
+  // Subscription references use the final tag, including the configured prefix.
+  for (const source of Object.values(state?.nodes ?? {}))
+    for (const { tag } of source) nodes.items.push([tag, tag])
+  return [builtin, nodes, groups].filter(group => group.items.length)
 }
 
-export function routeActionTarget(profile: Profile, item: RouteItem) {
+export function initialRuleOutbound(profile: Profile) {
+  return outboundChoices(profile)[0]?.items[0]?.[0] ?? ''
+}
+
+export function routeActionTarget(item: RouteItem) {
   const action = routeAction(item)
-  if (action === 'route' || action === 'bypass') return outboundText(profile, item.value.outbound ?? '')
+  if (action === 'route' || action === 'bypass') return item.value.outbound ?? ''
   return action === 'resolve' ? item.value.server || '按 DNS 规则' : ''
 }
 
@@ -81,17 +85,15 @@ export type RouteRuleValues = {
   conditions: ConditionOptions[]
   invert: boolean
   action: RouteActionValues
-  comment: string
 }
 
 export function ruleValues(profile: Profile, item: RouteItem | null): RouteRuleValues {
   const v = item?.value
-  const outbound = v ? v.outbound ?? '' : outboundChoices(profile, '')[0]?.items[0]?.[0] ?? ''
+  const outbound = v ? v.outbound ?? '' : initialRuleOutbound(profile)
   return {
     mode: v?.mode === 'or' ? 'or' : 'and',
     invert: !!v?.invert,
     action: routeActionValues(item, outbound),
-    comment: item?.extra.comment ?? '',
     conditions: !v ? [] : v.type === 'logical' ? childrenOf(v) : routeMatches.matchRows(v),
   }
 }
@@ -132,13 +134,11 @@ export function saveRule(profile: Profile, item: RouteItem | null, kind: RuleKin
   const error = Object.values(routeActionErrors(values.action))[0]
   if (error) throw new Error(error)
   const next = ruleOptions(kind, values)
-  const comment = values.comment.trim()
   if (item) {
     const previous = ruleValues(profile, item)
-    return applyEdits(profile, editItem(item, ruleOptions(kind, previous), next,
-      comment === previous.comment ? undefined : { comment }))
+    return applyEdits(profile, editItem(item, ruleOptions(kind, previous), next))
   }
-  return applyEdits(profile, addItem('route_rule', next, { comment }))
+  return applyEdits(profile, addItem('route_rule', next))
 }
 
 export function deleteRule(profile: Profile, item: RouteItem) {
@@ -159,11 +159,27 @@ export function reorderRules(profile: Profile, custom: RouteItem[], ids: string[
   return applyEdits(profile, { action: 'order', kind: 'route_rule', ids })
 }
 
-export type RouteValues = {
-  final: string
+export type RouteAdvancedValues = {
+  autoDetectInterface: boolean
+  defaultInterface: string
+  defaultMark: string
   findProcess: boolean
   findNeighbor: boolean
   leaseFiles: string[]
+}
+
+export function routeAdvancedErrors(values: RouteAdvancedValues) {
+  const errors: Record<string, string> = {}
+  const markError = routingMarkError(values.defaultMark)
+  if (markError) errors.defaultMark = markError
+  if (values.leaseFiles.some(row => row.trim() && !row.trim().startsWith('/'))) {
+    errors.leaseFiles = '请每行填写一个绝对路径'
+  }
+  return errors
+}
+
+export type RouteValues = RouteAdvancedValues & {
+  final: string
   httpClient: string
   domainResolver: string
   resolverFields: ClientOptions
@@ -175,6 +191,9 @@ export function routeValues(profile: Profile): RouteValues {
   const { server, ...resolverFields } = isObject(resolver) ? resolver : { server: resolver }
   return {
     final: v?.final ?? '',
+    autoDetectInterface: v?.auto_detect_interface ?? false,
+    defaultInterface: v?.default_interface ?? '',
+    defaultMark: String(v?.default_mark ?? ''),
     findProcess: !!v?.find_process,
     findNeighbor: !!v?.find_neighbor,
     leaseFiles: list(v?.dhcp_lease_files),
@@ -189,9 +208,13 @@ function routeOptions(v: RouteValues): ConfigValues['route'] {
   if (!resolver.disable_cache) delete resolver.disable_cache
   if (!resolver.disable_optimistic_cache) delete resolver.disable_optimistic_cache
   if (typeof resolver.timeout === 'string' && !resolver.timeout.trim()) delete resolver.timeout
-  const files = v.leaseFiles.flatMap(row => row.split(/[\s,]+/)).filter(Boolean)
+  const files = v.leaseFiles.map(row => row.trim()).filter(Boolean)
+  const mark = v.defaultMark.trim()
   return {
     final: v.final || undefined,
+    auto_detect_interface: v.autoDetectInterface,
+    default_interface: v.defaultInterface.trim() || undefined,
+    default_mark: /^\d+$/.test(mark) ? Number(mark) : mark || undefined,
     find_process: v.findProcess || undefined,
     find_neighbor: v.findNeighbor || undefined,
     dhcp_lease_files: files.length ? files : undefined,
@@ -205,10 +228,13 @@ export function saveRoute(profile: Profile, values: RouteValues) {
   return applyEdits(profile, singletonEdit(profile, 'route', routeOptions(routeValues(profile)), routeOptions(values)))
 }
 
-export function httpClients(profile: Profile) {
-  return itemsOf(profile, 'http_client')
-}
-
-export function domainResolvers(profile: Profile) {
-  return activeDnsServers(profile).filter(s => s.value.type !== 'fakeip' && !s.value.detour)
+export function routeHttpClientChoices(profile: Profile) {
+  const clients = itemsOf(profile, 'http_client').filter(client => client.extra.enabled)
+  const tags = clients.flatMap(({ value }) => value.tag ? [value.tag] : [])
+  return {
+    items: Object.fromEntries(tags.map(tag => [tag, tag])),
+    inherited: first(profile, 'route')?.value.default_http_client || clients[0]?.value.tag || '',
+    disabled: !tags.length,
+    placeholder: clients.length ? clients[0].value.tag || '未命名 HTTP 客户端' : '未定义 HTTP 客户端',
+  }
 }

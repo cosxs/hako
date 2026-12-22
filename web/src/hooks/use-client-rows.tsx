@@ -10,16 +10,20 @@ export type ClientFieldsProps = {
   errors?: OptionErrors
 }
 
-export function choices(...items: string[]) {
-  return Object.fromEntries([['', '默认'], ...items.map((item) => [item, item])])
+export function namedChoices(...items: string[]) {
+  return Object.fromEntries(items.map((item) => [item, item]))
 }
 
-export const fragmentModes = choices('segment', 'disorder', 'record')
-export const spoofMethods = choices('wrong-sequence', 'wrong-checksum', 'wrong-ack', 'wrong-md5', 'wrong-timestamp')
+export function choices(...items: string[]) {
+  return { '': '默认', ...namedChoices(...items) }
+}
+
+export const fragmentModes = namedChoices('segment', 'disorder', 'record')
+export const spoofMethods = namedChoices('wrong-sequence', 'wrong-checksum', 'wrong-ack', 'wrong-md5', 'wrong-timestamp')
 
 type Control = 'text' | 'switch' | 'requiredSwitch' | 'lines' | 'number' | 'mbps' | Choices
 
-export function useClientRows({ value, onChange, errors }: ClientFieldsProps) {
+export function useClientRows({ value, onChange, errors }: ClientFieldsProps, width?: string) {
   const id = useId()
   return function row(key: string, control: Control = 'text', parent?: string, itemLabel?: string) {
     const path = parent ? `${parent}.${key}` : key
@@ -42,7 +46,7 @@ export function useClientRows({ value, onChange, errors }: ClientFieldsProps) {
       <OptionField
         id={`${id}-${path}`}
         label={key}
-        width={key === 'certificate_public_key_sha256' ? 'w-full @min-[34rem]:w-1/2' : undefined}
+        width={key === 'certificate_public_key_sha256' ? 'w-full @min-[34rem]:w-1/2' : width}
         value={current}
         switchDisabled={control === 'requiredSwitch'}
         itemLabel={itemLabel}

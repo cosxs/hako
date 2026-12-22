@@ -1,13 +1,15 @@
 import { addressSummary, DNS_SERVER_MAPS, validAddress } from '@/lib/address-conditions'
 import { itemsOf, list } from '@/lib/config'
 import { parseRcode } from '@/lib/dns-rcode'
+import { macList } from '@/lib/mac-addresses'
 import { label, type Profile } from '@/lib/policy'
 import { PROTOCOLS } from '@/lib/route-actions'
+import type { Inbound } from '@/lib/takeover'
 
 type Condition = {
   // what the value is called in a dialog; a flag has none
   label: string
-  kind: 'list' | 'flag' | 'choice' | 'multiselect' | 'set' | 'text' | 'lines' | 'map' | 'rcode'
+  kind: 'list' | 'flag' | 'choice' | 'multiselect' | 'set' | 'mac' | 'lines' | 'map' | 'rcode'
   choices?: string[]
   suggestions?: string[]
   valid?: (value: string) => boolean
@@ -56,22 +58,22 @@ export const CONDITIONS: Record<string, Condition> = {
   ip_is_private: { label: '', kind: 'flag' },
   source_ip_cidr: { label: '地址段', kind: 'list', valid: isCidr },
   source_ip_is_private: { label: '', kind: 'flag' },
-  source_mac_address: { label: 'MAC', kind: 'list', valid: isMacAddress },
+  source_mac_address: { label: 'MAC 地址', kind: 'mac', valid: isMacAddress },
   source_hostname: { label: '设备名', kind: 'list' },
   port: { label: '端口', kind: 'list', valid: isPort },
   port_range: { label: '端口范围', kind: 'list', valid: isRange },
   source_port: { label: '端口', kind: 'list', valid: isPort },
   source_port_range: { label: '端口范围', kind: 'list', valid: isRange },
   network: { label: '网络', kind: 'multiselect', choices: ['tcp', 'udp', 'icmp'] },
-  protocol: { label: '协议', kind: 'list', valid: (value) => PROTOCOLS.includes(value) },
+  protocol: { label: '协议', kind: 'multiselect', choices: PROTOCOLS },
   // SSH client names are free-form and can contain spaces.
   client: { label: '客户端', kind: 'lines', suggestions: ['chromium', 'safari', 'firefox', 'quic-go', 'unknown'] },
   ip_version: { label: '版本', kind: 'choice', choices: ['4', '6'] },
   interface_address: { label: '接口', kind: 'map' },
   default_interface_address: { label: '地址段', kind: 'list', valid: validAddress },
-  inbound: { label: '入站', kind: 'list' },
+  inbound: { label: '入站', kind: 'multiselect' },
   auth_user: { label: '用户', kind: 'list' },
-  clash_mode: { label: '模式', kind: 'text' },
+  clash_mode: { label: '模式', kind: 'choice' },
   // References are sing-box tags.
   rule_set: { label: '规则集', kind: 'set' },
   query_type: { label: '查询类型', kind: 'list', valid: (v) => /^[A-Z][A-Z0-9-]*$/.test(v) || isPort(v) },
@@ -113,6 +115,13 @@ export type ConditionOptions = Record<string, unknown>
 export type ConditionChoices = Record<string, Record<string, string>>
 const CONDITION_KEYS = Object.keys(CONDITIONS)
 
+export function inboundChoices(inbounds: Inbound[], dnsTag?: string): Record<string, string> {
+  const tags = inbounds.flatMap(({ value }) => value.tag ? [value.tag] : [])
+  // TUN can add a DNS listener only to the generated config.
+  if (dnsTag) tags.push(dnsTag)
+  return Object.fromEntries(tags.map(tag => [tag, tag]))
+}
+
 // a rule_set condition matching the IP CIDRs of its rule sets against the
 // source address, not the destination
 export const MATCH_SOURCE = 'rule_set_ip_cidr_match_source'
@@ -120,7 +129,8 @@ export const MATCH_SOURCE = 'rule_set_ip_cidr_match_source'
 // Keep accepting multiple values pasted on a single line. A regex can
 // contain literal commas, so only split it at a comma followed by spaces.
 export function conditionValues(key: string, rows: string[]) {
-  if (['text', 'lines'].includes(CONDITIONS[key]?.kind)) return rows.map((row) => row.trim()).filter(Boolean)
+  if (CONDITIONS[key]?.kind === 'mac') return macList(rows)
+  if (CONDITIONS[key]?.kind === 'lines') return rows.map((row) => row.trim()).filter(Boolean)
   if (CONDITIONS[key]?.kind !== 'list') return rows
   const values = rows
     .flatMap((row) => row.split(key === 'domain_regex' ? /,\s+/ : /[\s,]+/))
@@ -169,6 +179,7 @@ export function validCondition(profile: Profile, key: string, rows: string[]) {
 // the value a type starts with when chosen
 export function initialValue(key: string, choices?: ConditionChoices): string[] {
   if (CONDITIONS[key]?.kind === 'rcode') return ['NOERROR']
+  if (key === 'protocol' || key === 'inbound' || key === 'clash_mode') return []
   const first = choices?.[key] ? Object.keys(choices[key])[0] : CONDITIONS[key]?.choices?.[0]
   return first ? [first] : []
 }
@@ -181,18 +192,23 @@ function findRuleSet(profile: Profile, ref: string) {
   return ruleSets(profile).find(item => label(item) === ref)
 }
 
-function valuesText(key: string, section: ConditionOptions) {
-  if (CONDITIONS[key]?.kind === 'map') return addressSummary(section[key])
-  return list(section[key]).join(', ')
+export function routeRuleSetText(rule: ConditionOptions) {
+  const address = rule[MATCH_SOURCE] === true ? '来源地址' : '目标地址'
+  return `${address} · ${list(rule.rule_set).join(', ')}`
 }
 
 // A flat condition as shown in the editor or the rule list.
-export function conditionText(options: Record<string, unknown>) {
+export function conditionText(options: ConditionOptions, route = false) {
+  function valuesText(key: string) {
+    if (key === 'rule_set' && route) return routeRuleSetText(options)
+    if (CONDITIONS[key]?.kind === 'map') return addressSummary(options[key])
+    return list(options[key]).join(', ')
+  }
   const not = options.invert === true ? 'not ' : ''
   const keys = conditionKeys(options)
-  if (keys.length === 1) return { type: `${not}${keys[0]}`, value: valuesText(keys[0], options) }
+  if (keys.length === 1) return { type: `${not}${keys[0]}`, value: valuesText(keys[0]) }
   if (!keys.length) return { type: `${not}全部匹配`, value: '' }
-  return { type: `${not}${keys.length} 项条件`, value: keys.map((key) => `${key} ${valuesText(key, options)}`).join(' · ') }
+  return { type: `${not}${keys.length} 项条件`, value: keys.map((key) => `${key} ${valuesText(key)}`).join(' · ') }
 }
 
 // Convert text controls once, at the edge of the condition dialog.
@@ -204,6 +220,6 @@ export function conditionValue(key: string, values: string[]) {
   if (['port', 'source_port', 'user_id'].includes(key)) return values.map(Number)
   if (key === 'query_type') return values.map(v => /^\d+$/.test(v) ? Number(v) : v)
   if (kind === 'rcode') return parseRcode(values[0])
-  if (kind === 'choice' || kind === 'text') return values[0]
+  if (kind === 'choice') return values[0]
   return values
 }

@@ -97,7 +97,7 @@ if (upgrade) {
     if (name == active) {
       const local = map(device, (row) => import_item(row, refs, rows));
       save_extras(uci, '@device', local);
-      replace_file(DEVICE_FILE, sprintf('%.J\n', assemble({ route: { auto_detect_interface: true } }, local, true)));
+      replace_file(DEVICE_FILE, sprintf('%.J\n', assemble({}, local, true)));
     }
   }
   if (length(files) && !stat(profile_file(active))) die('当前配置不存在，已停止迁移');
@@ -146,6 +146,43 @@ if (+(uci.get('hako', 'main', 'config_version') || 1) < 10) {
   if (uci.get('hako', 'firewall') != null) uci.delete('hako', 'firewall');
   uci.set('hako', 'main', 'config_version', '10');
 }
+// v11: move the former device default into local profiles once. Explicit
+// profile values win, and downloaded profiles remain byte-for-byte intact.
+if (+(uci.get('hako', 'main', 'config_version') || 1) < 11) {
+  const device = load_document(DEVICE_FILE);
+  const detect = device.route?.auto_detect_interface ?? true;
+  const dir = ROOT + '/backup-v10';
+  function backup_v10(path, name) {
+    if (upgrade) return; // the original UCI files are already backed up
+    ensure_dir(dir);
+    if (!stat(dir + '/' + name)) replace_file(dir + '/' + name, readfile(path));
+  }
+  backup_v10(base + '/hako', 'hako');
+  uci.foreach('hako', 'profile', (s) => {
+    if (s.type == 'remote') return;
+    const name = substr(s['.name'], 8);
+    const path = profile_file(name);
+    if (!stat(path)) return;
+    const doc = load_document(path);
+    doc.route ??= {};
+    if (exists(doc.route, 'auto_detect_interface')) return;
+    backup_v10(path, name + '.json');
+    doc.route.auto_detect_interface = detect;
+    replace_file(path, sprintf('%.J\n', doc));
+  });
+  if (device.route) {
+    backup_v10(DEVICE_FILE, 'sing-box.json');
+    delete device.route.auto_detect_interface;
+    if (!length(keys(device.route))) delete device.route;
+    replace_file(DEVICE_FILE, sprintf('%.J\n', device));
+  }
+  uci.set('hako', 'main', 'config_version', '11');
+}
+// Keep the rule identity, order and enablement when retiring old annotations.
+uci.foreach('hako', 'extension', (s) => {
+  if (s.comment != null && match(s.key ?? '', /^(dns|route)_rule_/))
+    uci.delete('hako', s['.name'], 'comment');
+});
 if (!uci.commit('hako')) die('Hako 设置保存失败');
 if (upgrade)
   for (let file in files)

@@ -17,6 +17,59 @@ ucode "$HAKO_APP/ucode/native-migrate.uc"
 file="$HAKO_ROOT/profiles/default.json"
 test -s "$file"
 test ! -e "$tmp/hako_default"
+grep -q 'auto_detect_interface.*true' "$file"
+if grep -q 'auto_detect_interface' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
+
+# Migrate existing local profiles once, leaving explicit and remote values intact.
+(
+  export HAKO_CONFDIR="$tmp/v10" HAKO_ROOT="$tmp/v10/data" HAKO_SAVEDIR="$tmp/v10/.uci"
+  mkdir -p "$HAKO_ROOT/profiles" "$HAKO_SAVEDIR"
+  cd "$HAKO_CONFDIR"
+  cat >hako <<'UCI'
+config hako 'main'
+  option config_version '10'
+  option profile 'default'
+config profile 'profile_default'
+  option type 'local'
+config profile 'profile_explicit'
+  option type 'local'
+config profile 'profile_remote'
+  option type 'remote'
+config extension 'old_rule'
+  option owner 'default'
+  option key 'route_rule_12345678'
+  option id 'myrule'
+  option enabled '0'
+  option comment 'old note'
+config extension 'old_dns'
+  option owner 'default'
+  option key 'dns_rule_12345678'
+  option id 'mydns'
+  option builtin 'fakeip'
+  option comment 'old DNS note'
+UCI
+  echo '{"route":{"auto_detect_interface":false},"log":{"level":"warn"}}' >data/sing-box.json
+  echo '{"route":{"final":"Direct"}}' >data/profiles/default.json
+  echo '{"route":{"auto_detect_interface":true}}' >data/profiles/explicit.json
+  echo '{"route":{"final":"Remote"}}' >data/profiles/remote.json
+  cp -R data before
+  ucode "$HAKO_APP/ucode/native-migrate.uc"
+  grep -q "config_version '11'" hako
+  if grep -q 'option comment' hako; then exit 1; fi
+  grep -q "option enabled '0'" hako
+  grep -q "option builtin 'fakeip'" hako
+  cmp before/sing-box.json data/backup-v10/sing-box.json
+  cmp before/profiles/default.json data/backup-v10/default.json
+  cmp before/profiles/explicit.json data/profiles/explicit.json
+  cmp before/profiles/remote.json data/profiles/remote.json
+  if grep -q 'auto_detect_interface' data/sing-box.json; then exit 1; fi
+  grep -q 'auto_detect_interface.*false' data/profiles/default.json
+  grep -q 'Direct' data/profiles/default.json
+  cp data/profiles/default.json after
+  ucode "$HAKO_APP/ucode/native-migrate.uc"
+  cmp after data/profiles/default.json
+)
+echo 'ok   per-profile route interface migration and remote file preservation'
 if grep -Eq '^config (dns|inbound|outbound|experimental|route|http_client|ntp|service)' "$tmp/hako"; then exit 1; fi
 manage() {
   wd=$(mktemp -d "$tmp/work.XXXXXX")
@@ -29,6 +82,12 @@ profile_edit() {
   manage native "$owner" profile "{\"revision\":\"$revision\",\"ops\":$2}"
 }
 manage create other profile '{"title":"第二份配置"}'
+test "$(jsonfilter -i "$file" -e '@.route.final')" = DIRECT
+test "$(jsonfilter -i "$HAKO_ROOT/profiles/other.json" -e '@.route.final')" = DIRECT
+test "$(ucode "$root/tests/snapshot.uc" default outbound DIRECT)" = direct
+if profile_edit default '[{"action":"delete","id":"direct","kind":"outbound"}]' >/dev/null; then exit 1; fi
+grep -q '不能修改内置出站' "$tmp/reply"
+echo 'ok   new profiles select the protected DIRECT outbound by default'
 profile_edit default '[{"action":"set","id":"dns","kind":"dns","value":{"timeout":"18s"}}]'
 grep -q '18s' "$file"
 if grep -q '18s' "$HAKO_ROOT/profiles/other.json"; then exit 1; fi
@@ -44,7 +103,7 @@ if manage settings default profile '{"changes":{"main":{"enabled":"1"}}}' >/dev/
 if profile_edit default '[
   {"kind":"log","id":"log","action":"set","value":{"timestamp":false}},
   {"kind":"route","id":"route","action":"set","value":{"unknown_route_field":42}},
-  {"kind":"dns_rule","id":"manual_bad","action":"add","value":{"action":"reject"},"extra":{"comment":"not-committed"}}
+  {"kind":"dns_rule","id":"manual_bad","action":"add","value":{"action":"reject"},"extra":{"enabled":false}}
 ]' >/dev/null; then exit 1; fi
 grep -q 'unknown_route_field' "$tmp/reply"
 cmp "$file" "$tmp/base-profile"
@@ -279,7 +338,14 @@ profile_edit native '[{"action":"set","id":"dns","kind":"dns","value":{"timeout"
 grep -q '5432' "$HAKO_ROOT/profiles/native.json"
 grep -q 'disable_cache.*false' "$HAKO_ROOT/profiles/native.json"
 grep -q 'prefer_ipv4' "$HAKO_ROOT/profiles/native.json"
+grep -q 'auto_detect_interface.*false' "$wd/config.json"
+profile_edit native '[{"action":"set","id":"route","kind":"route","value":{"auto_detect_interface":true,"default_interface":"lo","default_mark":"0x100"}}]'
 grep -q 'auto_detect_interface.*true' "$wd/config.json"
+grep -q 'default_interface.*lo' "$wd/config.json"
+grep -q 'default_mark.*0x100' "$wd/config.json"
+profile_edit native '[{"action":"set","id":"route","kind":"route","value":{"auto_detect_interface":false},"unset":["default_interface","default_mark"]}]'
+grep -q 'auto_detect_interface.*false' "$wd/config.json"
+if grep -Eq '"default_(mark|interface)"' "$wd/config.json"; then exit 1; fi
 cp "$HAKO_ROOT/profiles/native.json" "$tmp/before"
 if manage raw native profile '{"content":"{ \"dns\": { \"this_does_not_exist\": true } }"}'; then exit 1; fi
 cmp "$tmp/before" "$HAKO_ROOT/profiles/native.json"
@@ -298,6 +364,7 @@ echo '{"outbounds":[{"type":"socks","tag":"Example","server":"192.0.2.10","serve
 manage remote foreign profile '{"title":"Remote","url":"https://example.invalid/profile","interval":"24h"}'
 cmp "$tmp/response.json" "$HAKO_ROOT/profiles/foreign.json"
 manage use foreign profile '{}'
+if grep -q 'auto_detect_interface' "$wd/config.json"; then exit 1; fi
 if profile_edit foreign '[{"action":"add","kind":"ntp","id":"ntp","value":{"enabled":false}}]' >/dev/null; then exit 1; fi
 grep -q '远程配置只读' "$tmp/reply"
 cmp "$tmp/response.json" "$HAKO_ROOT/profiles/foreign.json"
@@ -315,8 +382,9 @@ grep -q '"Example"' "$wd/config.json"
 if grep -qE 'Example|policy_path|example.invalid|hidden' "$file"; then exit 1; fi
 cp "$file" "$tmp/initial"
 cp "$HAKO_SUBSCRIPTION_DIR/default/provider.json" "$tmp/nodes"
-echo '{"outbounds":[{"type":"socks","tag":"Proxy","server":"192.0.2.10","server_port":1080}]}' >"$tmp/response.json"
+echo '{"outbounds":[{"type":"socks","tag":"Global","server":"192.0.2.10","server_port":1080}]}' >"$tmp/response.json"
 if manage update default provider '{}'; then exit 1; fi
+grep -q '「Global」重名' "$tmp/reply"
 cmp "$tmp/nodes" "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
 cmp "$tmp/initial" "$file"
 profile_edit default '[{"action":"delete","id":"provider","kind":"outbound"}]'
@@ -326,7 +394,7 @@ echo 'ok   subscription overlays, collisions and cache cleanup'
 
 # A native group retains its explicit references when one member is disabled.
 profile_edit default '[{"action":"add","id":"manual","kind":"outbound","value":{"type":"socks","tag":"UserNode","server":"192.0.2.4","server_port":1080}}]'
-profile_edit default '[{"action":"add","id":"closeby","kind":"outbound","value":{"type":"selector","tag":"UserGroup","outbounds":["Direct","UserNode"]}}]'
+profile_edit default '[{"action":"add","id":"closeby","kind":"outbound","value":{"type":"selector","tag":"UserGroup","outbounds":["DIRECT","UserNode"]}}]'
 cp "$file" "$tmp/before-toggle"
 stale=$(ucode "$root/tests/snapshot.uc" default)
 profile_edit default '[{"action":"set","id":"manual","kind":"outbound","extra":{"enabled":false}}]'
@@ -341,14 +409,13 @@ profile_edit default '[{"action":"set","id":"manual","kind":"outbound","extra":{
 grep -q 'UserNode' "$wd/config.json"
 profile_edit default '[{"action":"set","id":"manual","kind":"outbound","value":{"type":"socks","tag":"RenamedNode","server":"192.0.2.4","server_port":1080}}]'
 test "$(grep -c 'RenamedNode' "$file")" = 2
-profile_edit default '[{"action":"add","kind":"route_rule","id":"mine","extra":{"comment":"Example Rule"},"value":{"domain_suffix":["example.com"],"outbound":"UserGroup"}}]'
-grep -q 'Example Rule' "$tmp/hako"
-if grep -q 'Example Rule' "$file"; then exit 1; fi
+profile_edit default '[{"action":"add","kind":"route_rule","id":"mine","value":{"domain_suffix":["example.com"],"outbound":"UserGroup"}}]'
+if grep -q 'option comment' "$tmp/hako"; then exit 1; fi
 if profile_edit default '[{"action":"delete","id":"closeby","kind":"outbound"}]'; then exit 1; fi
 profile_edit default '[{"action":"set","id":"mine","kind":"route_rule","extra":{"enabled":false}}]'
 grep -q 'example.com' "$file"
 if grep -q 'example.com' "$wd/config.json"; then exit 1; fi
-echo 'ok   disabled nodes, renamed tags, rule notes and reference checks'
+echo 'ok   disabled nodes, renamed tags and rule reference checks'
 
 # Identical strings in different namespaces must survive an outbound rename.
 # Exercise the edit transaction without installing these synthetic documents.

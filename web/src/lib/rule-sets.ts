@@ -1,7 +1,7 @@
 import { ruleSets } from '@/lib/conditions'
 import { addItem, applyEdits, deleteItem, editItem, itemsOf, list, type Item } from '@/lib/config'
 import { durationField, hoursOption } from '@/lib/duration'
-import { headlessRulesError, headlessSummary, readHeadlessRules } from '@/lib/headless-rules'
+import { headlessMatches, headlessRulesError, readHeadlessRules } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
 import type { MatchRule } from '@/lib/rule-matches'
 import { nativeRuleUsers, ruleTree } from '@/lib/rule-references'
@@ -41,12 +41,20 @@ export function ruleSetFormat(set: SetItem) {
   return String(set.value.format || inferRuleSetFormat(ruleSetSource(set)) || '—')
 }
 
-// where a rule set is: its address, its path, or its rules
+// Count top-level rules, just as the inline editor does.
 export function ruleSetSource(set: SetItem) {
   const type = ruleSetType(set)
-  if (type === 'inline') return headlessSummary(set.value.rules)
+  if (type === 'inline') return `${set.value.rules?.length ?? 0} 条规则`
   const value = type === 'remote' ? set.value.url : set.value.path
   return typeof value === 'string' ? value.replace(/\s+/g, ' ') : ''
+}
+
+// Search inline conditions without putting their contents in cells or tooltips.
+export function ruleSetMatches(set: SetItem, query: string) {
+  if (!query || label(set).toLowerCase().includes(query) || ruleSetSource(set).toLowerCase().includes(query)) return true
+  return ruleSetType(set) === 'inline' && !!readHeadlessRules(set.value.rules)?.some(
+    rule => headlessMatches.matchSummary(rule).toLowerCase().includes(query),
+  )
 }
 
 export function ruleSetUsers(profile: Profile, inbounds: Inbound[], set: SetItem) {
@@ -55,7 +63,7 @@ export function ruleSetUsers(profile: Profile, inbounds: Inbound[], set: SetItem
   for (const item of itemsOf(profile, 'route_rule')) {
     if (!ruleTree(item.value).some(rule => list(rule.rule_set).includes(tag))) continue
     const text = ruleText(item)
-    users.push('规则：' + (item.extra.comment || text.type + ' ' + text.value))
+    users.push('规则：' + text.type + ' ' + text.value)
   }
   const dns = nativeRuleUsers(profile, set)
   if (dns) users.push('DNS 规则 ' + dns + ' 条')

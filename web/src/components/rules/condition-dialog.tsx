@@ -2,6 +2,7 @@ import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 
+import { StackedField } from '@/components/fields'
 import { KeyedListInput } from '@/components/keyed-list-input'
 import { ConditionFields } from '@/components/rules/condition-fields'
 import { Button } from '@/components/ui/button'
@@ -12,10 +13,11 @@ import {
   addressGroup, addressGroupError, addressGroups, addressMap, addressValues, DNS_SERVER_MAPS,
   validAddress, validInterfaceName, validSearchDomain,
 } from '@/lib/address-conditions'
-import { CONDITIONS, conditionKeys, conditionValue, conditionRows, conditionValues, initialValue, MATCH_SOURCE, validCondition, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
+import { CONDITIONS, conditionKeys, conditionValue, conditionRows, conditionValues, inboundChoices, initialValue, MATCH_SOURCE, validCondition, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
 import { RCODE_ERROR } from '@/lib/dns-rcode'
-import { devicesQuery } from '@/lib/hako'
+import { devicesQuery, statusQuery } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
+import { deviceQuery } from '@/lib/takeover'
 
 // One condition in the current rule draft. Inversion belongs to the whole rule.
 export function ConditionDialog({
@@ -82,6 +84,16 @@ export function ConditionDialog({
   })
   const key = useStore(form.store, (state) => state.values.key)
   const devices = useQuery({ ...devicesQuery, enabled: key === 'interface_address' })
+  const inbounds = useQuery({ ...deviceQuery, enabled: key === 'inbound' })
+  const status = useQuery({ ...statusQuery, enabled: key === 'inbound' || key === 'clash_mode', staleTime: 5000 })
+  const dynamicChoices = { ...choices }
+  if (key === 'inbound' && inbounds.data) {
+    dynamicChoices.inbound = inboundChoices(inbounds.data.items, status.data?.takeover.dns?.tag)
+  }
+  if (key === 'clash_mode' && status.data) {
+    const modes = status.data.clash_api?.modes ?? []
+    dynamicChoices.clash_mode = Object.fromEntries(modes.map(mode => [mode, mode]))
+  }
   const dns = DNS_SERVER_MAPS.includes(key)
   const servers = dns ? choices?.[key] : undefined
 
@@ -110,7 +122,7 @@ export function ConditionDialog({
                       <ConditionFields
                         profile={profile}
                         groups={groups}
-                        dynamicChoices={choices}
+                        dynamicChoices={dynamicChoices}
                         id="condition"
                         type={keyField.state.value}
                         value={field.state.value}
@@ -136,7 +148,7 @@ export function ConditionDialog({
                 {(field) => {
                   const invalid = field.state.meta.isTouched && !field.state.meta.isValid
                   return (
-                    <div className="flex min-w-0 flex-col gap-2">
+                    <StackedField label="值" htmlFor={`condition-${key}-key-0`}>
                       <KeyedListInput
                         id={`condition-${key}`}
                         keyLabel={dns ? 'DNS 服务器' : '接口'}
@@ -149,7 +161,7 @@ export function ConditionDialog({
                         validItem={(item) => addressValues([item]).every(key === 'dns_search_domain' ? validSearchDomain : validAddress)}
                       />
                       {invalid && <p role="alert" className="text-xs text-destructive">{field.state.meta.errors[0]?.message}</p>}
-                    </div>
+                    </StackedField>
                   )
                 }}
               </form.Field>
@@ -160,7 +172,9 @@ export function ConditionDialog({
                   <form.Field name="matchSource">
                     {(field) => (
                       <Field orientation="horizontal">
-                        <FieldLabel htmlFor="condition-match-source">匹配来源地址</FieldLabel>
+                        <FieldLabel htmlFor="condition-match-source" className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">
+                          {MATCH_SOURCE}
+                        </FieldLabel>
                         <Switch id="condition-match-source" checked={field.state.value} onCheckedChange={field.handleChange} />
                       </Field>
                     )}

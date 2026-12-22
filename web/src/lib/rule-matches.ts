@@ -1,6 +1,6 @@
 import { addressSummary } from '@/lib/address-conditions'
 import { isObject } from '@/lib/client-fields'
-import { CONDITIONS, CONDITION_GROUPS, MATCH_SOURCE, type ConditionOptions } from '@/lib/conditions'
+import { CONDITIONS, CONDITION_GROUPS, MATCH_SOURCE, routeRuleSetText, type ConditionOptions } from '@/lib/conditions'
 import { list } from '@/lib/config'
 import { ACTION_FIELDS } from '@/lib/route-actions'
 
@@ -42,17 +42,18 @@ export function createMatches(groups: string[][], actionKeys: Set<string>) {
       && !['type', 'rules', 'mode', 'invert', MATCH_SOURCE].includes(key))
   }
 
-  function matchSummary(rule: MatchRule): string {
+  function matchSummary(rule: MatchRule, route = false): string {
     let parts: string[]
     if (rule.type === 'logical') {
       const joiner = rule.mode === 'or' ? ' OR ' : ' AND '
-      parts = [childrenOf(rule).map((child) => `(${matchSummary(child)})`).join(joiner)]
+      parts = [childrenOf(rule).map((child) => `(${matchSummary(child, route)})`).join(joiner)]
     } else {
       // Show the distinguishing test before the common response selector.
       const keys = [...matchKeys, ...unhandledFields(rule)].filter((k) => rule[k] != null && rule[k] !== false && k !== 'match_response')
       if (rule.match_response) keys.push('match_response')
       parts = keys.map((k) => {
         const item = rule[k]
+        if (k === 'rule_set' && route) return `rule_set ${routeRuleSetText(rule)}`
         if (CONDITIONS[k]?.kind === 'map') return `${k} ${addressSummary(item)}`
         if (item === true) return k === 'match_response' ? 'match_response true' : k
         const text = isObject(item) ? JSON.stringify(item) : list(item).join(', ')

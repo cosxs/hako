@@ -40,8 +40,5 @@
       "store_fakeip": true,
       "store_dns": true
     }
-  },
-  "route": {
-    "auto_detect_interface": true
   }
 }

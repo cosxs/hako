@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 import { DnsRcodeInput } from '@/components/dns-rcode-input'
-import { FieldRow, FieldSection, OptionField, SingBoxDocs, TextInput } from '@/components/fields'
+import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { RuleMatches } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -83,7 +83,6 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
   const [revision] = useState(profile.revision)
   const { row, index, insert } = editor
   const [rule, setRule] = useState(row.rule)
-  const [comment, setComment] = useState(row.comment)
   const [error, setError] = useState('')
   const servers = choices(dnsServers(profile).map(label))
   const configServers = dnsConfigServerChoices(profile)
@@ -115,7 +114,7 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
     if (result.rcode != null) result.rcode = parseRcode(result.rcode)
     if (result.rewrite_ttl != null) result.rewrite_ttl = Number(result.rewrite_ttl)
     const next = [...rows]
-    next.splice(index, insert ? 0 : 1, { ...row, rule: result, comment })
+    next.splice(index, insert ? 0 : 1, { ...row, rule: result })
     const message = dnsRulesError(profile, next)
     if (message) return setError(message)
     onSave(next)
@@ -132,11 +131,6 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
         <div className="grid min-h-0 items-start gap-6 overflow-y-auto px-6 py-5 md:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-5">
             <RuleMatches matches={dnsMatches} profile={profile} rule={rule} choices={refs} onChange={(next) => { setRule(next); setError('') }} />
-            <FieldSection title="杂项">
-              <FieldRow label="注释" htmlFor="dns-rule-comment" wide>
-                <TextInput id="dns-rule-comment" value={comment} onChange={setComment} />
-              </FieldRow>
-            </FieldSection>
           </div>
           <DnsAction rule={rule} servers={servers} onChange={(next) => { setRule(next); setError('') }} />
         </div>
