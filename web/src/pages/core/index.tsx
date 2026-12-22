@@ -37,12 +37,12 @@ export function CorePage() {
         </TabsList>
       </Tabs>
 
-      {tab === 'experimental' ? (
-        <ExperimentalTab profile={profile} />
-      ) : !profile ? (
+      {!profile ? (
         <div className="flex w-full max-w-[1120px] flex-col gap-6">
           <Skeleton className="h-36 w-full rounded-lg" />
         </div>
+      ) : tab === 'experimental' ? (
+        <ExperimentalTab profile={profile} />
       ) : tab === 'log' ? (
         <LogTab profile={profile} />
       ) : tab === 'dns' ? (

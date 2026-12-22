@@ -1,79 +1,166 @@
 import { call } from '@/lib/ubus'
+import type { ConfigValues, NativeObject } from '@/sing-box/config'
 
-// Only a form view. The server patches the original JSON and extension
-// records in one transaction. No profile is serialized to a UCI package.
-export type ConfigSection = Record<string, string | string[]> & {
-  '.name': string
-  '.type': string
-  '.anonymous': boolean
-  '.index': number
+type Extra = {
+  enabled: boolean
+  hidden?: boolean
+  builtin?: string
+  comment?: string
+  include_all_proxies?: boolean
+  include_other_group?: string[]
+  policy_path?: string
+  policy_regex_filter?: string
+  update_interval?: string
+  external_policy_name_prefix?: string
+  user_agent?: string
+  last_update?: string
+  last_error?: string
 }
 
-type Values = Record<string, string | string[]>
-export type ConfigEdit =
-  | { action: 'add'; id: string; kind: string; values: Values }
-  | { action: 'set'; id: string; values: Values }
+export type ConfigItem<K extends string, T> = { kind: K; id: string; value: T; extra: Extra }
+export type NativeSnapshot<T> = { items: T[]; revision: string }
+type Kind = keyof ConfigValues
+export type Item<K extends Kind = Kind> = ConfigItem<K, ConfigValues[K]>
+export type Source = NativeSnapshot<Item> & { name: string; mode: string }
+
+type ExtraEdit = Partial<Omit<Extra, 'builtin' | 'last_update' | 'last_error'>>
+type NativeEdit<K extends string, T> = { kind: K } & (
+  | { action: 'add'; id: string; value: T; extra?: ExtraEdit }
+  | { action: 'set'; id: string; value?: Partial<T>; unset?: (keyof T)[]; extra?: ExtraEdit }
   | { action: 'delete'; id: string }
-  | { action: 'order'; sections: string[] }
+  | { action: 'order'; ids: string[] }
+  | { action: 'restore' }
+)
+export type Edit = NativeEdit<Kind, NativeObject>
 
-export function text(value: string | string[] | undefined) {
-  return typeof value === 'string' ? value : ''
+export function text(value: unknown) {
+  return typeof value === 'number' || typeof value === 'string' ? String(value) : ''
 }
 
-export function list(value: string | string[] | undefined) {
-  return Array.isArray(value) ? value : value ? [value] : []
+export function list(value: unknown): string[] {
+  if (value == null || value === '') return []
+  return Array.isArray(value) ? value.map(String) : [String(value)]
 }
 
-export function flag(value: string | string[] | undefined) {
-  return ['1', 'true', 'yes', 'on'].includes(typeof value === 'string' ? value : '')
+export function itemsOf<K extends Kind>(source: Pick<Source, 'items'>, kind: K) {
+  return source.items.filter((item): item is Item<K> => item.kind === kind)
 }
 
-export async function getConfig(config: string): Promise<ConfigSection[]> {
-  const reply = await call<{ sections?: ConfigSection[]; error?: string }>('luci.hako', 'config_read', { config })
-  if (!reply.sections) throw new Error(reply.error || '无法读取配置')
-  return reply.sections
+export function first<K extends Kind>(source: Pick<Source, 'items'>, kind: K): Item<K> | null {
+  return itemsOf(source, kind)[0] ?? null
 }
 
-export async function getSection(config: string, section: string) {
-  const entry = (await getConfig(config)).find(s => s['.name'] === section)
-  if (!entry) throw new Error('找不到配置项')
-  return entry
+async function read<T>(config: string) {
+  const reply = await call<T & { error?: string }>('luci.hako', 'config_read', { config })
+  if (reply.error) throw new Error(reply.error)
+  return reply
 }
 
-// Construct edits locally. The only side effect is the final RPC.
+export async function readNative<K extends string, T>(kind: K) {
+  const reply = await read<NativeSnapshot<ConfigItem<K, T>>>(`native:${kind}`)
+  if (!Array.isArray(reply.items) || !reply.revision) throw new Error('无法读取原生配置')
+  return reply
+}
+
+export async function readSource(name?: string) {
+  const source = await read<Source>(name ? `native:profile:${name}` : 'native:profile')
+  if (!source.name || !source.revision || !Array.isArray(source.items)) throw new Error('无法读取当前配置')
+  return source
+}
+
+type Settings = Partial<Record<'logs' | 'router' | 'latency', Record<string, string | string[]>>>
+
+export async function readSettings() {
+  const { settings } = await read<{ settings: Settings }>('settings')
+  if (!settings) throw new Error('无法读取设备设置')
+  return settings
+}
+
+export function writeSettings(changes: Settings) {
+  return submit('settings', '', { changes })
+}
+
 let sequence = 0
-
-export function setOptions(id: string, values: Values) {
-  return { action: 'set', id, values } as const
+export function newId(kind: string) {
+  return `${kind}_${Date.now()}_${++sequence}`
 }
 
-export function addSection(kind: string, values: Values, id = `${kind}_${Date.now()}_${++sequence}`) {
-  return { action: 'add', kind, id, values } as const
+export function addItem(kind: Kind, value: NativeObject, extra?: ExtraEdit, id = newId(kind)): Edit {
+  return { action: 'add', kind, id, value, extra }
 }
 
-export function writeSection(section: ConfigSection | null, kind: string, values: Values, name?: string) {
-  return section ? setOptions(section['.name'], values) : addSection(kind, values, name)
+export function deleteItem({ kind, id }: Item): Edit {
+  return { action: 'delete', kind, id }
 }
 
-export function deleteSection(section: ConfigSection) {
-  return { action: 'delete', id: section['.name'] } as const
+export function setExtra({ kind, id }: Item, extra: ExtraEdit): Edit {
+  return { action: 'set', kind, id, extra }
 }
 
-// Keep double-submit protection without sharing the list of pending edits.
+function object(v: unknown): v is NativeObject {
+  return v != null && typeof v === 'object' && !Array.isArray(v)
+}
+
+export function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sameValue(v, b[i]))
+  if (!object(a) || !object(b)) return false
+  return Object.keys({ ...a, ...b }).every(key => sameValue(a[key], b[key]))
+}
+
+// Compare two normalized drafts, then apply just that difference over the
+// source. Unedited defaults and unknown nested fields retain their wire form.
+// Arrays are deliberately replaced as units, never merged by index.
+export function mergeDraft(original: NativeObject, before: NativeObject, after: NativeObject): NativeObject {
+  if (before.type !== after.type) return after
+  const next = { ...original }
+  for (const key of Object.keys({ ...before, ...after })) {
+    const was = before[key], now = after[key], saved = original[key]
+    if (sameValue(was, now)) continue
+    if (now === undefined) delete next[key]
+    else if (object(saved) && object(was) && object(now)) next[key] = mergeDraft(saved, was, now)
+    else next[key] = now
+  }
+  return next
+}
+
+export function patchItem(item: Item, next: NativeObject, extra?: ExtraEdit): Edit {
+  const value: NativeObject = {}
+  const unset: string[] = []
+  for (const key of Object.keys({ ...item.value, ...next })) {
+    if (sameValue(item.value[key], next[key])) continue
+    if (next[key] === undefined) unset.push(key)
+    else value[key] = next[key]
+  }
+  return { kind: item.kind, id: item.id, action: 'set', value, unset, extra }
+}
+
+export function editItem(item: Item, before: NativeObject, after: NativeObject, extra?: ExtraEdit): Edit {
+  return patchItem(item, mergeDraft(item.value, before, after), extra)
+}
+
+export function applyEdits(source: Source, edits: Edit | Edit[]) {
+  const ops = (Array.isArray(edits) ? edits : [edits]).filter(op =>
+    op.action !== 'set' || op.unset?.length || Object.keys(op.value ?? {}).length || Object.keys(op.extra ?? {}).length,
+  )
+  return applyNativeEdits(source.revision, ops, source.name)
+}
+
+export async function applyNativeEdits<K extends string, T>(revision: string, ops: NativeEdit<K, T>[], name = '') {
+  if (!ops.length) return
+  if (!revision) throw new Error('缺少版本信息，请刷新后重新打开')
+  await submit('native', name, { ops, revision })
+}
+
+// Guard only the RPC. Every editor keeps its own draft and base revision.
 let saving = false
 
-export async function applyEdits(config: string, edits: ConfigEdit | ConfigEdit[]) {
-  const ops = Array.isArray(edits) ? edits : [edits]
-  if (!ops.length) return
+async function submit(action: 'native' | 'settings', name: string, data: object) {
   if (saving) throw new Error('正在保存另一项修改，请稍后重试')
-  // An empty name targets the active profile on the router. Only device edits
-  // may omit the target, even if a profile identifier was lost while editing.
-  const name = config === 'hako' ? '' : /^profile:([a-z0-9_]+)$/.exec(config)?.[1]
-  if (name === undefined) throw new Error('配置文件已变化，请刷新')
   saving = true
   try {
     const reply = await call<{ result: boolean; error?: string }>('luci.hako', 'config_write', {
-      action: 'edit', name, data: JSON.stringify({ ops }),
+      action, name, data: JSON.stringify(data),
     })
     if (!reply.result) throw new Error(reply.error || '保存配置失败')
   } finally {

@@ -11,12 +11,10 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { dialErrors, headerError, resolverTag, tlsErrors } from '@/lib/client-fields'
-import type { ConfigSection } from '@/lib/config'
+import { applyEdits, deleteItem, itemsOf, type Item } from '@/lib/config'
 import {
   defaultDnsPort,
-  deleteProfileSection,
   dialChoices,
-  dnsServerDetour,
   DNS_TYPES,
   dnsServerUsers,
   dnsServerValues,
@@ -26,12 +24,11 @@ import {
   REMOTE_DNS_TYPES,
   saveDns,
   saveDnsServer,
-  sectionsOf,
   STRATEGIES,
   TLS_DNS_TYPES,
   type DnsServerValues,
   type DnsValues,
-} from '@/lib/core'
+} from '@/lib/dns'
 import { duration } from '@/lib/duration'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
@@ -61,16 +58,16 @@ export function DnsTab({ profile }: { profile: Profile }) {
   const values = dnsValues(profile)
   return (
     <div className="flex w-full max-w-[1120px] flex-col gap-6">
-      <DnsForm key={JSON.stringify([profile.config, values])} profile={profile} values={values} />
-      <DnsRules key={profile.config} profile={profile} />
+      <DnsForm key={JSON.stringify([profile.name, values])} profile={profile} values={values} />
+      <DnsRules key={profile.name} profile={profile} />
     </div>
   )
 }
 
 function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
   const queryClient = useQueryClient()
-  const [opened, setOpened] = useState<{ section: ConfigSection | null } | null>(null)
-  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
+  const [opened, setOpened] = useState<{ section: Item<'dns_server'> | null } | null>(null)
+  const [deleting, setDeleting] = useState<Item<'dns_server'> | null>(null)
 
   const save = useMutation({
     mutationFn: (next: DnsValues) => untilApplied(() => saveDns(profile, next)),
@@ -82,7 +79,7 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
   })
 
   const remove = useMutation({
-    mutationFn: (section: ConfigSection) => untilApplied(() => deleteProfileSection(profile, section)),
+    mutationFn: (section: Item<'dns_server'>) => untilApplied(() => applyEdits(profile, deleteItem(section))),
     onSuccess: ({ effect }, section) => {
       effectToast(`已删除 DNS 服务器 ${label(section)}`, effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -92,7 +89,7 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
   })
 
   const finals = dnsFinalChoices(profile)
-  const servers = sectionsOf(profile, 'dns_server').filter((s) => s.type !== 'fakeip')
+  const servers = itemsOf(profile, 'dns_server').filter((s) => s.value.type !== 'fakeip')
   const form = useForm({
     defaultValues: values,
     validationLogic: revalidateLogic(),
@@ -206,9 +203,9 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
           sections={servers}
           cells={(section) => [
             label(section),
-            DNS_TYPES[String(section.type)] ?? String(section.type ?? ''),
-            section.type === 'local' ? '系统 DNS' : String(section.server || '—'),
-            dnsServerDetour(profile, section) || '—',
+            DNS_TYPES[String(section.value.type)] ?? String(section.value.type ?? ''),
+            section.value.type === 'local' ? '系统 DNS' : String(section.value.server || '—'),
+            section.value.detour || '—',
           ]}
           busy={remove.isPending}
           onOpen={(section) => setOpened({ section })}
@@ -231,9 +228,10 @@ function DnsForm({ profile, values }: { profile: Profile; values: DnsValues }) {
 }
 
 // a DNS server, new or changed: the fields of its type
-function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile; section: ConfigSection | null; onOpenChange: (open: boolean) => void }) {
+function DnsServerDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: Item<'dns_server'> | null; onOpenChange: (open: boolean) => void }) {
+  const [profile] = useState(initialProfile)
   const queryClient = useQueryClient()
-  const others = sectionsOf(profile, 'dns_server').filter((other) => other !== section)
+  const others = itemsOf(profile, 'dns_server').filter((other) => other !== section)
 
   const mutation = useMutation({
     mutationFn: (values: DnsServerValues) => untilApplied(() => saveDnsServer(profile, section, values)),
@@ -246,7 +244,7 @@ function DnsServerDialog({ profile, section, onOpenChange }: { profile: Profile;
   })
 
   const form = useForm({
-    defaultValues: dnsServerValues(profile, section),
+    defaultValues: dnsServerValues(section),
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z

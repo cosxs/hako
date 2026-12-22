@@ -6,12 +6,11 @@ import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import type { ConfigSection } from '@/lib/config'
-import { defaultChoices, groupErrors, groupFields, groupOptions, groupTypes, type GroupFields } from '@/lib/group-fields'
-import { groupAction, type GroupState } from '@/lib/groups'
+import { defaultChoices, groupErrors, groupFields, groupTypes, saveGroup, type GroupFields } from '@/lib/group-fields'
+import type { GroupState } from '@/lib/groups'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { copyName, groupContainers } from '@/lib/outbounds'
-import { ago, isGroup, label, type Profile } from '@/lib/policy'
+import { ago, isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
 import { MemberList } from '@/pages/policy/group-members'
 
 const units: Partial<Record<keyof GroupFields, string>> = {
@@ -29,32 +28,31 @@ const widths: Partial<Record<keyof GroupFields, string>> = {
   user_agent: sourceWidth,
 }
 
-export function GroupDialog({ profile, state, section, copy = false, onOpenChange }: {
+export function GroupDialog({ profile: initialProfile, state, section, copy = false, onOpenChange }: {
   profile: Profile
   state?: GroupState
-  section: ConfigSection | null
+  section: OutboundItem | null
   copy?: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const [profile] = useState(initialProfile)
   const client = useQueryClient()
   const editing = copy ? null : section
-  const [id] = useState(() => editing?.['.name'] ?? `group_${Date.now()}`)
   const [value, setValue] = useState(() => groupFields(section, copy && section ? copyName(profile, label(section)) : section ? label(section) : ''))
   const [submitted, setSubmitted] = useState(false)
-  const others = profile.outbounds.filter((other) => other['.name'] !== id)
+  const others = profile.outbounds.filter((other) => other.id !== editing?.id)
   const taken = others.map(label)
   const errors = submitted ? groupErrors(value, taken) : {}
-  const containers = groupContainers(profile, editing?.['.name'] ?? null)
-  const available = others.filter((other) => other.enabled !== '0' && other['.name'] !== 'global' && other.type !== 'shadowtls' && !containers.has(other))
+  const containers = groupContainers(profile, editing?.id ?? null)
+  const available = others.filter((other) => other.extra.enabled && other.id !== 'global' && other.value.type !== 'shadowtls' && !containers.has(other))
   const source = value.policy_path.trim()
-  const savedSource = !!editing && !!source && source === editing.policy_path && value.user_agent.trim() === (editing.user_agent || '') &&
-    value.external_policy_name_prefix.trim() === (editing.external_policy_name_prefix || '')
+  const savedSource = !!editing && !!source && source === editing.extra.policy_path && value.user_agent.trim() === (editing.extra.user_agent || '') &&
+    value.external_policy_name_prefix.trim() === (editing.extra.external_policy_name_prefix || '')
   const auto = value.type === 'urltest'
 
   const mutation = useMutation({
     mutationFn: async () => {
-      const options = groupOptions(value, section)
-      const { effect } = await untilApplied(() => groupAction('save', profile.config, id, options))
+      const { effect } = await untilApplied(() => saveGroup(profile, section, copy, value))
       effectToast(`${editing ? '已保存' : '已添加'} ${value.tag.trim()}`, effect)
       client.invalidateQueries({ queryKey: ['hako'] })
       onOpenChange(false)
@@ -129,10 +127,10 @@ export function GroupDialog({ profile, state, section, copy = false, onOpenChang
                       {option('update_interval')}
                       {option('external_policy_name_prefix')}
                       {option('user_agent')}
-                      {savedSource && (editing.last_update || editing.last_error) && (
+                      {savedSource && (editing.extra.last_update || editing.extra.last_error) && (
                         <div className="py-2.5 text-xs leading-5 text-muted-foreground">
-                          {editing.last_update && <p>上次更新 {ago(Number(editing.last_update))}</p>}
-                          {editing.last_error && <p className="text-destructive">{String(editing.last_error)}</p>}
+                          {editing.extra.last_update && <p>上次更新 {ago(Number(editing.extra.last_update))}</p>}
+                          {editing.extra.last_error && <p className="text-destructive">{String(editing.extra.last_error)}</p>}
                         </div>
                       )}
                     </>

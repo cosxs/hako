@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { applyEdits, getSection, setOptions } from '@/lib/config'
+import { readSettings, writeSettings } from '@/lib/config'
 import { call } from '@/lib/ubus'
 
 // the logs of today, app.log of Hako and core.log of sing-box, through
@@ -20,7 +20,7 @@ export type LogSettings = { autoClean: boolean; retentionDays: string }
 export const logSettingsQuery = queryOptions({
   queryKey: ['hako', 'log-settings'],
   queryFn: async (): Promise<LogSettings> => {
-    const logs = await getSection('hako', 'logs').catch(() => null)
+    const { logs } = await readSettings()
     return {
       autoClean: logs?.auto_clean !== '0',
       retentionDays: typeof logs?.retention_days === 'string' ? logs.retention_days : '7',
@@ -33,7 +33,7 @@ export function validDays(input: string) {
 }
 
 export async function saveLogSettings(values: LogSettings) {
-  await applyEdits('hako', setOptions('logs', {
+  await writeSettings({ logs: {
     auto_clean: values.autoClean ? '1' : '0', retention_days: values.retentionDays.trim(),
-  }))
+  } })
 }

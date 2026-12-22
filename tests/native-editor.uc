@@ -1,0 +1,120 @@
+// Exercise the native editor on disposable documents, including fields that a
+// particular core build may not implement. No real UCI file is ever committed.
+'use strict';
+import { cursor } from 'uci';
+import { read_items, load_document, seed, TEMPLATES } from 'hako.native';
+import { change_profile, change_settings, settings, snapshot } from 'hako.editor';
+
+const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
+const name = 'editor_test';
+const doc = load_document(TEMPLATES + '/default.json');
+const site = load_document(TEMPLATES + '/sing-box.json');
+seed(db, name, doc);
+seed(db, '@device', site);
+
+function view() {
+  return snapshot(name, read_items(db, name, doc), read_items(db, '@device', site));
+}
+
+function items(kind) {
+  return filter(view().items, (row) => row.kind == kind);
+}
+
+function edit(ops, rev) {
+  return change_profile(db, name, doc, site, { revision: rev ?? view().revision, ops });
+}
+
+function rejected(op, revision) {
+  let failed = false;
+  const before = sprintf('%J', [ site, doc, view() ]);
+  try { edit([ op ], revision); }
+  catch (e) { failed = true; }
+  if (!failed || before != sprintf('%J', [ site, doc, view() ])) die('invalid patch was not rejected');
+}
+
+const current = view();
+if (items('dns')[0].value.rules || items('dns')[0].value.servers || items('route')[0].value.rule_set ||
+    items('route')[0].value.rules || length(items('inbound')) || length(items('route_rule')) != 6)
+  die('child collections must have a single owner');
+
+const log = items('log')[0], client = items('http_client')[0];
+const dns = items('dns_rule'), route = items('route_rule');
+const stale = current.revision;
+edit([
+  { kind: 'log', id: log.id, action: 'set', value: { timestamp: false } },
+  { kind: 'ntp', id: 'ntp', action: 'set', value: { enabled: false, server_port: 125, tcp_fast_open: true } },
+  { kind: 'cache_file', id: 'cache_file', action: 'set', value: { buffer_size: 2097152 } },
+  { kind: 'service', id: 'api', action: 'add', value: { type: 'api', listen_port: 9091,
+      dashboard: { enabled: true, http_client: 'HTTP Client', extra_test_key: false } }, extra: { enabled: false } },
+]);
+if (site.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
+    site.experimental.cache_file.buffer_size !== 2097152 || items('service')[0].extra.enabled !== false ||
+    exists(site.services[0], 'enabled')) die('native primitive types or metadata');
+rejected({ action: 'set', kind: 'ntp', id: 'ntp', value: { enabled: true } }, stale);
+rejected({ action: 'set', kind: 'route', id: 'route', value: { rules: [] } });
+rejected({ action: 'set', kind: 'dns', id: 'dns', value: { servers: [] } });
+rejected({ action: 'set', kind: 'ntp', id: 'ntp', values: { enabled: '1' } });
+rejected({ action: 'delete', kind: 'http_client', id: client.id });
+rejected({ action: 'delete', kind: 'route_rule', id: route[0].id });
+rejected({ action: 'set', kind: 'outbound', id: 'global', value: { tag: 'Renamed' } });
+rejected({ action: 'order', kind: 'dns_rule', ids: [ dns[1].id, dns[0].id ] });
+rejected({ action: 'set', kind: 'outbound', id: 'proxy', value: { policy_path: 'forbidden' } });
+rejected({ action: 'set', kind: 'dns_rule', id: dns[0].id, extra: { builtin: 'fakeip' } });
+
+// A rule's extra information and ID follow the rule, even after a content
+// change followed by inserting the original condition again.
+const old = route[4];
+edit([
+  { kind: 'route_rule', id: old.id, action: 'set', value: { domain_suffix: [ 'edited.test' ] }, unset: [ 'rule_set' ] },
+  { kind: 'route_rule', id: 'manual_rule', action: 'add', value: old.value },
+  { kind: 'route_rule', action: 'order', ids: [ 'manual_rule', route[5].id, old.id ] },
+  { kind: 'dns_rule', id: 'custom_dns', action: 'add', value: { type: 'logical', mode: 'or',
+      rules: [ { query_type: [ 28, 'A' ] }, { type: 'logical', mode: 'and', rules: [ { domain: 'x.test' } ] } ],
+      action: 'reject' }, extra: { comment: 'test', enabled: false } },
+  { kind: 'dns_rule', action: 'order', ids: [ 'custom_dns', dns[0].id, dns[1].id ] },
+]);
+const ordered = items('route_rule'), custom = items('dns_rule')[0];
+if (ordered[0].id != route[0].id || ordered[4].id != 'manual_rule' || ordered[6].id != old.id ||
+    ordered[6].extra.comment != old.extra.comment || ordered[4].extra.comment ||
+    custom.extra.enabled !== false || custom.value.rules[0].query_type[0] !== 28 ||
+    custom.value.rules[1].rules[0].domain != 'x.test' || exists(custom.value, 'comment'))
+  die('native rules lost order or metadata');
+
+edit([ { kind: 'dns_rule', action: 'restore' } ]);
+if (length(doc.dns.rules) != 2 || length(doc.route.rules) != 7 || doc.dns.rules[1].rewrite_ttl !== 30 ||
+    items('dns_rule')[1].extra.builtin != 'fakeip') die('DNS reset touched other config');
+edit([ { kind: 'route_rule', action: 'restore' } ]);
+if (length(doc.route.rules) != 6 || doc.ntp.server_port !== 125 || items('route_rule')[0].extra.builtin != 'sniff')
+  die('route reset touched other config');
+
+const local = items('dns_server')[0];
+edit([
+  { kind: 'route', action: 'set', id: 'route', value: {
+      default_domain_resolver: { server: 'local', rewrite_ttl: 0 }, default_http_client: 'HTTP Client' } },
+  { kind: 'dns', action: 'set', id: 'dns', value: { final: 'local' } },
+  { kind: 'ntp', action: 'set', id: 'ntp', value: { domain_resolver: 'local' } },
+  { kind: 'http_client', action: 'set', id: client.id, value: {
+      domain_resolver: { server: 'local', timeout: '10s' }, headers: { http_client: 'HTTP Client' } } },
+  { kind: 'dns_rule', action: 'add', id: 'lookup', value: { server: 'local', preferred_by: 'local',
+      dns_server_address: { local: ['192.0.2.1'] }, dns_search_domain: { local: 'home' } } },
+]);
+edit([
+  { kind: 'dns_server', action: 'set', id: local.id, value: { tag: 'lan' } },
+  { kind: 'http_client', action: 'set', id: client.id, value: { tag: 'changed-client' } },
+]);
+if (doc.ntp.domain_resolver != 'lan' || doc.route.default_domain_resolver.server != 'lan' ||
+    doc.route.default_domain_resolver.rewrite_ttl !== 0 || doc.dns.final != 'lan' ||
+    doc.http_clients[0].domain_resolver.server != 'lan' || doc.dns.rules[2].server != 'lan' ||
+    doc.dns.rules[2].preferred_by != 'lan' || doc.dns.rules[2].dns_search_domain.lan != 'home' ||
+    doc.dns.rules[2].dns_server_address.lan[0] != '192.0.2.1' || exists(doc.dns.rules[2].dns_search_domain, 'local') ||
+    doc.route.default_http_client != 'changed-client' || site.services[0].dashboard.http_client != 'changed-client' ||
+    site.services[0].dashboard.extra_test_key !== false || doc.http_clients[0].headers.http_client != 'HTTP Client')
+  die('native DNS and client references');
+change_settings(db, { logs: { retention_days: '12' }, router: { bypass_user: [ 'dnsmasq', 'nobody' ] } });
+const prefs = settings(db);
+if (prefs.logs.retention_days !== '12' || length(prefs.router.bypass_user) != 2 || prefs.main)
+  die('plugin settings scope');
+let blocked = false;
+try { change_settings(db, { main: { profile: 'other' } }); } catch (e) { blocked = true; }
+if (!blocked) die('unlisted settings accepted');
+print('ok   native snapshots, settings, metadata, nested rules, restore, tags and conflicts\n');

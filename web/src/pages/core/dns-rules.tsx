@@ -8,10 +8,11 @@ import { RuleTable } from '@/components/rules/rule-table'
 import { DeleteSectionDialog } from '@/components/section-table'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
-import { loadDnsDefaults, readDnsRows, reorderCustomDnsRows, replaceDnsRows, splitDnsRows, writeDnsRows, type DnsRow } from '@/lib/dns-rule-data'
+import { loadDnsDefaults, readDnsRows, reorderCustomDnsRows, splitDnsRows, writeDnsRows, type DnsRow } from '@/lib/dns-rule-data'
 import { actionOf, dnsRulesError, matchRows, matchSummary, unhandledFields } from '@/lib/dns-rules'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { profileQuery, type Profile } from '@/lib/policy'
+import { applyEdits } from '@/lib/config'
+import type { Profile } from '@/lib/policy'
 import { DnsRuleDefaults } from '@/pages/core/dns-rule-defaults'
 import { DnsRuleDialog, type DnsEditor } from '@/pages/core/dns-rule-dialog'
 
@@ -43,24 +44,15 @@ export function DnsRules({ profile }: { profile: Profile }) {
     retry: false,
     refetchOnWindowFocus: false,
   })
-  const { rows, error } = useMemo(() => {
-    try {
-      return { rows: readDnsRows(profile), error: '' }
-    } catch (e) {
-      return { rows: [], error: (e as Error).message }
-    }
-  }, [profile])
-  const { builtin, custom } = useMemo(() => splitDnsRows(rows, defaults.data ?? []), [rows, defaults.data])
+  const rows = useMemo(() => readDnsRows(profile), [profile])
+  const { builtin, custom } = useMemo(() => splitDnsRows(rows), [rows])
   const save = useMutation({
     mutationFn: ({ next, restore }: { next: DnsRow[]; message: string; restore?: boolean }) =>
       untilApplied(async () => {
-        if (!restore) return writeDnsRows(profile, rows, next)
-        // Anonymous section IDs may change if another tab edits the profile.
-        const current = await queryClient.fetchQuery({ ...profileQuery, staleTime: 0 })
-        if (current.config !== profile.config) throw new Error('当前配置已切换，请重新确认')
-        const failure = dnsRulesError(current, next)
+        if (!restore) return writeDnsRows(profile, next)
+        const failure = dnsRulesError(profile, next)
         if (failure) throw new Error(failure)
-        await replaceDnsRows(current, next)
+        await applyEdits(profile, { action: 'restore', kind: 'dns_rule' })
       }),
     onSuccess: async ({ effect }, { message, restore }) => {
       if (restore) {
@@ -120,7 +112,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
           <p role="alert" className="text-sm text-destructive">{defaults.error.message}</p>
           <Button variant="outline" size="sm" onClick={() => defaults.refetch()}>重试</Button>
         </div>
-      ) : error ? <p role="alert" className="text-sm text-destructive">{error}</p> : (
+      ) : (
         <RuleTable
           title="DNS 规则"
           loading={defaults.isPending}
@@ -146,7 +138,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
             setEditor({ index, row: { id: 'new', rule, comment: '', enabled: true }, insert: true })
           }}
           onCopy={(source) => {
-            const row = { ...source, id: 'copy', section: undefined, builtin: undefined, rule: { ...source.rule } }
+            const row = { ...source, id: 'copy', builtin: undefined, rule: { ...source.rule } }
             if (row.rule.tag) row.rule.tag = `${row.rule.tag}-copy`
             setEditor({ index: rows.indexOf(source) + 1, row, insert: true })
           }}
@@ -160,7 +152,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
           profile={profile}
           builtin={builtin}
           defaults={defaults.data}
-          count={error ? null : rows.length}
+          count={rows.length}
           pending={save.isPending}
           onEdit={(item) => setEditor({ ...item, insert: false })}
           onClose={() => setDefaultsOpen(false)}

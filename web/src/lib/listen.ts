@@ -3,8 +3,7 @@ import { z } from 'zod'
 // All listeners expose the same sing-box fields, regardless of service type.
 export function listenValues(fields: Record<string, unknown>) {
   const text = (name: string) => String(fields[name] ?? '')
-  // API fields come from JSON; inbound rows use the form adapter's 1/0 flags.
-  const enabled = (name: string) => fields[name] === true || fields[name] === '1'
+  const enabled = (name: string) => fields[name] === true
   return {
     listen: text('listen') || '127.0.0.1',
     listen_port: text('listen_port'),

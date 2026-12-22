@@ -154,6 +154,11 @@ run_migrate() {
 }
 
 if [ $# = 0 ]; then
+  # The native editor also runs on the host with ucode and an isolated UCI directory.
+  mkdir -p "$TMP/editor/.uci" || exit 1
+  cp "$ROOT/hako/files/hako.conf" "$TMP/editor/hako" || exit 1
+  HAKO_CONFDIR="$TMP/editor" HAKO_SAVEDIR="$TMP/editor/.uci" HAKO_TEMPLATE_DIR="$ROOT/hako/files/template" \
+    "$UCODE" -L "$TMP/lib/*.uc" "$ROOT/tests/native-editor.uc" || exit 1
   for dir in "$CASES"/*/; do
     dir=${dir%/}
     set -- "$@" "${dir##*/}"

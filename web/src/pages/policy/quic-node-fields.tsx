@@ -1,4 +1,6 @@
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { itemsOf } from '@/lib/config'
+import { nodeInput, nodePatch } from '@/lib/node-draft'
 import { label, type Profile } from '@/lib/policy'
 import { QUIC_NODE_FIELDS, usesRealm } from '@/lib/quic-nodes'
 import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
@@ -18,12 +20,12 @@ export function QuicNodeField({ name, choices, width = quicWidth, ...props }: No
   if (field.kind === 'password') return <NodeSecret {...props} name={name} title={field.label} width={width} />
   const input = (
     <OptionField id={'node-' + name} label={field.label} width={width}
-      value={field.kind === 'switch' ? values[name] === '1' : values[name]}
+      value={nodeInput(values, field)}
       inputType={field.unit ? 'number' : undefined} unit={field.unit}
       itemLabel={name === 'realm_stun_servers' ? 'STUN 服务器' : '端口范围'}
       choices={choices ?? (field.choices && Object.fromEntries(field.choices))}
       invalid={name in invalid} error={invalid[name]}
-      onChange={(next) => onChange({ [name]: typeof next === 'boolean' ? (next ? '1' : '') : next })} />
+      onChange={(next) => onChange(nodePatch(values, field, next))} />
   )
   return field.disabled
     ? <fieldset className="min-w-0 disabled:opacity-50" disabled={field.disabled(values)}>{input}</fieldset>
@@ -37,7 +39,7 @@ export function ObfsFields(props: NodeFieldProps) {
         <QuicNodeField {...props} name="obfs_type" />
         <QuicNodeField {...props} name="obfs_password" />
       </FieldSection>
-      {props.values.obfs_type === 'gecko' && (
+      {props.values.obfs.type === 'gecko' && (
         <FieldSection title="Gecko">
           <QuicNodeField {...props} name="obfs_min_packet_size" />
           <QuicNodeField {...props} name="obfs_max_packet_size" />
@@ -48,8 +50,8 @@ export function ObfsFields(props: NodeFieldProps) {
 }
 
 export function RealmFields({ profile, ...props }: NodeFieldProps & { profile: Profile }) {
-  const clients = profile.sections.filter((item) => item['.type'] === 'http_client' && item.enabled !== '0')
-  const choices = Object.fromEntries([['', '默认 HTTP 客户端'], ...clients.map((item) => [item['.name'], label(item)])])
+  const clients = itemsOf(profile, 'http_client').filter(item => item.extra.enabled)
+  const choices = Object.fromEntries([['', '默认 HTTP 客户端'], ...clients.map((item) => [label(item), label(item)])])
   return (
     <div className={layout}>
       <FieldSection title="Realm" action={<SingBoxDocs page="outbound/hysteria2" />}>
@@ -64,7 +66,7 @@ export function RealmFields({ profile, ...props }: NodeFieldProps & { profile: P
             <QuicNodeField {...props} name="realm_ip_version" />
             <QuicNodeField {...props} name="realm_http_client" choices={choices} />
           </FieldSection>
-          {props.values.realm_ip_version !== '6' && (
+          {props.values.realm.ip_version !== '6' && (
             <FieldSection title="port_mapping">
               <QuicNodeField {...props} name="realm_port_mapping_enabled" />
               <QuicNodeField {...props} name="realm_port_mapping_timeout" />

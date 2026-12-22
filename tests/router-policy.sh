@@ -40,8 +40,11 @@ EOF
 
 save_node() {
   work=$(mktemp -d "$tmp/edit.XXXXXX")
-  printf '{"type":"socks","tag":"%s","server":"192.0.2.3","server_port":"1080","password":"","headers":[]}\n' "$2" > "$work/request"
-  ucode "$HAKO_APP/ucode/manage.uc" node default "$1" "$work" > "$tmp/result"
+  op=add
+  if grep -q "option id '$1'" "$tmp/hako"; then op=set; fi
+  rev=$(ucode "$root/tests/snapshot.uc" default)
+  printf '{"revision":"%s","ops":[{"action":"%s","kind":"outbound","id":"%s","value":{"type":"socks","tag":"%s","server":"192.0.2.3","server_port":1080}}]}\n' "$rev" "$op" "$1" "$2" > "$work/request"
+  ucode "$HAKO_APP/ucode/manage.uc" native default profile "$work" > "$tmp/result"
 }
 
 reject_duplicate() {

@@ -24,7 +24,7 @@ const validLeaseRow = (row: string) => row.split(/[\s,]+/).every((file) => !file
 export function RouteSettings({ profile }: { profile: Profile }) {
   const values = routeValues(profile)
   // a form of the route read, again once it is saved
-  return <RouteForm key={JSON.stringify(values)} profile={profile} values={values} />
+  return <RouteForm key={profile.revision} profile={profile} values={values} />
 }
 
 function RouteForm({ profile, values }: { profile: Profile; values: RouteValues }) {
@@ -42,9 +42,9 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
   // the empty choice is sing-box's own: the first http client, when there is one
   const clients: Record<string, string> = Object.fromEntries([
     ['', httpClients(profile).length ? '第一个 HTTP 客户端' : '未定义 HTTP 客户端'],
-    ...httpClients(profile).map((client) => [client['.name'], label(client)]),
+    ...httpClients(profile).map((client) => [label(client), label(client)]),
   ])
-  const resolvers: Record<string, string> = Object.fromEntries(domainResolvers(profile).map((server) => [server['.name'], label(server)]))
+  const resolvers: Record<string, string> = Object.fromEntries(domainResolvers(profile).map((server) => [label(server), label(server)]))
 
   const form = useForm({
     defaultValues: values,
@@ -144,7 +144,6 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
                   </form.Field>
                 )}
               </div>
-              {!values.resolverFields && <p role="alert" className="text-xs text-destructive">请检查 default_domain_resolver_fields 的格式</p>}
             </FieldRow>
           )}
         </form.Field>

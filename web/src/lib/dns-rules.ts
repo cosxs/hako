@@ -41,7 +41,7 @@ export function responseChoices(rows: DnsRow[]) {
   const choices: Record<string, string> = Object.create(null)
   for (const { enabled, rule } of rows) {
     if (!enabled || actionOf(rule) !== 'evaluate') continue
-    if (rule.tag) choices[JSON.stringify(rule.tag)] = String(rule.tag)
+    if (rule.tag) choices['tag:' + rule.tag] = String(rule.tag)
     else choices.true = 'true（最近一次未命名的预查询）'
   }
   return choices
@@ -79,7 +79,7 @@ export function dnsRowError(rule: DnsRule) {
 export function dnsRulesError(profile: Profile, rows: DnsRow[]) {
   const servers = new Set(dnsServers(profile).map(label))
   const configServers = dnsConfigServerChoices(profile)
-  const sets = new Set(ruleSets(profile).filter((set) => set.enabled !== '0').map(label))
+  const sets = new Set(ruleSets(profile).filter((set) => set.extra.enabled).map(label))
   const tags = new Set<string>()
   const evaluating = rows.some((row) => row.enabled && actionOf(row.rule) === 'evaluate')
   let unnamed = false

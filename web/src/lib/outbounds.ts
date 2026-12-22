@@ -1,18 +1,14 @@
-import { list, type ConfigSection } from '@/lib/config'
-import { isGroup, label, type Profile } from '@/lib/policy'
+import { list } from '@/lib/config'
+import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
 import { ACTION_FIELDS } from '@/lib/route-actions'
-import { call } from '@/lib/ubus'
 
-// editing the outbounds of a profile, groups and nodes alike. A reference to
-// an outbound is its section name or its tag, as the generator looks one up
-
-// the outbound a reference names: a group or node of the profile
+// Native references always name tags. Only edits and subscription caches use IDs.
 export function findOutbound(profile: Profile, ref: string) {
-  return profile.outbounds.find((section) => section['.name'] === ref) ?? profile.outbounds.find((section) => section.tag === ref)
+  return profile.outbounds.find(item => label(item) === ref)
 }
 
-function refers(value: string | string[] | undefined, section: ConfigSection) {
-  return list(value).some((ref) => ref === section['.name'] || ref === label(section))
+function refers(value: unknown, section: OutboundItem) {
+  return list(value).includes(label(section))
 }
 
 // the groups that contain a group, directly or through others, as the
@@ -20,10 +16,10 @@ function refers(value: string | string[] | undefined, section: ConfigSection) {
 // every group not hidden. One of them listed by the group makes a loop
 export function groupContainers(profile: Profile, name: string | null) {
   const groups = profile.outbounds.filter(isGroup)
-  const contains = (group: ConfigSection, member: ConfigSection) =>
-    group !== member && (refers(group.outbounds, member) || refers(group.include_other_group, member) || (group['.name'] === 'global' && member.hidden !== '1'))
-  const containers = new Set<ConfigSection>()
-  const self = groups.find((group) => group['.name'] === name)
+  const contains = (group: OutboundItem, member: OutboundItem) =>
+    group !== member && (refers(group.value.outbounds, member) || refers(group.extra.include_other_group, member) || (group.id === 'global' && !member.extra.hidden))
+  const containers = new Set<OutboundItem>()
+  const self = groups.find((group) => group.id === name)
   if (!self) return containers
 
   for (let grown = true; grown;) {
@@ -41,60 +37,29 @@ export function groupContainers(profile: Profile, name: string | null) {
 // deleting it leaves without it, and the rest by where it is, which keep it
 // from being deleted: a rule or anything connecting through it would go
 // elsewhere unnoticed
-export function outboundUsers(profile: Profile, section: ConfigSection) {
+export function outboundUsers(profile: Profile, section: OutboundItem) {
   const groups = profile.outbounds.filter(
-    (group) => isGroup(group) && group !== section && (refers(group.outbounds, section) || refers(group.include_other_group, section) || refers(group.default, section)),
+    (group) => isGroup(group) && group !== section && (refers(group.value.outbounds, section) || refers(group.extra.include_other_group, section) || refers(group.value.default, section)),
   )
   const blockers: string[] = []
 
-  for (const other of profile.sections) {
+  const names: Record<string, string> = { dns_server: 'DNS 服务器', ntp: 'NTP', http_client: 'HTTP 客户端', outbound: '节点' }
+  for (const other of profile.items) {
     if (other === section) continue
-    const type = other['.type']
-    if (type === 'route_rule' && other.outbound != null && refers(other.outbound, section)) blockers.push(`规则：${describeRule(other)}`)
-    if (type === 'route' && refers(other.final, section)) blockers.push('路由：默认出站')
-    if (other.detour != null && refers(other.detour, section)) blockers.push(`${SECTION_NAMES[type] ?? type} ${label(other)}：经由它连接`)
-    if ((type === 'outbound' || type === 'http_client' || type === 'ntp' || type === 'dns_server') && typeof other.dial_fields === 'string') {
-      const detour = dialDetour(other.dial_fields)
-      if (detour && refers(detour, section)) {
-        const owner = type === 'ntp' ? 'NTP' : `${SECTION_NAMES[type]} ${label(other)}`
-        blockers.push(`${owner} 的拨号字段引用了这个出站`)
-      }
+    const { kind, value, extra } = other
+    if (kind === 'route_rule' && refers(value.outbound, section)) {
+      const key = Object.keys(value).find(k => !ACTION_FIELDS.has(k) && !['action', 'type', 'mode', 'invert'].includes(k))
+      const summary = key ? key + ' ' + list(value[key]).slice(0, 3).join('、') : '没有条件的规则'
+      blockers.push('规则：' + (extra.comment || summary))
+    }
+    if (kind === 'route' && refers(value.final, section)) blockers.push('路由：默认出站')
+    if (kind === 'clash_api' && refers(value.external_ui_download_detour, section)) blockers.push('Clash API：经由它下载面板')
+    if (names[kind] && refers(value.detour, section)) {
+      const owner = kind === 'ntp' ? 'NTP' : names[kind] + ' ' + label(other)
+      blockers.push(owner + ' 的拨号字段引用了这个出站')
     }
   }
-  if (profile.clashDetour && refers(profile.clashDetour, section)) blockers.push('Clash API：经由它下载面板')
-
   return { groups, blockers }
-}
-
-const SECTION_NAMES: Record<string, string> = { dns_server: 'DNS 服务器', ntp: 'NTP', http_client: 'HTTP 客户端', outbound: '节点' }
-
-// the options of a rule that are no condition
-const RULE_OPTIONS = new Set(['action', ...ACTION_FIELDS, 'builtin', 'hidden', 'enabled', 'comment', 'type', 'mode', 'id', 'invert'])
-
-// a rule as its comment, or else its first condition
-function describeRule(rule: ConfigSection) {
-  if (rule.comment) return String(rule.comment)
-  const key = Object.keys(rule).find((key) => !key.startsWith('.') && !RULE_OPTIONS.has(key))
-  if (!key) return '没有条件的规则'
-  const values = list(rule[key])
-  return `${key} ${values.slice(0, 3).join('、')}${values.length > 3 ? ' 等' : ''}`
-}
-
-function dialDetour(json: string) {
-  try {
-    const fields = JSON.parse(json)
-    return typeof fields?.detour === 'string' ? (fields.detour as string) : undefined
-  } catch {
-    return undefined
-  }
-}
-
-// The router checks the proposed tag against the latest subscription cache
-// before committing the node, even if a download finished during editing.
-export async function saveNode(profile: string, section: ConfigSection | null, values: Record<string, string | string[]>) {
-  const name = section?.['.name'] ?? `node_${Date.now()}`
-  const response = await call<{ result: boolean; error?: string }>('luci.hako', 'node_save', { profile, name, values: JSON.stringify(values) })
-  if (!response.result) throw new Error(response.error || '节点保存失败')
 }
 
 // a name not taken by any outbound, for a copy

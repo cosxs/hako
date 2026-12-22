@@ -1,5 +1,6 @@
 import { FieldSection, OptionField } from '@/components/fields'
 import { Textarea } from '@/components/ui/textarea'
+import { list, text } from '@/lib/config'
 import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
 
 const grid = 'grid min-w-0 grid-cols-1 items-start gap-5 md:grid-cols-2'
@@ -8,7 +9,7 @@ const width = 'w-full @min-[23rem]:w-[calc(100%-12rem)]'
 export function SshFields({ advanced, ...props }: NodeFieldProps & { advanced: boolean }) {
   const { values, onChange, invalid } = props
   const option = (key: string, itemLabel?: string) => (
-    <OptionField id={`node-${key}`} label={key} value={values[key]} invalid={key in invalid}
+    <OptionField id={`node-${key}`} label={key} value={itemLabel ? list(values[key]) : text(values[key])} invalid={key in invalid}
       width={width} itemLabel={itemLabel} onChange={(next) => onChange({ [key]: Array.isArray(next) ? next : String(next) })} />
   )
   if (advanced) return (

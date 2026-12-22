@@ -61,6 +61,7 @@ define Package/hako/install
 	$(INSTALL_DATA) ./files/ucode/manage.uc $(1)/usr/share/hako/ucode/manage.uc
 	$(INSTALL_DATA) ./files/ucode/ready.uc $(1)/usr/share/hako/ucode/ready.uc
 	$(INSTALL_DATA) ./files/ucode/due.uc $(1)/usr/share/hako/ucode/due.uc
+	$(INSTALL_DATA) ./files/ucode/legacy.uc $(1)/usr/share/hako/ucode/legacy.uc
 	$(INSTALL_DATA) ./files/ucode/native-migrate.uc $(1)/usr/share/hako/ucode/native-migrate.uc
 	$(INSTALL_DATA) ./files/ucode/generate.uc $(1)/usr/share/hako/ucode/generate.uc
 	$(INSTALL_DATA) ./files/ucode/firewall.uc $(1)/usr/share/hako/ucode/firewall.uc
@@ -70,7 +71,6 @@ define Package/hako/install
 
 	# modules shared with luci-app-hako: import ... from 'hako.clash'
 	$(INSTALL_DIR) $(1)/usr/share/ucode/hako
-	$(INSTALL_DATA) ./files/ucode/forms.uc $(1)/usr/share/ucode/hako/forms.uc
 	$(INSTALL_DATA) ./files/ucode/editor.uc $(1)/usr/share/ucode/hako/editor.uc
 	$(INSTALL_DATA) ./files/ucode/native.uc $(1)/usr/share/ucode/hako/native.uc
 	$(INSTALL_DATA) ./files/ucode/clash.uc $(1)/usr/share/ucode/hako/clash.uc

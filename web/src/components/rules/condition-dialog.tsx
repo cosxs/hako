@@ -12,7 +12,7 @@ import {
   addressGroup, addressGroupError, addressGroups, addressMap, addressValues, DNS_SERVER_MAPS,
   validAddress, validInterfaceName, validSearchDomain,
 } from '@/lib/address-conditions'
-import { CONDITIONS, conditionKeys, conditionOptions, conditionRows, conditionValues, initialValue, MATCH_SOURCE, validCondition, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
+import { CONDITIONS, conditionKeys, conditionValue, conditionRows, conditionValues, initialValue, MATCH_SOURCE, validCondition, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
 import { RCODE_ERROR } from '@/lib/dns-rcode'
 import { devicesQuery } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
@@ -44,9 +44,9 @@ export function ConditionDialog({
   const form = useForm({
     defaultValues: {
       key: startKey,
-      value: options ? conditionRows(profile, startKey, options) : initialValue(startKey, choices),
+      value: options ? conditionRows(startKey, options) : initialValue(startKey, choices),
       entries: initialGroups(startKey),
-      matchSource: options?.[MATCH_SOURCE] === '1',
+      matchSource: options?.[MATCH_SOURCE] === true,
     },
     validationLogic: revalidateLogic(),
     validators: {
@@ -72,11 +72,10 @@ export function ConditionDialog({
       delete next[startKey]
       delete next[MATCH_SOURCE]
       delete next.invert
-      const values = CONDITIONS[value.key].kind === 'map'
-        ? [JSON.stringify(addressMap(value.entries))]
-        : conditionValues(value.key, value.value)
-      Object.assign(next, conditionOptions(profile, value.key, values))
-      if (value.key === 'rule_set' && value.matchSource) next[MATCH_SOURCE] = '1'
+      next[value.key] = CONDITIONS[value.key].kind === 'map'
+        ? addressMap(value.entries)
+        : conditionValue(value.key, conditionValues(value.key, value.value))
+      if (value.key === 'rule_set' && value.matchSource) next[MATCH_SOURCE] = true
       onDone(next)
       onOpenChange(false)
     },

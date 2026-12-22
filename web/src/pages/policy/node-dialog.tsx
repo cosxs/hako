@@ -8,23 +8,24 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { groupStateQuery } from '@/lib/groups'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { fieldTab, NODE_FIELDS, nodeErrors, nodeOptions, nodeTabs, nodeValues, switchProtocol, tabDisabled, TABS, type NodeValues, type Tab } from '@/lib/node-fields'
-import { copyName, saveNode } from '@/lib/outbounds'
-import { label, type Profile } from '@/lib/policy'
-import type { ConfigSection } from '@/lib/config'
+import { TABS, type NodePatch, type NodeValues, type Tab } from '@/lib/node-draft'
+import { fieldTab, NODE_FIELDS, nodeErrors, saveNode, nodeTabs, nodeValues, switchProtocol, tabDisabled } from '@/lib/node-fields'
+import { copyName } from '@/lib/outbounds'
+import { label, type OutboundItem, type Profile } from '@/lib/policy'
 import { cn } from '@/lib/utils'
 import { ProxyNodeFields } from '@/pages/policy/proxy-node-fields'
 
-export function NodeDialog({ profile, section, copy = false, onOpenChange }: {
+export function NodeDialog({ profile: initialProfile, section, copy = false, onOpenChange }: {
   profile: Profile
-  section: ConfigSection | null
+  section: OutboundItem | null
   copy?: boolean
   onOpenChange: (open: boolean) => void
 }) {
+  const [profile] = useState(initialProfile)
   const client = useQueryClient()
   const editing = copy ? null : section
-  const taken = profile.outbounds.filter((other) => other['.name'] !== editing?.['.name']).map(label)
-  const sources = useQuery(groupStateQuery(profile.config))
+  const taken = profile.outbounds.filter((other) => other.id !== editing?.id).map(label)
+  const sources = useQuery(groupStateQuery(profile.name))
   // Use final tags, including prefixes, before any group member filtering.
   const subscribed = useMemo(() => new Set(Object.values(sources.data?.nodes ?? {}).flatMap((nodes) => nodes.map((node) => node.tag))), [sources.data])
   const [values, setValues] = useState(() => {
@@ -35,14 +36,14 @@ export function NodeDialog({ profile, section, copy = false, onOpenChange }: {
   const [tab, setTab] = useState<Tab>('general')
   const [submitted, setSubmitted] = useState(false)
   // Keep a manually chosen port across protocols, never SSH's suggested 22.
-  const explicitPort = useRef(section?.server_port ?? '')
+  const explicitPort = useRef(String(section?.value.server_port ?? ''))
   const type = String(values.type)
   const tabs = nodeTabs(type, values)
   const current = tabs.includes(tab) && !tabDisabled(tab, values) ? tab : 'general'
   const invalid = submitted ? nodeErrors(values, taken, subscribed) : {}
 
   const save = useMutation({
-    mutationFn: (draft: NodeValues) => untilApplied(() => saveNode(profile.config, editing, nodeOptions(draft))),
+    mutationFn: (draft: NodeValues) => untilApplied(() => saveNode(profile, section, copy, draft)),
     onSuccess: ({ effect }, draft) => {
       effectToast(`${editing ? '已保存' : '已添加'} ${String(draft.tag).trim()}`, effect)
       client.invalidateQueries({ queryKey: ['hako'] })
@@ -54,10 +55,10 @@ export function NodeDialog({ profile, section, copy = false, onOpenChange }: {
     },
   })
 
-  function change(patch: NodeValues) {
-    if ('server_port' in patch) explicitPort.current = patch.server_port
+  function change(patch: NodePatch) {
+    if (patch.server_port != null) explicitPort.current = patch.server_port
     if (patch.type && patch.type !== type) {
-      setValues(switchProtocol({ ...values, ...patch, server_port: explicitPort.current }))
+      setValues(switchProtocol(values, patch.type, explicitPort.current))
       setTab('general')
       setSubmitted(false)
     } else {
@@ -70,7 +71,7 @@ export function NodeDialog({ profile, section, copy = false, onOpenChange }: {
     setSubmitted(true)
     const errors = submitted ? invalid : nodeErrors(values, taken, subscribed)
     if (Object.keys(errors).length) {
-      const first = tabs.find((item) => NODE_FIELDS.some((field) => field.key in errors && fieldTab(field, values) === item))
+      const first = tabs.find((item) => item in errors || NODE_FIELDS.some((field) => field.key in errors && fieldTab(field, values) === item))
       setTab(first ?? 'general')
       return
     }

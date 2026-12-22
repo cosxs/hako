@@ -23,19 +23,64 @@ manage() {
   printf '%s\n' "$4" > "$wd/request"
   ucode "$HAKO_APP/ucode/manage.uc" "$1" "$2" "$3" "$wd" > "$tmp/reply" || { cat "$tmp/reply"; return 1; }
 }
+profile_edit() {
+  owner=$1
+  revision=$(ucode "$root/tests/snapshot.uc" "$owner")
+  manage native "$owner" profile "{\"revision\":\"$revision\",\"ops\":$2}"
+}
 manage create other profile '{"title":"第二份配置"}'
-manage edit default profile '{"ops":[{"action":"set","id":"dns","values":{"timeout":"18s"}}]}'
+profile_edit default '[{"action":"set","id":"dns","kind":"dns","value":{"timeout":"18s"}}]'
 grep -q '18s' "$file"
 if grep -q '18s' "$HAKO_ROOT/profiles/other.json"; then exit 1; fi
-manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"mtu":"1420"}}]}'
+cp "$file" "$tmp/base-profile"
+cp "$HAKO_ROOT/sing-box.json" "$tmp/base-site"
+manage settings default profile '{"changes":{"latency":{"timeout":"9s"},"router":{"bypass_user":["dnsmasq","qa_daemon"]}}}'
+grep -q 'qa_daemon' "$tmp/hako"
+cmp "$file" "$tmp/base-profile"
+cmp "$HAKO_ROOT/sing-box.json" "$tmp/base-site"
+cp "$tmp/hako" "$tmp/base-index"
+if manage settings default profile '{"changes":{"main":{"enabled":"1"}}}' >/dev/null; then exit 1; fi
+# A failure after a mixed device + profile batch must install none of it.
+if profile_edit default '[
+  {"kind":"log","id":"log","action":"set","value":{"timestamp":false}},
+  {"kind":"route","id":"route","action":"set","value":{"unknown_route_field":42}},
+  {"kind":"dns_rule","id":"manual_bad","action":"add","value":{"action":"reject"},"extra":{"comment":"not-committed"}}
+]' >/dev/null; then exit 1; fi
+grep -q 'unknown_route_field' "$tmp/reply"
+cmp "$file" "$tmp/base-profile"
+cmp "$HAKO_ROOT/sing-box.json" "$tmp/base-site"
+cmp "$tmp/hako" "$tmp/base-index"
+echo 'ok   plugin settings allowlist and atomic rejection of a multi-document edit'
+# Native writes use the same read snapshot, preflight and commit path as rpcd.
+inbound_revision() {
+  ucode -e '
+    import {cursor} from "uci";
+    import {read_items, load_document, DEVICE_FILE} from "hako.native";
+    import {inbound_snapshot} from "hako.editor";
+    const items = read_items(cursor(getenv("HAKO_CONFDIR"), getenv("HAKO_SAVEDIR")), "@device", load_document(DEVICE_FILE));
+    print(inbound_snapshot("default", items).revision);
+  '
+}
+edit_inbounds() {
+  manage native default profile "{\"revision\":\"$1\",\"ops\":$2}"
+}
+site="$HAKO_ROOT/sing-box.json"
+native_edit() {
+  edit_inbounds "$(inbound_revision)" "$1"
+}
+native_edit '[{"action":"set","id":"tun","kind":"inbound","value":{"mtu":1420}}]'
 grep -q '1420' "$HAKO_ROOT/sing-box.json"
 ucode -e '
   const doc=json(require("fs").readfile(getenv("HAKO_ROOT") + "/sing-box.json"));
   if (length(doc.inbounds) != 1 || doc.inbounds[0].type != "tun") die("factory listeners");
 '
-manage edit default profile '{"ops":[{"action":"add","kind":"inbound","id":"custom_1","values":{"type":"tproxy","tag":"tproxy-in","enabled":"0","listen":"::","listen_port":"7893"}}]}'
+native_edit '[{"action":"add","kind":"inbound","id":"tproxy_1","extra":{"enabled":false},"value":{"type":"tproxy","tag":"tproxy-in","listen":"::","listen_port":7893}}]'
 for network in tcp udp ''; do
-  manage edit default profile "{\"ops\":[{\"action\":\"set\",\"id\":\"custom_1\",\"values\":{\"network\":\"$network\"}}]}"
+  if [ -n "$network" ]; then
+    native_edit "[{\"action\":\"set\",\"kind\":\"inbound\",\"id\":\"tproxy_1\",\"value\":{\"network\":\"$network\"}}]"
+  else
+    native_edit '[{"action":"set","kind":"inbound","id":"tproxy_1","unset":["network"]}]'
+  fi
   ucode -e '
     const fs = require("fs"), doc = json(fs.readfile(ARGV[0]));
     const proxy = filter(doc.inbounds, (i) => i.type == "tproxy")[0];
@@ -45,8 +90,8 @@ for network in tcp udp ''; do
 done
 echo 'ok   TProxy network stored on device, omitted for both, no mode switch'
 # Listener and UDP NAT share the TProxy object but edit disjoint fields.
-manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"network":"udp","udp_timeout":"6m"}}]}'
-manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"listen":"127.0.0.1","listen_port":"17993","bind_interface":"lo","routing_mark":"0x23","reuse_addr":"1","netns":"test","tcp_fast_open":"1","tcp_multi_path":"1","disable_tcp_keep_alive":"1","tcp_keep_alive":"30s","tcp_keep_alive_interval":"10s","udp_fragment":"1","detour":"mixed-in"}}]}'
+native_edit '[{"action":"set","id":"tproxy_1","kind":"inbound","value":{"network":"udp","udp_timeout":"6m"}}]'
+native_edit '[{"action":"set","id":"tproxy_1","kind":"inbound","value":{"listen":"127.0.0.1","listen_port":17993,"bind_interface":"lo","routing_mark":"0x23","reuse_addr":true,"netns":"test","tcp_fast_open":true,"tcp_multi_path":true,"disable_tcp_keep_alive":true,"tcp_keep_alive":"30s","tcp_keep_alive_interval":"10s","udp_fragment":true,"detour":"mixed-in"}}]'
 ucode -e '
   const fs = require("fs");
   const doc = json(fs.readfile(getenv("HAKO_ROOT") + "/sing-box.json"));
@@ -58,31 +103,70 @@ ucode -e '
   for (let k in ["reuse_addr","tcp_fast_open","tcp_multi_path","disable_tcp_keep_alive","udp_fragment"])
     if (t[k] !== true) die(k);
 '
-manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"listen":"::","listen_port":"7893","bind_interface":"","routing_mark":"35","reuse_addr":"","netns":"","tcp_fast_open":"","tcp_multi_path":"","disable_tcp_keep_alive":"","tcp_keep_alive":"","tcp_keep_alive_interval":"","udp_fragment":"","detour":""}}]}'
+native_edit '[{"action":"set","id":"tproxy_1","kind":"inbound","unset":["bind_interface","reuse_addr","netns","tcp_fast_open","tcp_multi_path","disable_tcp_keep_alive","tcp_keep_alive","tcp_keep_alive_interval","udp_fragment","detour"],"value":{"listen":"::","listen_port":7893,"routing_mark":35}}]'
 ucode -e '
   const doc = json(require("fs").readfile(getenv("HAKO_ROOT") + "/sing-box.json"));
   const t = filter(doc.inbounds, (i) => i.type == "tproxy")[0];
   if (t.routing_mark !== 35 || t.udp_timeout !== "6m" || t.network !== "udp" ||
       length(keys(t)) != 7) die("clearing listener overrides");
 '
-manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"network":"","routing_mark":"","udp_timeout":""}}]}'
+native_edit '[{"action":"set","id":"tproxy_1","kind":"inbound","unset":["network","routing_mark","udp_timeout"]}]'
 echo 'ok   TProxy listener types, clearing, network and UDP NAT isolation'
-manage edit default profile '{"ops":[{"action":"set","id":"custom_1","values":{"enabled":"1"}}]}'
+native_edit '[{"action":"set","id":"tproxy_1","kind":"inbound","extra":{"enabled":true}}]'
 grep -q 'tproxy-in' "$wd/config.json"
 grep -q 'tun-in' "$wd/config.json"
 grep -q 'dns-in' "$wd/config.json"
 test -f "$wd/next.nft"
 if grep -q 'tproxy' "$wd/next.nft"; then exit 1; fi
-manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"enabled":"0"}}]}'
+native_edit '[{"action":"set","id":"tun","kind":"inbound","extra":{"enabled":false}}]'
 grep -q 'tproxy-in' "$wd/config.json"
 if grep -Eq 'dns-in|tun-in|default_mark' "$wd/config.json"; then exit 1; fi
 test ! -e "$wd/next.nft"
 test -z "$(ucode "$HAKO_APP/ucode/inspect.uc" "$wd/config.json" firewall_listeners)"
-manage edit default profile '{"ops":[{"action":"set","id":"tun","values":{"enabled":"1"}},{"action":"delete","id":"custom_1"}]}'
+native_edit '[{"action":"set","id":"tun","kind":"inbound","extra":{"enabled":true}},{"action":"delete","id":"tproxy_1","kind":"inbound"}]'
 test -f "$wd/next.nft"
 if grep -q 'tproxy-in' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
 echo 'ok   custom TProxy has no automatic takeover or impact on TUN'
-manage edit default profile '{"ops":[{"action":"add","kind":"inbound","id":"custom_mixed","values":{"type":"mixed","tag":"mixed-test","enabled":"0","listen":"127.0.0.1","listen_port":"17890","users":"[{\"username\":\"one\",\"password\":\"old\"},{\"username\":\"two\",\"password\":\" p two \"}]"}}]}'
+cp "$site" "$tmp/tun-initial"
+native_edit '[
+  {"action":"set","kind":"inbound","id":"tun","value":{"mtu":1432,"strict_route":true,"route_exclude_address_set":["geoip-cn"],"exclude_interface":["lo"],"exclude_mac_address":["02:00:00:00:00:01"],"udp_timeout":"7m","udp_nat_max":1024}},
+  {"action":"add","kind":"inbound","id":"tproxy_test","value":{"type":"tproxy","tag":"tp-test","listen":"127.0.0.1","listen_port":17895,"network":"tcp","udp_mapping":"address_dependent","udp_nat_max":42}}
+]'
+grep -q '02:00:00:00:00:01' "$wd/next.nft"
+cp "$site" "$tmp/tun-native"
+rev=$(inbound_revision)
+for invalid in \
+  '{"action":"set","kind":"inbound","id":"tun","value":{"mtu":"1500"}}' \
+  '{"action":"set","kind":"inbound","id":"tun","value":{"tag":"renamed"}}' \
+  '{"action":"set","kind":"inbound","id":"tun","unset":["address"]}' \
+  '{"action":"set","kind":"inbound","id":"tun","value":{"include_interface":["br-lan"]}}' \
+  '{"action":"set","kind":"inbound","id":"tun","value":{"include_mac_address":["02:00:00:00:00:02"]}}' \
+  '{"action":"add","kind":"inbound","id":"tun_custom","value":{"type":"tun","tag":"extra"}}' \
+  '{"action":"set","kind":"inbound","id":"tproxy_test","value":{"type":"mixed"}}' \
+  '{"action":"set","kind":"inbound","id":"tproxy_test","value":{"network":"icmp"}}' \
+  '{"action":"set","kind":"inbound","id":"tproxy_test","value":{"udp_nat_max":"30"}}'; do
+  if edit_inbounds "$rev" "[$invalid]" >/dev/null; then exit 1; fi
+done
+if manage edit default profile '{"ops":[{"action":"delete","id":"tun"}]}' >/dev/null; then exit 1; fi
+# A profile edit to a different device section must keep both inbound objects.
+profile_edit default '[{"action":"set","id":"log","kind":"log","value":{"level":"info"}}]'
+ucode -e '
+  const fs = require("fs");
+  const a = json(fs.readfile(ARGV[0])), b = json(fs.readfile(ARGV[1]));
+  if (b.log.level != "info" || sprintf("%J", a.inbounds) != sprintf("%J", b.inbounds)) die("device edit");
+  const tun = b.inbounds[0], tp = b.inbounds[1];
+  if (tun.mtu !== 1432 || tun.strict_route !== true || tun.udp_nat_max !== 1024 ||
+      tun.udp_timeout !== "7m" || tun.route_exclude_address_set[0] !== "geoip-cn" ||
+      !tun.auto_redirect || tp.udp_nat_max !== 42 || tp.network !== "tcp") die("native types");
+' "$tmp/tun-native" "$site"
+profile_edit default '[{"action":"set","id":"log","kind":"log","value":{"level":"warn"}}]'
+edit_inbounds "$rev" '[
+  {"action":"delete","kind":"inbound","id":"tproxy_test"},
+  {"action":"set","kind":"inbound","id":"tun","value":{"mtu":1420},"unset":["strict_route","route_exclude_address_set","exclude_interface","exclude_mac_address","udp_timeout","udp_nat_max"]}
+]'
+cmp "$tmp/tun-initial" "$site"
+echo 'ok   native TUN and TProxy types, invalid patches, rule-set tags and unrelated edits'
+native_edit '[{"action":"add","kind":"inbound","id":"mixed_old","extra":{"enabled":false},"value":{"type":"mixed","tag":"mixed-test","listen":"127.0.0.1","listen_port":17890,"users":[{"username":"one","password":"old"},{"username":"two","password":" p two "}]}}]'
 # Simulate native fields which the Mixed form does not own.
 ucode -e '
   const fs = require("fs"), doc = json(fs.readfile(ARGV[0]));
@@ -92,10 +176,10 @@ ucode -e '
   m.set_system_proxy = false;
   fs.writefile(ARGV[0], sprintf("%J", doc));
 ' "$HAKO_ROOT/sing-box.json"
-manage edit default profile '{"ops":[{"action":"set","id":"custom_mixed","values":{"udp_timeout":"7m","reuse_addr":"1","bind_interface":"lo"}}]}'
+native_edit '[{"action":"set","id":"mixed_old","kind":"inbound","value":{"udp_timeout":"7m","reuse_addr":true,"bind_interface":"lo"}}]'
 grep -q ' p two ' "$HAKO_ROOT/sing-box.json"
 mixed_users() {
-  manage edit default profile "$(ucode -e 'print(sprintf("%J",{ops:[{action:"set",id:"custom_mixed",values:{users:ARGV[0]}}]}));' "$1")"
+  native_edit "[{\"action\":\"set\",\"kind\":\"inbound\",\"id\":\"mixed_old\",\"value\":{\"users\":$1}}]"
 }
 for invalid in 'bad-json' '[null]' '[{"username":"one","password":""}]' '[{"username":"one","password":"a"},{"username":"one","password":"b"}]'; do
   if mixed_users "$invalid" >/dev/null 2>&1; then exit 1; fi
@@ -112,10 +196,56 @@ ucode -e '
 if grep -q ' p two ' "$tmp/hako"; then exit 1; fi
 mixed_users '[{"username":"two","password":" p two "}]'
 if grep -q 'changed' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
-mixed_users ''
+native_edit '[{"action":"set","kind":"inbound","id":"mixed_old","unset":["users"]}]'
 if grep -q '"users"' "$HAKO_ROOT/sing-box.json"; then exit 1; fi
-manage edit default profile '{"ops":[{"action":"delete","id":"custom_mixed"}]}'
+native_edit '[{"action":"delete","id":"mixed_old","kind":"inbound"}]'
 echo 'ok   Mixed users, listener edits, validation and preservation of native TLS'
+cp "$site" "$tmp/before-native"
+rev=$(inbound_revision)
+edit_inbounds "$rev" '[
+  {"action":"add","kind":"inbound","id":"mixed_test","value":{"type":"mixed","tag":"test-a","listen":"127.0.0.1","listen_port":17880,"reuse_addr":true,"routing_mark":0,"udp_timeout":300,"users":[{"username":"a","password":" p "},{"username":"b","password":"2"}],"tls":{"enabled":false},"set_system_proxy":false},"extra":{"enabled":false}},
+  {"action":"add","kind":"inbound","id":"mixed_two","value":{"type":"mixed","tag":"test-b","listen":"127.0.0.1","listen_port":17881}}
+]'
+if grep -q 'test-a\|test-b' "$wd/config.json"; then exit 1; fi
+if edit_inbounds "$rev" '[{"action":"delete","kind":"inbound","id":"mixed_two"}]' >/dev/null; then exit 1; fi
+rev=$(inbound_revision)
+edit_inbounds "$rev" '[
+  {"action":"set","kind":"inbound","id":"mixed_test","value":{"listen_port":17882,"reuse_addr":false}},
+  {"action":"order","kind":"inbound","ids":["mixed_two","mixed_test"]}
+]'
+ucode -e '
+  const list = json(require("fs").readfile(ARGV[0])).inbounds;
+  const m = list[2];
+  if (list[0].type != "tun" || list[1].tag != "test-b" || m.tag != "test-a" ||
+      m.listen_port !== 17882 || m.reuse_addr !== false || m.routing_mark !== 0 ||
+      m.users[0].password !== " p " || m.users[1].username !== "b" ||
+      m.udp_timeout !== 300 || m.tls.enabled !== false || m.set_system_proxy !== false)
+    die("native Mixed roundtrip");
+' "$site"
+rev=$(inbound_revision)
+cp "$site" "$tmp/native-data"
+edit_inbounds "$rev" '[{"action":"set","kind":"inbound","id":"mixed_two","extra":{"enabled":true}}]'
+grep -q 'test-b' "$wd/config.json"
+cmp "$site" "$tmp/native-data"
+if edit_inbounds "$rev" '[{"action":"delete","kind":"inbound","id":"mixed_two"}]' >/dev/null; then exit 1; fi
+rev=$(inbound_revision)
+for invalid in \
+  '{"action":"delete","kind":"inbound","id":"tun"}' \
+  '{"action":"set","kind":"inbound","id":"mixed_test","value":{"type":"tun"}}' \
+  '{"action":"set","kind":"inbound","id":"mixed_test","value":{"users":"[]"}}' \
+  '{"action":"set","kind":"inbound","id":"mixed_test","value":{"users":[{"username":"a","password":"1"},{"username":"a","password":"2"}]}}' \
+  '{"action":"set","kind":"inbound","id":"mixed_test","value":{"listen_port":"8080"}}' \
+  '{"action":"set","kind":"inbound","id":"mixed_test","extra":{"enabled":"1"}}' \
+  '{"action":"set","kind":"inbound","id":"mixed_test","value":{"users":[]},"unset":["users"]}' \
+  '{"action":"set","kind":"inbound","id":"mixed_two","value":{"bad_field":true}}'; do
+  if edit_inbounds "$rev" "[{\"action\":\"set\",\"kind\":\"inbound\",\"id\":\"mixed_test\",\"unset\":[\"users\"]},$invalid]" >/dev/null; then exit 1; fi
+  cmp "$site" "$tmp/native-data"
+done
+edit_inbounds "$rev" '[{"action":"set","kind":"inbound","id":"mixed_test","unset":["users","udp_timeout"]}]'
+if grep -q '"users"\|"udp_timeout"' "$site"; then exit 1; fi
+edit_inbounds "$(inbound_revision)" '[{"action":"delete","kind":"inbound","id":"mixed_test"},{"action":"delete","kind":"inbound","id":"mixed_two"}]'
+cmp "$tmp/before-native" "$site"
+echo 'ok   native Mixed edits, revision conflicts, ordering, rollback and UCI state'
 manage copy copied profile '{"source":"default","title":"本地副本"}'
 cmp "$file" "$HAKO_ROOT/profiles/copied.json"
 manage use copied profile '{}'
@@ -136,7 +266,7 @@ manage import native profile "$(cat "$tmp/input")"
 grep -q '5432' "$HAKO_ROOT/profiles/native.json"
 if grep -q '5432' "$wd/config.json"; then exit 1; fi
 manage use native profile '{}'
-manage edit native profile '{"ops":[{"action":"set","id":"dns","values":{"timeout":"12s"}}]}'
+profile_edit native '[{"action":"set","id":"dns","kind":"dns","value":{"timeout":"12s"}}]'
 grep -q '5432' "$HAKO_ROOT/profiles/native.json"
 grep -q 'disable_cache.*false' "$HAKO_ROOT/profiles/native.json"
 grep -q 'prefer_ipv4' "$HAKO_ROOT/profiles/native.json"
@@ -158,6 +288,11 @@ chmod +x "$tmp/bin/uclient-fetch"
 echo '{"outbounds":[{"type":"socks","tag":"Example","server":"192.0.2.10","server_port":1080}]}' >"$tmp/response.json"
 manage remote foreign profile '{"title":"Remote","url":"https://example.invalid/profile","interval":"24h"}'
 cmp "$tmp/response.json" "$HAKO_ROOT/profiles/foreign.json"
+manage use foreign profile '{}'
+if profile_edit foreign '[{"action":"add","kind":"ntp","id":"ntp","value":{"enabled":false}}]' >/dev/null; then exit 1; fi
+grep -q '远程配置只读' "$tmp/reply"
+cmp "$tmp/response.json" "$HAKO_ROOT/profiles/foreign.json"
+manage use default profile '{}'
 manage copy editable profile '{"title":"Local copy","source":"foreign"}'
 if manage raw foreign profile '{"content":"{}"}'; then exit 1; fi
 echo '{"unknown":true}' >"$tmp/response.json"
@@ -166,7 +301,7 @@ cmp "$HAKO_ROOT/profiles/foreign.json" "$HAKO_ROOT/profiles/editable.json"
 echo 'ok   remote read-only profile and invalid update'
 
 cp "$HAKO_ROOT/profiles/foreign.json" "$tmp/response.json"
-manage save default provider '{"type":"selector","tag":"Airport","hidden":"1","policy_path":"https://example.invalid/sub","update_interval":"24h"}'
+profile_edit default '[{"action":"add","id":"provider","kind":"outbound","extra":{"hidden":true,"policy_path":"https://example.invalid/sub","update_interval":"24h"},"value":{"type":"selector","tag":"Airport"}}]'
 grep -q '"Example"' "$wd/config.json"
 if grep -qE 'Example|policy_path|example.invalid|hidden' "$file"; then exit 1; fi
 cp "$file" "$tmp/initial"
@@ -175,26 +310,33 @@ echo '{"outbounds":[{"type":"socks","tag":"Proxy","server":"192.0.2.10","server_
 if manage update default provider '{}'; then exit 1; fi
 cmp "$tmp/nodes" "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
 cmp "$tmp/initial" "$file"
-manage delete default provider '{}'
+profile_edit default '[{"action":"delete","id":"provider","kind":"outbound"}]'
 test ! -e "$HAKO_SUBSCRIPTION_DIR/default/provider.json"
 echo 'ok   subscription overlays, collisions and cache cleanup'
 
 
 # A native group retains its explicit references when one member is disabled.
-manage node default manual '{"type":"socks","tag":"UserNode","server":"192.0.2.4","server_port":"1080"}'
-manage save default closeby '{"type":"selector","tag":"UserGroup","outbounds":["direct","manual"]}'
-manage edit default profile '{"ops":[{"action":"set","id":"manual","values":{"enabled":"0"}}]}'
+profile_edit default '[{"action":"add","id":"manual","kind":"outbound","value":{"type":"socks","tag":"UserNode","server":"192.0.2.4","server_port":1080}}]'
+profile_edit default '[{"action":"add","id":"closeby","kind":"outbound","value":{"type":"selector","tag":"UserGroup","outbounds":["Direct","UserNode"]}}]'
+cp "$file" "$tmp/before-toggle"
+stale=$(ucode "$root/tests/snapshot.uc" default)
+profile_edit default '[{"action":"set","id":"manual","kind":"outbound","extra":{"enabled":false}}]'
+cmp "$file" "$tmp/before-toggle"
 grep -q '"UserNode"' "$file"
+test -s "$wd/config.json"
 if grep -q 'UserNode' "$wd/config.json"; then exit 1; fi
-manage edit default profile '{"ops":[{"action":"set","id":"manual","values":{"enabled":"1"}}]}'
+if manage native default profile "{\"revision\":\"$stale\",\"ops\":[{\"action\":\"delete\",\"kind\":\"outbound\",\"id\":\"manual\"}]}" >/dev/null; then exit 1; fi
+grep -q '配置已发生变化' "$tmp/reply"
+cmp "$file" "$tmp/before-toggle"
+profile_edit default '[{"action":"set","id":"manual","kind":"outbound","extra":{"enabled":true}}]'
 grep -q 'UserNode' "$wd/config.json"
-manage node default manual '{"type":"socks","tag":"RenamedNode","server":"192.0.2.4","server_port":"1080"}'
+profile_edit default '[{"action":"set","id":"manual","kind":"outbound","value":{"type":"socks","tag":"RenamedNode","server":"192.0.2.4","server_port":1080}}]'
 test "$(grep -c 'RenamedNode' "$file")" = 2
-manage edit default profile '{"ops":[{"action":"add","kind":"route_rule","id":"mine","values":{"domain_suffix":["example.com"],"outbound":"closeby","comment":"Example Rule"}}]}'
+profile_edit default '[{"action":"add","kind":"route_rule","id":"mine","extra":{"comment":"Example Rule"},"value":{"domain_suffix":["example.com"],"outbound":"UserGroup"}}]'
 grep -q 'Example Rule' "$tmp/hako"
 if grep -q 'Example Rule' "$file"; then exit 1; fi
-if manage delete default closeby '{}'; then exit 1; fi
-manage edit default profile '{"ops":[{"action":"set","id":"mine","values":{"enabled":"0"}}]}'
+if profile_edit default '[{"action":"delete","id":"closeby","kind":"outbound"}]'; then exit 1; fi
+profile_edit default '[{"action":"set","id":"mine","kind":"route_rule","extra":{"enabled":false}}]'
 grep -q 'example.com' "$file"
 if grep -q 'example.com' "$wd/config.json"; then exit 1; fi
 echo 'ok   disabled nodes, renamed tags, rule notes and reference checks'
@@ -203,7 +345,8 @@ echo 'ok   disabled nodes, renamed tags, rule notes and reference checks'
 # Exercise the edit transaction without installing these synthetic documents.
 ucode -e '
   import { cursor } from "uci";
-  import { change, snapshot } from "hako.editor";
+  import { change_profile, snapshot } from "hako.editor";
+  import { read_items } from "hako.native";
   const db = cursor(getenv("HAKO_CONFDIR"), getenv("HAKO_SAVEDIR"));
   const doc = {
     outbounds: [{ type: "direct", tag: "same" }],
@@ -223,12 +366,13 @@ ucode -e '
     ],
     services: [{ type: "api", detour: "same" }]
   };
-  const rows = snapshot(db, "reference_test", doc, site).rows;
+  const state = snapshot("reference_test", read_items(db, "reference_test", doc), read_items(db, "@device", site));
   function rename(kind, tag) {
-    const row = filter(rows, (s) => s[".type"] == kind)[0];
-    return { action: "set", id: row[".name"], values: { tag } };
+    const row = filter(state.items, (s) => s.kind == kind)[0];
+    return { action: "set", kind, id: row.id, value: { tag } };
   }
-  const result = change(db, "reference_test", doc, site, [rename("outbound", "new-node"), rename("rule_set", "new-set")]);
+  const result = change_profile(db, "reference_test", doc, site, { revision: state.revision,
+    ops: [rename("outbound", "new-node"), rename("rule_set", "new-set")] });
   if (!result.deviceChanged || doc.route.final != "new-node" || doc.route.rules[0].outbound != "new-node" ||
       doc.http_clients[0].detour != "new-node" || doc.http_clients[0].headers.detour != "same" ||
       site.inbounds[1].detour != "same" || site.services[0].detour != "same") die("detour namespace");

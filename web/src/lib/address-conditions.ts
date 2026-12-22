@@ -20,12 +20,8 @@ export function addressValues(rows: string[]) {
   return rows.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean)
 }
 
-// The form carries each map in one JSON field. Each native entry may be a
-// single string or an array, including in imported DNS rules.
+// Each entry can contain a single address or a native list.
 export function addressGroups(raw: unknown): AddressGroup[] {
-  if (typeof raw === 'string') {
-    try { raw = JSON.parse(raw) } catch { return [] }
-  }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return []
   return Object.entries(raw).map(([key, value]) => ({
     key, values: Array.isArray(value) ? value.map(String) : [String(value ?? '')],

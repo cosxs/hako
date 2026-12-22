@@ -86,7 +86,12 @@ function extensions(uci, owner) {
 }
 
 function read_items(uci, owner, doc) {
-  const items = [], counts = {}, records = extensions(uci, owner);
+  const items = [], counts = {}, records = uci ? extensions(uci, owner) : {};
+  // An edited rule may still own its former content-derived ID when the
+  // original rule is added a second time. Never give two rows that same ID.
+  const used = {}, reserved = {};
+  for (let key, record in records)
+    if (record.id) reserved[record.id] = true;
   function add(kind, value) {
     if (value == null) return;
     if (type(value) != 'object') die(`${kind} 必须是对象`);
@@ -95,7 +100,15 @@ function read_items(uci, owner, doc) {
     const extra = {};
     for (let k in extension_keys(kind))
       if (ext?.[k] != null) extra[k] = ext[k];
-    const id = ext?.id || key;
+    let id = ext?.id || key;
+    if (used[id] || (!ext?.id && reserved[id])) {
+      let n = 0;
+      id = key;
+      while (used[id] || reserved[id]) id = key + '_' + (++n);
+    }
+    used[id] = true;
+    if (kind == 'route_rule' && extra.builtin in [ 'cn_site', 'cn_ip', 'private', 'reject_dot', 'reject_quic' ])
+      delete extra.builtin;
     push(items, { kind, value, id, extra });
   }
   if (owner == '@device') {
@@ -135,7 +148,7 @@ function save_extras(uci, owner, items) {
       if (k == 'enabled' && v != '0') continue;
       extra[k] = v;
     }
-    if (!length(keys(extra)) && (item.id == key || !(item.kind in [ 'outbound', 'inbound' ]))) continue;
+    if (!length(keys(extra)) && item.id == key) continue;
     const id = uci.add('hako', 'extension');
     if (!id) die('无法创建扩展记录');
     for (let k, v in { owner, key, id: item.id, ...extra })
@@ -156,8 +169,8 @@ function set_profile(uci, name, title, source) {
   }
 }
 
-function seed(uci, owner, doc) {
-  const items = read_items(uci, owner, doc);
+function template_items(doc, device) {
+  const items = read_items(null, device ? '@device' : '@template', doc);
   const marks = {
     dns_rule: [ 'service_binding', 'fakeip' ],
     route_rule: [ 'sniff', 'hijack_dns', 'mode_direct', 'mode_global' ]
@@ -179,12 +192,17 @@ function seed(uci, owner, doc) {
     }
     if (k == 'inbound' && v.type == 'tun') item.id = 'tun';
   }
+  return items;
+}
+
+function seed(uci, owner, doc) {
+  const items = template_items(doc, owner == '@device');
   save_extras(uci, owner, items);
   return items;
 }
 
 export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, profile_file, load_document,
-  ensure_dir, replace_file, array, fingerprint, read_items, save_extras, set_profile, seed, extension_keys };
+  ensure_dir, replace_file, array, fingerprint, read_items, save_extras, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new
 // core features, stay on the original object. Preserve absent sections.

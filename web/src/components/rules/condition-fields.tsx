@@ -25,7 +25,7 @@ export function ConditionFields({
   const valueId = `${id}-value`
   const items = Object.fromEntries(groups.flat().map((key) => [key, key]))
   const choices: Record<string, string> = dynamicChoices?.[type] ?? (condition.kind === 'set'
-    ? Object.fromEntries(ruleSets(profile).map((set) => [set['.name'], label(set)]))
+    ? Object.fromEntries(ruleSets(profile).map((set) => [label(set), label(set)]))
     : Object.fromEntries((condition.choices ?? []).map((choice) => [choice, choice])))
 
   const unavailable = type === 'preferred_by' ? value.filter((v) => !Object.hasOwn(choices, v)) : []

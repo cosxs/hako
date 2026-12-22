@@ -11,30 +11,28 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { dialErrors, headerError, tlsErrors, transportErrors, type OptionErrors } from '@/lib/client-fields'
-import type { ConfigSection } from '@/lib/config'
+import { applyEdits, deleteItem, itemsOf, type Item } from '@/lib/config'
 import {
-  deleteProfileSection,
-  dialChoices,
   httpClientUsers,
   httpClientValues,
   saveHttpClient,
-  sectionsOf,
   type HttpClientValues,
-} from '@/lib/core'
+} from '@/lib/http-clients'
+import { dialChoices } from '@/lib/dns'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
 
 const HTTP_VERSIONS = { '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }
 
 export function HttpClientsTab({ profile }: { profile: Profile }) {
-  const clients = sectionsOf(profile, 'http_client')
+  const clients = itemsOf(profile, 'http_client')
   const canDelete = clients.length > 1
   const queryClient = useQueryClient()
-  const [opened, setOpened] = useState<{ section: ConfigSection | null } | null>(null)
-  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
+  const [opened, setOpened] = useState<{ section: Item<'http_client'> | null } | null>(null)
+  const [deleting, setDeleting] = useState<Item<'http_client'> | null>(null)
 
   const remove = useMutation({
-    mutationFn: (section: ConfigSection) => untilApplied(() => deleteProfileSection(profile, section)),
+    mutationFn: (section: Item<'http_client'>) => untilApplied(() => applyEdits(profile, deleteItem(section))),
     onSuccess: ({ effect }, section) => {
       effectToast(`已删除 HTTP 客户端 ${label(section)}`, effect)
       setDeleting(null)
@@ -51,7 +49,7 @@ export function HttpClientsTab({ profile }: { profile: Profile }) {
         columns={['名称', 'HTTP 版本', '出站']}
         sections={clients}
         cells={(section) => {
-          const values = httpClientValues(profile, section)
+          const values = httpClientValues(section)
           const version = HTTP_VERSIONS[values.version as keyof typeof HTTP_VERSIONS] ?? values.version
           return [label(section), version, String(values.dial?.detour || '—')]
         }}
@@ -97,23 +95,24 @@ function clientErrors(value: HttpClientValues, others: string[]) {
   const errors: Record<Tab, OptionErrors> = {
     basic,
     transport: transportErrors(value.transport, value.version),
-    tls: value.tls ? tlsErrors(value.tls) : { format: 'TLS 配置格式错误' },
-    dial: value.dial ? dialErrors(value.dial) : { format: '拨号字段格式错误' },
+    tls: tlsErrors(value.tls),
+    dial: dialErrors(value.dial),
   }
   const first = (Object.keys(errors) as Tab[]).find((tab) => Object.keys(errors[tab]).length)
   return { first, errors }
 }
 
-function HttpClientDialog({ profile, section, onOpenChange }: { profile: Profile; section: ConfigSection | null; onOpenChange: (open: boolean) => void }) {
+function HttpClientDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: Item<'http_client'> | null; onOpenChange: (open: boolean) => void }) {
+  const [profile] = useState(initialProfile)
   const [tab, setTab] = useState<Tab>('basic')
-  const others = sectionsOf(profile, 'http_client').filter((other) => other !== section).map(label)
+  const others = itemsOf(profile, 'http_client').filter((other) => other !== section).map(label)
   const save = useSaveSection(
     (values: HttpClientValues) => saveHttpClient(profile, section, values),
     section ? '已保存 HTTP 客户端' : '已添加 HTTP 客户端',
     onOpenChange,
   )
   const form = useForm({
-    defaultValues: httpClientValues(profile, section),
+    defaultValues: httpClientValues(section),
     validationLogic: revalidateLogic(),
     validators: { onDynamic: ({ value }) => clientErrors(value, others).first },
     onSubmitInvalid: ({ value }) => setTab(clientErrors(value, others).first ?? 'basic'),
@@ -147,7 +146,6 @@ function HttpClientDialog({ profile, section, onOpenChange }: { profile: Profile
 
   const fields = (name: 'tls' | 'dial') => {
     const value = values[name]
-    if (!value) return <p role="alert" className="text-destructive">{name === 'tls' ? 'TLS 配置' : '拨号字段'}格式错误，请检查配置文件中的 {name}_fields。</p>
     const props = {
       value, errors: errors?.[name],
       onChange: (next: typeof value) => form.setFieldValue(name, next),

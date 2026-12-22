@@ -1,47 +1,25 @@
-import { queryOptions } from '@tanstack/react-query'
-
 import { dnsMapError } from '@/lib/address-conditions'
-import { optionsText, parseOptions, type ClientOptions } from '@/lib/client-fields'
-import { conditionKeys, conditionText, MATCH_KEYS, MATCH_SOURCE, ruleSets, type ConditionOptions } from '@/lib/conditions'
-import {
-  addSection,
-  applyEdits,
-  deleteSection,
-  flag,
-  getConfig,
-  list,
-  setOptions,
-  writeSection,
-  type ConfigEdit,
-  type ConfigSection,
-} from '@/lib/config'
-import { activeDnsServers, dnsServerDetour } from '@/lib/core'
-import { dnsConfigServerChoices, names, nativeRuleUsers, resolveSection, ruleTree } from '@/lib/dns-rule-data'
-import { durationField } from '@/lib/duration'
-import { headlessRulesError, headlessSummary, readHeadlessRules } from '@/lib/headless-rules'
+import { isObject, type ClientOptions } from '@/lib/client-fields'
+import { conditionKeys, conditionText, ruleSets, type ConditionOptions } from '@/lib/conditions'
+import { addItem, applyEdits, deleteItem, editItem, first, itemsOf, list, setExtra, type Item } from '@/lib/config'
+import { singletonEdit } from '@/lib/core'
+import { activeDnsServers } from '@/lib/dns'
+import { dnsConfigServerChoices, ruleTree } from '@/lib/dns-rule-data'
 import { findOutbound } from '@/lib/outbounds'
-import { isGroup, label, type Profile } from '@/lib/policy'
-import { routeAction, routeActionOptions, type RouteActionValues } from '@/lib/route-actions'
-import { readRouteChild, routeMatches, subruleError, type MatchRule } from '@/lib/rule-matches'
-
-export { ruleSets }
+import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
+import { routeAction, routeActionErrors, routeActionOptions, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
+import { childrenOf, routeMatches, subruleError } from '@/lib/rule-matches'
+import type { ConfigValues } from '@/sing-box/config'
 
 export type RuleKind = 'standard' | 'logical'
+export type RouteItem = Item<'route_rule'>
 
-export function ruleKind(section: ConfigSection): RuleKind {
-  return section.type === 'logical' ? 'logical' : 'standard'
+export function ruleKind(item: RouteItem): RuleKind {
+  return item.value.type === 'logical' ? 'logical' : 'standard'
 }
 
 export function routeRules(profile: Profile) {
-  return profile.sections.filter((section) => section['.type'] === 'route_rule')
-}
-
-// Existing profiles may still have these retired markers. Keep those rules editable.
-const retiredRouteMarkers = new Set(['cn_site', 'cn_ip', 'private', 'reject_dot', 'reject_quic'])
-
-export function routeBuiltin(section: ConfigSection | null) {
-  const marker = section?.builtin
-  return typeof marker === 'string' && !retiredRouteMarkers.has(marker) ? marker : ''
+  return itemsOf(profile, 'route_rule')
 }
 
 export const fixedRouteRules = [
@@ -51,99 +29,52 @@ export const fixedRouteRules = [
   { marker: 'mode_global', comment: '全局代理' },
 ]
 
-export function fixedRouteRule(section: ConfigSection) {
-  return fixedRouteRules.find((rule) => rule.marker === routeBuiltin(section))
+export function fixedRouteRule(item: RouteItem) {
+  return fixedRouteRules.find(rule => rule.marker === item.extra.builtin)
 }
 
-function requireEditableRule(section: ConfigSection | null) {
-  if (section && fixedRouteRule(section)) throw new Error('固定的内置路由规则不可修改')
+function requireEditableRule(item: RouteItem) {
+  if (fixedRouteRule(item)) throw new Error('固定的内置路由规则不可修改')
 }
 
-export function subrulesOf(profile: Profile, rule: ConfigSection) {
-  return rule.id ? profile.sections.filter((section) => section['.type'] === 'route_subrule' && section.rule === rule.id) : []
+export function ruleText({ value }: RouteItem) {
+  if (value.type !== 'logical') return conditionText(value)
+  const mode = value.mode === 'or' ? 'or' : 'and'
+  const parts = childrenOf(value).map(child => '(' + routeMatches.matchSummary(child) + ')')
+  return { type: (value.invert ? 'not ' : '') + mode, value: parts.join(mode === 'or' ? ' OR ' : ' AND ') }
 }
 
-// the mode of a logical rule, and or or as sing-box has them
-export function logicalMode(section: ConfigSection) {
-  return section.mode === 'or' ? 'or' : 'and'
-}
-
-export function ruleText(profile: Profile, section: ConfigSection) {
-  if (section.type !== 'logical') return conditionText(profile, section)
-  const joiner = section.mode === 'or' ? ' OR ' : ' AND '
-  const value = subrulesOf(profile, section)
-    .map((sub) => {
-      const child = readRouteChild(profile, sub)
-      return child ? `(${routeMatches.matchSummary(child)})` : '(子规则格式错误)'
-    })
-    .join(joiner)
-  return { type: `${section.invert === '1' ? 'not ' : ''}${logicalMode(section)}`, value }
-}
-
-export function outboundChoice(profile: Profile, section: ConfigSection) {
-  const ref = typeof section.outbound === 'string' ? section.outbound : ''
-  if (!ref) return ''
-  return findOutbound(profile, ref)?.['.name'] ?? ref
-}
-
-// DIRECT is a display alias for the built-in direct outbound only. Preserve
-// the actual tags of policy groups and user-named outbounds.
-function outboundLabel(section: ConfigSection) {
-  const tag = label(section)
-  return section.type === 'direct' && section.hidden === '1' && tag === 'Direct' ? 'DIRECT' : tag
+function outboundLabel(item: OutboundItem) {
+  const tag = label(item)
+  return item.value.type === 'direct' && item.extra.hidden && tag === 'Direct' ? 'DIRECT' : tag
 }
 
 export function outboundText(profile: Profile, choice: string) {
-  const section = findOutbound(profile, choice)
-  if (section) return outboundLabel(section)
-  return choice
+  const item = findOutbound(profile, choice)
+  return item ? outboundLabel(item) : choice
 }
 
 export type ChoiceGroup = { title: string; items: [string, string][] }
 
-// A bypass may omit its fallback outbound. Only final can follow the first one.
 export function outboundChoices(profile: Profile, current: string, target: 'rule' | 'final' | 'bypass' = 'rule'): ChoiceGroup[] {
-  const outbounds = profile.outbounds.filter((section) => section.type !== 'shadowtls')
-  const named = (sections: ConfigSection[]) => sections.map((section): [string, string] => [section['.name'], outboundLabel(section)])
+  const outbounds = profile.outbounds.filter(item => item.value.type !== 'shadowtls')
+  const named = (items: OutboundItem[]) => items.map((item): [string, string] => [label(item), outboundLabel(item)])
   const groups: ChoiceGroup[] = [
-    {
-      title: '',
-      items: named(outbounds.filter((section) => !isGroup(section) && section.hidden === '1')),
-    },
-    { title: '节点', items: named(outbounds.filter((section) => !isGroup(section) && section.hidden !== '1' && section.enabled !== '0')) },
-    { title: '策略组', items: named(outbounds.filter((section) => isGroup(section) && section['.name'] !== 'global' && section.enabled !== '0')) },
+    { title: '', items: named(outbounds.filter(s => !isGroup(s) && s.extra.hidden)) },
+    { title: '节点', items: named(outbounds.filter(s => !isGroup(s) && !s.extra.hidden && s.extra.enabled)) },
+    { title: '策略组', items: named(outbounds.filter(s => isGroup(s) && s.id !== 'global' && s.extra.enabled)) },
   ]
-  if (current && !groups.some((group) => group.items.some(([value]) => value === current)))
+  if (current && !groups.some(group => group.items.some(([value]) => value === current)))
     groups[0].items.unshift([current, outboundText(profile, current)])
   if (target === 'final') groups[0].items.unshift(['', '第一个出站'])
   if (target === 'bypass') groups[0].items.unshift(['', '不指定'])
-  return groups.filter((group) => group.items.length)
+  return groups.filter(group => group.items.length)
 }
 
-export function routeActionTarget(profile: Profile, section: ConfigSection) {
-  const action = routeAction(section)
-  if (action === 'route' || action === 'bypass') {
-    const choice = outboundChoice(profile, section)
-    return choice ? outboundText(profile, choice) : ''
-  }
-  if (action === 'resolve') {
-    if (!section.server) return '按 DNS 规则'
-    const server = resolveSection(profile, 'dns_server', String(section.server))
-    return server ? label(server) : String(section.server)
-  }
-  return ''
-}
-
-// the conditions a rule has no more
-function clearedConditions(): ConditionOptions {
-  return Object.fromEntries([...MATCH_KEYS, MATCH_SOURCE].map((key) => [key, '']))
-}
-
-// the inbounds of the device settings, which may name rule sets of the
-// profile: the routes tun takes, or leaves, by rule sets
-async function deviceInbounds() {
-  const sections = await getConfig('hako')
-  return sections.filter((section) => section['.type'] === 'inbound')
+export function routeActionTarget(profile: Profile, item: RouteItem) {
+  const action = routeAction(item)
+  if (action === 'route' || action === 'bypass') return outboundText(profile, item.value.outbound ?? '')
+  return action === 'resolve' ? item.value.server || '按 DNS 规则' : ''
 }
 
 export type RouteRuleValues = {
@@ -154,344 +85,131 @@ export type RouteRuleValues = {
   comment: string
 }
 
-// A flat rule has one entry per field. Never overwrite a second row or
-// turn the rows into logical subrules: sing-box combines each group itself.
-function standardMatchOptions(rows: ConditionOptions[]): ConditionOptions {
-  const options = clearedConditions()
-  const used = new Set<string>()
-  for (const row of rows) {
-    const keys = conditionKeys(row)
-    if (keys.length !== 1) throw new Error('每一行需要一个匹配条件')
-    const [key] = keys
-    if (used.has(key)) throw new Error(`匹配条件 ${key} 重复，请在同一行中添加多个值`)
-    used.add(key)
-    options[key] = row[key]
-    if (key === 'rule_set' && row[MATCH_SOURCE]) options[MATCH_SOURCE] = row[MATCH_SOURCE]
-  }
-  return options
-}
-
-function checkRouteConditions(profile: Profile, conditions: ConditionOptions[], logical = false) {
-  const servers = dnsConfigServerChoices(profile)
-  const sets = new Set(ruleSets(profile).filter((set) => set.enabled !== '0').map(label))
-  if (logical && !conditions.some((row) => row.enabled !== '0')) throw new Error('逻辑规则至少需要一条启用的子规则')
-  for (const [index, condition] of conditions.entries()) {
-    if (!logical) {
-      const error = dnsMapError(condition, servers)
-      if (error) throw new Error(error)
-      continue
-    }
-    if (condition.enabled === '0') continue
-    const rule = readRouteChild(profile, condition)
-    const prefix = `第 ${index + 1} 条子规则：`
-    if (!rule) throw new Error(prefix + '格式错误，请检查配置')
-    const error = subruleError(rule, routeMatches)
-    if (error) throw new Error(prefix + error)
-    for (const node of ruleTree(rule)) {
-      const invalid = dnsMapError(node, servers)
-      if (invalid) throw new Error(prefix + invalid)
-      for (const ref of names(node.rule_set)) {
-        if (!sets.has(ref)) throw new Error(prefix + `规则集 ${ref} 不存在或已停用`)
-      }
-    }
-  }
-}
-
-// Reorder the selected route slots without moving the other rows.
-function orderedSections(profile: Profile, slots: Set<string>, names: string[]) {
-  let i = 0
-  const all = profile.sections.map((s) => slots.has(s['.name']) ? names[i++] : s['.name'])
-  return all.concat(names.slice(i))
-}
-
-function newId(profile: Profile) {
-  const taken = new Set(profile.sections.map((section) => section.id))
-  for (;;) {
-    const id = Math.random().toString(16).slice(2, 10)
-    if (!taken.has(id)) return id
-  }
-}
-
-// Replace the parent and its children together, keeping the same id and slot.
-export async function saveRule(profile: Profile, section: ConfigSection | null, kind: RuleKind, values: RouteRuleValues, before?: string) {
-  requireEditableRule(section)
-  const logical = kind === 'logical'
-  checkRouteConditions(profile, values.conditions, logical)
-  const previousId = section?.type === 'logical' && typeof section.id === 'string' ? section.id : ''
-  const id = logical ? previousId || newId(profile) : ''
-  const options: ConditionOptions = {
-    ...(logical ? clearedConditions() : standardMatchOptions(values.conditions)),
-    type: logical ? 'logical' : '',
-    mode: logical ? values.mode : '',
-    id,
-    invert: values.invert ? '1' : '',
-    comment: values.comment.trim(),
-    ...routeActionOptions(values.action),
-  }
-  if (section?.builtin) options.builtin = routeBuiltin(section)
-  const edits: ConfigEdit[] = section ? subrulesOf(profile, section).map(deleteSection) : []
-  const parent = writeSection(section, 'route_rule', options)
-  edits.push(parent)
-  if (!section && before) {
-    const names = routeRules(profile).map((s) => s['.name'])
-    const index = names.indexOf(before)
-    if (index < 0) throw new Error('路由规则列表已变化，请刷新后重试')
-    const slots = new Set(names)
-    names.splice(index, 0, parent.id)
-    edits.push({ action: 'order', sections: orderedSections(profile, slots, names) })
-  }
-  if (logical) {
-    for (const condition of values.conditions) edits.push(addSection('route_subrule', { ...condition, rule: id }))
-  }
-  await applyEdits(profile.config, edits)
-}
-
-export async function deleteRule(profile: Profile, section: ConfigSection) {
-  requireEditableRule(section)
-  await applyEdits(profile.config, [section, ...subrulesOf(profile, section)].map(deleteSection))
-}
-
-// the rule sets: where a rule set is, as sing-box has them, and the format of
-// a file, which sing-box needs to be told
-
-export const RULE_SET_TYPES = { remote: '远程', local: '本地', inline: '内联' }
-type RuleSetType = keyof typeof RULE_SET_TYPES
-export const RULE_SET_FORMATS = { '': '自动识别', binary: 'binary', source: 'source' }
-const DEFAULT_RULE_SET_HOURS = '24'
-
-export function validRuleSetHours(input: string) {
-  const hours = input.trim()
-  return !hours || (/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(hours) && Number.isFinite(Number(hours)) && Number(hours) > 0)
-}
-
-function ruleSetInterval(input: string, previous?: string | string[]) {
-  const hours = input.trim() || DEFAULT_RULE_SET_HOURS
-  // Preserve the exact duration when an existing interval is a repeating fraction of an hour.
-  if (typeof previous === 'string' && hours === durationField(previous, 'h')) return previous
-  if (!validRuleSetHours(hours)) throw new Error('请填写大于 0 的小时数')
-  return `${hours}h`
-}
-
-export function ruleSetType(set: ConfigSection): RuleSetType {
-  // sing-box treats an omitted type as inline. New forms still start on remote.
-  if (set.type == null || set.type === '') return 'inline'
-  return typeof set.type === 'string' && Object.hasOwn(RULE_SET_TYPES, set.type) ? (set.type as RuleSetType) : 'local'
-}
-
-// Match sing-box's case-sensitive extension check on the URL path.
-// Never infer the format from a query parameter or a fallback file.
-export function inferRuleSetFormat(source: string) {
-  let path: string
-  try {
-    path = decodeURIComponent(new URL(source.trim(), 'file:///').pathname)
-  } catch {
-    return ''
-  }
-  if (path.endsWith('.json')) return 'source'
-  if (path.endsWith('.srs')) return 'binary'
-  return ''
-}
-
-// The list shows the effective format. The editor preserves an omitted format.
-export function ruleSetFormat(set: ConfigSection) {
-  if (ruleSetType(set) === 'inline') return ''
-  return String(set.format || inferRuleSetFormat(ruleSetSource(set)) || '—')
-}
-
-// where a rule set is: its address, its path, or its rules
-export function ruleSetSource(set: ConfigSection) {
-  const type = ruleSetType(set)
-  if (type === 'inline') return headlessSummary(set.rules)
-  const value = type === 'remote' ? set.url : set.path
-  return typeof value === 'string' ? value.replace(/\s+/g, ' ') : ''
-}
-
-export const inboundsQuery = queryOptions({
-  queryKey: ['hako', 'inbounds'],
-  queryFn: deviceInbounds,
-})
-
-// what uses a rule set, which keeps it from being deleted: the rules and the
-// conditions naming it, the DNS rules, and the routes of tun
-function nativeChildUsesSet(profile: Profile, section: ConfigSection, tag: string) {
-  if (section['.type'] !== 'route_subrule' || !section.json) return false
-  const child = readRouteChild(profile, section)
-  return !child || ruleTree(child).some((node) => names(node.rule_set).includes(tag))
-}
-
-export function ruleSetUsers(profile: Profile, inbounds: ConfigSection[], set: ConfigSection) {
-  const refers = (refs: string | string[] | undefined) => list(refs).some((ref) => ref === set['.name'] || ref === set.tag)
-  const users: string[] = []
-  let dns = nativeRuleUsers(profile, set)
-  const rule = (section: ConfigSection) => {
-    const text = ruleText(profile, section)
-    return `规则：${section.comment || `${text.type} ${text.value}`}`
-  }
-  for (const section of profile.sections) {
-    if (!refers(section.rule_set) && !nativeChildUsesSet(profile, section, label(set))) continue
-    const type = section['.type']
-    if (type === 'route_rule') users.push(rule(section))
-    else if (type === 'route_subrule') {
-      const logical = profile.sections.find((other) => other['.type'] === 'route_rule' && other.type === 'logical' && other.id === section.rule)
-      users.push(logical ? rule(logical) : '逻辑规则的条件')
-    } else if (type === 'dns_rule') dns++
-  }
-  if (dns) users.push(`DNS 规则 ${dns} 条`)
-  for (const inbound of inbounds) {
-    const name = inbound.type === 'tun' ? 'TUN' : label(inbound)
-    if (refers(inbound.route_address_set)) users.push(`接管：${name} 接管的规则集`)
-    if (refers(inbound.route_exclude_address_set)) users.push(`接管：${name} 绕过的规则集`)
-  }
-  // a logical rule naming it in more than one condition, once
-  return [...new Set(users)]
-}
-
-export type RuleSetValues = {
-  tag: string
-  type: RuleSetType
-  format: string
-  url: string
-  path: string
-  rules: MatchRule[] | null
-  initial_path: string
-  update_interval: string
-  http_client: string
-}
-
-export function ruleSetValues(section: ConfigSection | null): RuleSetValues {
-  const text = (key: string) => typeof section?.[key] === 'string' ? section[key] : ''
+export function ruleValues(profile: Profile, item: RouteItem | null): RouteRuleValues {
+  const v = item?.value
+  const outbound = v ? v.outbound ?? '' : outboundChoices(profile, '')[0]?.items[0]?.[0] ?? ''
   return {
-    type: section ? ruleSetType(section) : 'remote',
-    tag: text('tag'),
-    format: text('format'),
-    url: text('url'),
-    initial_path: text('initial_path'),
-    http_client: text('http_client'),
-    update_interval: durationField(section?.update_interval, 'h') || DEFAULT_RULE_SET_HOURS,
-    path: text('path'),
-    rules: readHeadlessRules(section?.rules),
+    mode: v?.mode === 'or' ? 'or' : 'and',
+    invert: !!v?.invert,
+    action: routeActionValues(item, outbound),
+    comment: item?.extra.comment ?? '',
+    conditions: !v ? [] : v.type === 'logical' ? childrenOf(v) : routeMatches.matchRows(v),
   }
 }
 
-// The server updates references in the profile and device in the same transaction.
-export async function saveRuleSet(profile: Profile, section: ConfigSection | null, values: RuleSetValues) {
-  const { config } = profile
-  const tag = values.tag.trim()
-  if (values.type === 'inline') {
-    const error = headlessRulesError(values.rules)
-    if (error) throw new Error(error)
+function checkConditions(profile: Profile, rows: ConditionOptions[], logical: boolean) {
+  const servers = dnsConfigServerChoices(profile)
+  const sets = new Set(ruleSets(profile).filter(set => set.extra.enabled).map(label))
+  const seen = new Set<string>()
+  if (logical && !rows.length) throw new Error('逻辑规则至少需要一条子规则')
+  for (const [index, row] of rows.entries()) {
+    if (logical) {
+      const error = subruleError(row, routeMatches)
+      if (error) throw new Error(`第 ${index + 1} 条子规则：${error}`)
+    } else {
+      const keys = conditionKeys(row)
+      if (keys.length !== 1) throw new Error('每一行需要一个匹配条件')
+      if (seen.has(keys[0])) throw new Error(`匹配条件 ${keys[0]} 重复，请在同一行中添加多个值`)
+      seen.add(keys[0])
+    }
+    for (const node of ruleTree(row)) {
+      const error = dnsMapError(node, servers)
+      if (error) throw new Error(error)
+      for (const tag of list(node.rule_set)) if (!sets.has(tag)) throw new Error(`规则集 ${tag} 不存在或已停用`)
+    }
   }
-  if (section && label(section) !== tag && nativeRuleUsers(profile, section)) throw new Error('请先修改引用原标签的 DNS 规则')
-  if (section && label(section) !== tag && profile.sections.some((child) => nativeChildUsesSet(profile, child, label(section)))) {
-    throw new Error('请先修改引用原标签的路由子规则')
+}
+
+function ruleOptions(kind: RuleKind, draft: RouteRuleValues) {
+  const match: ClientOptions = {}
+  if (kind === 'logical') Object.assign(match, { type: 'logical', mode: draft.mode, rules: draft.conditions })
+  else for (const row of draft.conditions) Object.assign(match, row)
+  return { ...match, invert: draft.invert || undefined, ...routeActionOptions(draft.action) }
+}
+
+export function saveRule(profile: Profile, item: RouteItem | null, kind: RuleKind, values: RouteRuleValues) {
+  if (item) requireEditableRule(item)
+  checkConditions(profile, values.conditions, kind === 'logical')
+  const error = Object.values(routeActionErrors(values.action))[0]
+  if (error) throw new Error(error)
+  const next = ruleOptions(kind, values)
+  const comment = values.comment.trim()
+  if (item) {
+    const previous = ruleValues(profile, item)
+    return applyEdits(profile, editItem(item, ruleOptions(kind, previous), next,
+      comment === previous.comment ? undefined : { comment }))
   }
-  const remote = values.type === 'remote'
-  await applyEdits(config, writeSection(
-    section,
-    'rule_set',
-    {
-      tag,
-      type: values.type,
-      format: values.type === 'inline' ? '' : values.format,
-      url: remote ? values.url.trim() : '',
-      path: values.type === 'local' ? values.path.trim() : '',
-      rules: values.type === 'inline' ? JSON.stringify(values.rules) : '',
-      initial_path: remote ? values.initial_path.trim() : '',
-      http_client: remote ? values.http_client : '',
-      update_interval: remote ? ruleSetInterval(values.update_interval, section?.update_interval) : '',
-    },
-    `rule_set_${Date.now()}`,
-  ))
+  return applyEdits(profile, addItem('route_rule', next, { comment }))
 }
 
-export async function deleteRuleSet(profile: Profile, section: ConfigSection) {
-  const inbounds = await deviceInbounds()
-  if (ruleSetUsers(profile, inbounds, section).length) throw new Error('规则集仍在使用')
-  await applyEdits(profile.config, deleteSection(section))
+export function deleteRule(profile: Profile, item: RouteItem) {
+  requireEditableRule(item)
+  return applyEdits(profile, deleteItem(item))
 }
 
-export async function setRuleEnabled(profile: Profile, section: ConfigSection, enabled: boolean) {
-  requireEditableRule(section)
-  await applyEdits(profile.config, setOptions(section['.name'], { enabled: enabled ? '' : '0' }))
+export function setRuleEnabled(profile: Profile, item: RouteItem, enabled: boolean) {
+  requireEditableRule(item)
+  return applyEdits(profile, setExtra(item, { enabled }))
 }
 
-export async function reorderRules(profile: Profile, custom: ConfigSection[], names: string[]) {
+export function reorderRules(profile: Profile, custom: RouteItem[], ids: string[]) {
   custom.forEach(requireEditableRule)
-  const slots = new Set(custom.map((section) => section['.name']))
-  if (names.length !== slots.size || new Set(names).size !== slots.size || names.some((id) => !slots.has(id))) {
+  const slots = new Set(custom.map(item => item.id))
+  if (ids.length !== slots.size || new Set(ids).size !== slots.size || ids.some(id => !slots.has(id)))
     throw new Error('路由规则列表已变化，请重新排序')
-  }
-  await applyEdits(profile.config, { action: 'order', sections: orderedSections(profile, slots, names) })
+  return applyEdits(profile, { action: 'order', kind: 'route_rule', ids })
 }
 
-function routeSection(profile: Profile) {
-  return profile.sections.find((section) => section['.type'] === 'route')
-}
-
-// The device owns auto_detect_interface. Profiles own these routing options.
 export type RouteValues = {
-  // the outbound of what matches no rule
   final: string
   findProcess: boolean
-  // the MAC address and host name of LAN devices, in the log
   findNeighbor: boolean
   leaseFiles: string[]
-  // empty for the first http client
   httpClient: string
   domainResolver: string
-  resolverFields: ClientOptions | null
+  resolverFields: ClientOptions
 }
 
 export function routeValues(profile: Profile): RouteValues {
-  const route = routeSection(profile)
+  const v = first(profile, 'route')?.value
+  const resolver = v?.default_domain_resolver
+  const { server, ...resolverFields } = isObject(resolver) ? resolver : { server: resolver }
   return {
-    final: finalChoice(profile),
-    findProcess: flag(route?.find_process),
-    findNeighbor: flag(route?.find_neighbor),
-    leaseFiles: list(route?.dhcp_lease_files),
-    httpClient: typeof route?.default_http_client === 'string' ? route.default_http_client : '',
-    domainResolver: typeof route?.default_domain_resolver === 'string' ? route.default_domain_resolver : '',
-    resolverFields: parseOptions(String(route?.default_domain_resolver_fields ?? '')),
+    final: v?.final ?? '',
+    findProcess: !!v?.find_process,
+    findNeighbor: !!v?.find_neighbor,
+    leaseFiles: list(v?.dhcp_lease_files),
+    httpClient: v?.default_http_client ?? '',
+    domainResolver: server ?? '',
+    resolverFields,
   }
 }
 
-export async function saveRoute(profile: Profile, values: RouteValues) {
-  const { config } = profile
-  if (!values.resolverFields) throw new Error('默认域名解析器配置格式错误')
-  // Keep the server as a form reference. A resolver with no overrides stays a tag.
-  const resolver = { ...values.resolverFields }
-  delete resolver.server
+function routeOptions(v: RouteValues): ConfigValues['route'] {
+  const resolver = { ...v.resolverFields }
   if (!resolver.disable_cache) delete resolver.disable_cache
   if (!resolver.disable_optimistic_cache) delete resolver.disable_optimistic_cache
-  if (typeof resolver.timeout === 'string') resolver.timeout = resolver.timeout.trim() || undefined
-  await applyEdits(config, writeSection(
-    routeSection(profile) ?? null,
-    'route',
-    {
-      final: values.final,
-      find_process: values.findProcess ? '1' : '',
-      find_neighbor: values.findNeighbor ? '1' : '',
-      dhcp_lease_files: values.leaseFiles.flatMap((row) => row.split(/[\s,]+/)).filter(Boolean),
-      default_http_client: values.httpClient,
-      default_domain_resolver: values.domainResolver,
-      default_domain_resolver_fields: values.domainResolver ? optionsText(resolver) : '',
-    },
-    'route',
-  ))
+  if (typeof resolver.timeout === 'string' && !resolver.timeout.trim()) delete resolver.timeout
+  const files = v.leaseFiles.flatMap(row => row.split(/[\s,]+/)).filter(Boolean)
+  return {
+    final: v.final || undefined,
+    find_process: v.findProcess || undefined,
+    find_neighbor: v.findNeighbor || undefined,
+    dhcp_lease_files: files.length ? files : undefined,
+    default_http_client: v.httpClient || undefined,
+    default_domain_resolver: !v.domainResolver ? undefined : Object.keys(resolver).length
+      ? { ...resolver, server: v.domainResolver } : v.domainResolver,
+  }
 }
 
-function finalChoice(profile: Profile) {
-  const ref = String(routeSection(profile)?.final ?? '')
-  if (!ref) return ''
-  return findOutbound(profile, ref)?.['.name'] ?? ref
+export function saveRoute(profile: Profile, values: RouteValues) {
+  return applyEdits(profile, singletonEdit(profile, 'route', routeOptions(routeValues(profile)), routeOptions(values)))
 }
 
 export function httpClients(profile: Profile) {
-  return profile.sections.filter((section) => section['.type'] === 'http_client')
+  return itemsOf(profile, 'http_client')
 }
 
-// the DNS servers that may resolve the domains of the outbounds: direct, as
-// the nodes are not up yet, and not fakeip
 export function domainResolvers(profile: Profile) {
-  return activeDnsServers(profile).filter((section) => section.type !== 'fakeip' && !dnsServerDetour(profile, section))
+  return activeDnsServers(profile).filter(s => s.value.type !== 'fakeip' && !s.value.detour)
 }

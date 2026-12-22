@@ -15,8 +15,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { authUserErrors } from '@/lib/auth-users'
 import { devicesQuery } from '@/lib/hako'
-import { label, type Profile } from '@/lib/policy'
-import { inboundErrors, inboundValues, ruleSetChoices, TPROXY_NETWORKS, tunAddressErrors, type Device, type Inbound, type InboundValues } from '@/lib/takeover'
+import type { Profile } from '@/lib/policy'
+import { inboundErrors, inboundLabel, inboundValues, ruleSetChoices, TPROXY_NETWORKS, tunAddressErrors, type Device, type Inbound, type InboundValues } from '@/lib/takeover'
 import { udpNatErrors } from '@/lib/udp-nat'
 
 const ADDRESS_FIELDS = {
@@ -67,7 +67,7 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
   const errors = submitted ? inboundErrors(device, section, value) : {}
   const tabs: Tab[] = tun ? ['general', 'routes', 'devices', 'udp']
     : mixed ? ['general', 'listen'] : ['general', 'listen', 'udp']
-  const names = { tun: 'TUN', tproxy: 'TProxy', mixed: 'Mixed' }
+  const names: Record<string, string> = { tun: 'TUN', tproxy: 'TProxy', mixed: 'Mixed' }
   const change = <K extends keyof InboundValues>(key: K, next: InboundValues[K]) =>
     setValue((current) => ({ ...current, [key]: next }))
 
@@ -138,7 +138,7 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
       <DialogContent showCloseButton={!pending} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[680px]">
         <form noValidate className="flex min-h-0 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
           <DialogHeader className="gap-3.5 border-b px-5 py-4">
-            <DialogTitle className="truncate pr-8">{section ? `编辑入站 · ${label(section)}` : '添加入站'}</DialogTitle>
+            <DialogTitle className="truncate pr-8">{section ? `编辑入站 · ${inboundLabel(section)}` : '添加入站'}</DialogTitle>
             <DialogDescription className="sr-only">保存当前入站配置，启用状态在卡片菜单中切换。</DialogDescription>
             <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)}>
               <TabsList className="max-w-full overflow-x-auto">

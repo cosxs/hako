@@ -1,63 +1,43 @@
 import { revalidateLogic, useForm } from '@tanstack/react-form'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
 import { FieldRow, FieldSection, SwitchRow } from '@/components/fields'
 import { ConditionList } from '@/components/rules/condition-list'
-import { SubruleList } from '@/components/rules/rule-matches'
+import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
-import { standardConditions, type ConditionOptions } from '@/lib/conditions'
-import type { ConfigSection } from '@/lib/config'
 import { dnsConfigServerChoices } from '@/lib/dns-rule-data'
 import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
-import { routeActionErrors, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
+import { routeActionErrors, type RouteActionValues } from '@/lib/route-actions'
 import { routeMatches } from '@/lib/rule-matches'
-import {
-  logicalMode,
-  outboundChoice,
-  outboundChoices,
-  saveRule,
-  subrulesOf,
-  type RouteRuleValues,
-  type RuleKind,
-} from '@/lib/rules'
+import { ruleValues, saveRule, type RouteItem, type RouteRuleValues, type RuleKind } from '@/lib/rules'
 import { RouteActionFields } from '@/pages/rules/route-action-fields'
 
 const MODES = { and: 'AND', or: 'OR' }
 
-function matchRows(profile: Profile, section: ConfigSection | null): ConditionOptions[] {
-  if (!section) return []
-  if (section.type !== 'logical') return standardConditions(section)
-  return subrulesOf(profile, section).map((sub) => {
-    const row: ConditionOptions = {}
-    for (const key of Object.keys(sub)) if (!key.startsWith('.') && key !== 'rule') row[key] = sub[key]
-    return row
-  })
-}
-
 export function RuleDialog({
   kind,
-  profile,
+  profile: initialProfile,
   section,
-  insertBefore,
   onOpenChange,
 }: {
   kind: RuleKind
   profile: Profile
-  section: ConfigSection | null
-  insertBefore?: string
+  section: RouteItem | null
   onOpenChange: (open: boolean) => void
 }) {
+  const [profile] = useState(initialProfile)
   const queryClient = useQueryClient()
   const logical = kind === 'logical'
   const mutation = useMutation({
-    mutationFn: (values: RouteRuleValues) => untilApplied(() => saveRule(profile, section, kind, values, insertBefore)),
+    mutationFn: (values: RouteRuleValues) => untilApplied(() => saveRule(profile, section, kind, values)),
     onSuccess: ({ effect }) => {
       effectToast(section ? '已保存规则' : '已添加规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -66,18 +46,10 @@ export function RuleDialog({
     onError: (error: Error) => toast.error(`保存失败：${error.message}`),
   })
 
-  const outbound = section ? outboundChoice(profile, section)
-    : (outboundChoices(profile, '')[0]?.items[0]?.[0] ?? '')
   const servers = dnsConfigServerChoices(profile)
 
   const form = useForm({
-    defaultValues: {
-      mode: (section ? logicalMode(section) : 'and') as RouteRuleValues['mode'],
-      invert: section?.invert === '1',
-      action: routeActionValues(section, outbound),
-      comment: typeof section?.comment === 'string' ? section.comment : '',
-      conditions: matchRows(profile, section),
-    },
+    defaultValues: ruleValues(profile, section),
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z.object({
@@ -85,7 +57,7 @@ export function RuleDialog({
         invert: z.boolean(),
         action: z.custom<RouteActionValues>().refine((value) => !Object.keys(routeActionErrors(value)).length),
         comment: z.string(),
-        conditions: z.array(z.record(z.string(), z.union([z.string(), z.array(z.string())]))).min(logical ? 1 : 0),
+        conditions: z.array(z.record(z.string(), z.unknown())).min(logical ? 1 : 0),
       }),
     },
     onSubmit: ({ value }) => mutation.mutate(value),
@@ -143,7 +115,7 @@ export function RuleDialog({
                       onChange: field.handleChange,
                     }
                     return logical
-                      ? <SubruleList {...props} routeSections matches={routeMatches} />
+                      ? <NativeRuleList {...props} matches={routeMatches} />
                       : <ConditionList {...props} />
                   }}
                 </form.Field>

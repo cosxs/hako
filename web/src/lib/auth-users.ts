@@ -1,19 +1,14 @@
-export type AuthUser = { username: string; password: string }
+import type { AuthUser } from '@/sing-box/inbound'
+
+export type { AuthUser }
 export type AuthUserErrors = Record<number, Partial<Record<keyof AuthUser, string>>>
 
-// The form adapter transports the native array as JSON. Invalid data must not
-// be interpreted as a request to remove authentication.
+// Invalid imported data must never be interpreted as disabled authentication.
 export function readAuthUsers(raw: unknown): AuthUser[] | null {
   if (raw == null) return []
-  if (typeof raw !== 'string') return null
-  try {
-    const users: unknown = JSON.parse(raw)
-    if (!Array.isArray(users) || !users.every(user =>
-      typeof user?.username === 'string' && typeof user?.password === 'string')) return null
-    return users
-  } catch {
-    return null
-  }
+  if (!Array.isArray(raw) || !raw.every(user =>
+    typeof user?.username === 'string' && typeof user?.password === 'string')) return null
+  return raw
 }
 
 export function authUserErrors(users: AuthUser[]): AuthUserErrors {

@@ -5,10 +5,10 @@ import { toast } from 'sonner'
 import { AddTile, Section, SectionAction, Tile } from '@/components/tiles'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
-import { applyEdits, setOptions, type ConfigSection } from '@/lib/config'
-import { groupAction, groupStateQuery } from '@/lib/groups'
+import { applyEdits, setExtra } from '@/lib/config'
+import { groupStateQuery, updateGroup } from '@/lib/groups'
 import { statusQuery } from '@/lib/hako'
-import { GROUP_TYPES, isGroup, label, NODE_PROTOCOLS, NODE_TYPES, type DelayTarget, type Profile } from '@/lib/policy'
+import { GROUP_TYPES, isGroup, label, NODE_PROTOCOLS, NODE_TYPES, type DelayTarget, type OutboundItem, type Profile } from '@/lib/policy'
 import { DeleteOutboundDialog } from '@/pages/policy/delete-outbound-dialog'
 import { LatencyText } from '@/pages/policy/latency-badge'
 import { GroupDialog, NodeDialog } from '@/pages/policy/lazy-dialogs'
@@ -29,7 +29,7 @@ function TestItem({ target, testingAll = false }: { target: DelayTarget; testing
 // the tag of the group the Global mode uses, which holds every node:
 // testing it tests them all
 function globalTag(profile: Profile | undefined) {
-  const section = profile?.outbounds.find((item) => item['.name'] === profile.globalGroup)
+  const section = profile?.outbounds.find((item) => item.id === profile.globalGroup)
   return section ? label(section) : null
 }
 
@@ -37,13 +37,13 @@ export function NodesSection({ profile }: { profile: Profile | undefined }) {
   const { group, delay, testing, test } = usePolicyRuntime()
   // the dialog, mounted anew each time it opens: section null to add one,
   // copy to add one like it
-  const [dialog, setDialog] = useState<{ section: ConfigSection | null; copy: boolean } | null>(null)
-  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
-  const openDialog = (section: ConfigSection | null, copy = false) => setDialog({ section, copy })
-  const nodes = useMemo(() => profile?.outbounds.filter((section) => !isGroup(section) && section.hidden !== '1') ?? [], [profile])
+  const [dialog, setDialog] = useState<{ section: OutboundItem | null; copy: boolean } | null>(null)
+  const [deleting, setDeleting] = useState<OutboundItem | null>(null)
+  const openDialog = (section: OutboundItem | null, copy = false) => setDialog({ section, copy })
+  const nodes = useMemo(() => profile?.outbounds.filter((section) => !isGroup(section) && !section.extra.hidden) ?? [], [profile])
   const client = useQueryClient()
   const toggle = useMutation({
-    mutationFn: (node: ConfigSection) => applyEdits(profile!.config, setOptions(node['.name'], { enabled: node.enabled === '0' ? '1' : '0' })),
+    mutationFn: (node: OutboundItem) => applyEdits(profile!, setExtra(node, { enabled: !node.extra.enabled })),
     onSuccess: () => client.invalidateQueries({ queryKey: ['hako'] }),
     onError: (error: Error) => toast.error(error.message),
   })
@@ -61,20 +61,20 @@ export function NodesSection({ profile }: { profile: Profile | undefined }) {
     >
       {nodes.map((node) => (
         <Tile
-          key={node['.name']}
-          caption={NODE_TYPES[node.type as string] ?? String(node.type)}
+          key={node.id}
+          caption={NODE_TYPES[node.value.type] ?? String(node.value.type)}
           name={label(node)}
-          foot={node.enabled === '0' ? '已停用' : <LatencyText delay={delay(label(node))} testing={busy || testing(label(node))} />}
+          foot={!node.extra.enabled ? '已停用' : <LatencyText delay={delay(label(node))} testing={busy || testing(label(node))} />}
         >
           {/* a protocol the dialog has no fields for is left as it is */}
-          <DropdownMenuItem disabled={!(String(node.type) in NODE_PROTOCOLS)} onClick={() => openDialog(node)}>
+          <DropdownMenuItem disabled={!(String(node.value.type) in NODE_PROTOCOLS)} onClick={() => openDialog(node)}>
             编辑节点…
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={!(String(node.type) in NODE_PROTOCOLS)} onClick={() => openDialog(node, true)}>
+          <DropdownMenuItem disabled={!(String(node.value.type) in NODE_PROTOCOLS)} onClick={() => openDialog(node, true)}>
             创建副本
           </DropdownMenuItem>
           <DropdownMenuItem disabled={toggle.isPending} onClick={() => toggle.mutate(node)}>
-            {node.enabled === '0' ? '启用节点' : '停用节点'}
+            {!node.extra.enabled ? '启用节点' : '停用节点'}
           </DropdownMenuItem>
           <DropdownMenuItem variant="destructive" onClick={() => setDeleting(node)}>
             删除节点…
@@ -109,13 +109,13 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
   const { data: status } = useQuery(statusQuery)
   const client = useQueryClient()
   const [showHidden, setShowHidden] = useState(false)
-  const state = useQuery(groupStateQuery(profile?.config ?? ''))
-  const providers = profile?.outbounds.filter((item) => isGroup(item) && item.policy_path && item.enabled !== '0') ?? []
+  const state = useQuery(groupStateQuery(profile?.name ?? ''))
+  const providers = profile?.outbounds.filter((item) => isGroup(item) && item.extra.policy_path && item.extra.enabled) ?? []
   const update = useMutation({
-    mutationFn: async (items: ConfigSection[]) => {
+    mutationFn: async (items: OutboundItem[]) => {
       for (const item of items) {
         try {
-          const result = await groupAction('update', profile!.config, item['.name'])
+          const result = await updateGroup(profile!.name, item.id)
           toast.success(label(item) + (result.changed ? ' 已更新' : ' 已是最新'))
         } catch (error) {
           toast.error(label(item) + ' 更新失败', { description: (error as Error).message })
@@ -127,16 +127,16 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
   const { group, test, testing } = usePolicyRuntime()
   // the dialog, mounted anew each time it opens: section null to add one,
   // copy to add one like it
-  const [dialog, setDialog] = useState<{ section: ConfigSection | null; copy: boolean } | null>(null)
-  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
-  const openDialog = (section: ConfigSection | null, copy = false) => setDialog({ section, copy })
+  const [dialog, setDialog] = useState<{ section: OutboundItem | null; copy: boolean } | null>(null)
+  const [deleting, setDeleting] = useState<OutboundItem | null>(null)
+  const openDialog = (section: OutboundItem | null, copy = false) => setDialog({ section, copy })
   const mode = (status?.running && status.clash_api?.mode) || profile?.mode || ''
 
   const groups = useMemo(() => {
-    if (!profile) return [] as ConfigSection[]
+    if (!profile) return [] as OutboundItem[]
     const global = mode.toLowerCase() === 'global' ? profile.globalGroup : null
-    const shown = profile.outbounds.filter((section) => isGroup(section) && (section['.name'] === 'global' ? section['.name'] === global : showHidden || section.hidden !== '1'))
-    return [...shown.filter((section) => section['.name'] === global), ...shown.filter((section) => section['.name'] !== global)]
+    const shown = profile.outbounds.filter((section) => isGroup(section) && (section.id === 'global' ? section.id === global : showHidden || !section.extra.hidden))
+    return [...shown.filter((section) => section.id === global), ...shown.filter((section) => section.id !== global)]
   }, [profile, mode, showHidden])
 
   const running = groups.map(label).filter((tag) => group(tag))
@@ -156,10 +156,10 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
     >
       {groups.map((section) => {
         const tag = label(section)
-        const builtin = section['.name'] === 'global'
-        const caption = [GROUP_TYPES[String(section.type)], !builtin && section.hidden === '1' && '已隐藏', section.policy_path && '订阅'].filter(Boolean).join(' · ')
+        const builtin = section.id === 'global'
+        const caption = [GROUP_TYPES[String(section.value.type)], !builtin && section.extra.hidden && '已隐藏', section.extra.policy_path && '订阅'].filter(Boolean).join(' · ')
         return (
-          <Tile key={section['.name']} caption={caption} name={tag} foot={<Now tag={tag} />}>
+          <Tile key={section.id} caption={caption} name={tag} foot={<Now tag={tag} />}>
             {/* the group of the Global mode is the generator's own */}
             <DropdownMenuItem disabled={builtin} onClick={() => openDialog(section)}>
               编辑策略组…
@@ -171,9 +171,9 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
               删除策略组…
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            {section.policy_path && (
+            {section.extra.policy_path && (
               <>
-                <DropdownMenuItem disabled={update.isPending || section.enabled === '0'} onClick={() => update.mutate([section])}>更新订阅</DropdownMenuItem>
+                <DropdownMenuItem disabled={update.isPending || !section.extra.enabled} onClick={() => update.mutate([section])}>更新订阅</DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
             )}
@@ -190,7 +190,7 @@ export function GroupsSection({ profile }: { profile: Profile | undefined }) {
           <GroupDialog
             state={state.data}
             profile={profile}
-            section={profile.outbounds.find((group) => group['.name'] === dialog.section?.['.name']) ?? dialog.section}
+            section={dialog.section}
             copy={dialog.copy}
             onOpenChange={(open) => !open && setDialog(null)}
           />

@@ -1,11 +1,8 @@
 import { addressSummary, DNS_SERVER_MAPS, validAddress } from '@/lib/address-conditions'
-import { list } from '@/lib/config'
+import { itemsOf, list } from '@/lib/config'
 import { parseRcode } from '@/lib/dns-rcode'
 import { label, type Profile } from '@/lib/policy'
 import { PROTOCOLS } from '@/lib/route-actions'
-
-// A standard rule stores all its match fields on one section. Only logical
-// rules have separate route_subrule sections linked to their parent by id.
 
 type Condition = {
   // what the value is called in a dialog; a flag has none
@@ -75,7 +72,7 @@ export const CONDITIONS: Record<string, Condition> = {
   inbound: { label: '入站', kind: 'list' },
   auth_user: { label: '用户', kind: 'list' },
   clash_mode: { label: '模式', kind: 'text' },
-  // rule sets by section name, chosen from those there
+  // References are sing-box tags.
   rule_set: { label: '规则集', kind: 'set' },
   query_type: { label: '查询类型', kind: 'list', valid: (v) => /^[A-Z][A-Z0-9-]*$/.test(v) || isPort(v) },
   query_client_subnet: { label: '客户端子网', kind: 'list', valid: isCidr },
@@ -112,9 +109,8 @@ export function conditionGroups(kind: 'route' | 'dns') {
 
 export const CONDITION_GROUPS = [...conditionGroups('route'), DNS_SERVER_MAPS]
 
-export type ConditionOptions = Record<string, string | string[]>
+export type ConditionOptions = Record<string, unknown>
 export type ConditionChoices = Record<string, Record<string, string>>
-export const MATCH_KEYS = CONDITION_GROUPS.flat()
 const CONDITION_KEYS = Object.keys(CONDITIONS)
 
 // a rule_set condition matching the IP CIDRs of its rule sets against the
@@ -144,18 +140,8 @@ export function validValues(key: string, values: string[]) {
 
 export function conditionKeys(section: Record<string, unknown>) {
   return CONDITION_KEYS.filter((key) => {
-    if (CONDITIONS[key].kind === 'flag') return ['1', 'true', 'yes', 'on'].includes(String(section[key]))
-    return list(section[key] as string | string[] | undefined).some((value) => value !== '')
-  })
-}
-
-// Keep the original form representation until an individual field is edited.
-// The source-address modifier always travels with its rule_set row.
-export function standardConditions(section: ConditionOptions): ConditionOptions[] {
-  return conditionKeys(section).filter((key) => MATCH_KEYS.includes(key)).map((key) => {
-    const row: ConditionOptions = { [key]: section[key] }
-    if (key === 'rule_set' && section[MATCH_SOURCE]) row[MATCH_SOURCE] = section[MATCH_SOURCE]
-    return row
+    if (CONDITIONS[key].kind === 'flag') return section[key] === true
+    return list(section[key]).some((value) => value !== '')
   })
 }
 
@@ -167,12 +153,11 @@ export function availableConditionGroups(groups: string[][], rows: ConditionOpti
 }
 
 // Keep the individual values intact while editing, including empty rows.
-export function conditionRows(profile: Profile, key: string, options: Record<string, unknown>) {
-  const values = list(options[key] as string | string[] | undefined)
-  if (key === 'rule_set') return values.map((ref) => findRuleSet(profile, ref)?.['.name'] ?? ref)
-  if (CONDITIONS[key]?.kind === 'flag') return []
-  if (CONDITIONS[key]?.kind === 'choice') return values.slice(0, 1)
-  return values
+export function conditionRows(key: string, options: ConditionOptions) {
+  if (key === 'match_response') return [options[key] === true ? 'true' : 'tag:' + options[key]]
+  if (CONDITIONS[key]?.kind === 'flag' || CONDITIONS[key]?.kind === 'map') return []
+  const values = list(options[key])
+  return CONDITIONS[key]?.kind === 'choice' ? values.slice(0, 1) : values
 }
 
 export function validCondition(profile: Profile, key: string, rows: string[]) {
@@ -189,41 +174,36 @@ export function initialValue(key: string, choices?: ConditionChoices): string[] 
 }
 
 export function ruleSets(profile: Profile) {
-  return profile.sections.filter((section) => section['.type'] === 'rule_set')
+  return itemsOf(profile, 'rule_set')
 }
 
-export function findRuleSet(profile: Profile, ref: string) {
-  const sets = ruleSets(profile)
-  return sets.find((section) => section['.name'] === ref) ?? sets.find((section) => section.tag === ref)
+function findRuleSet(profile: Profile, ref: string) {
+  return ruleSets(profile).find(item => label(item) === ref)
 }
 
-function valuesText(profile: Profile, key: string, section: Record<string, unknown>) {
+function valuesText(key: string, section: ConditionOptions) {
   if (CONDITIONS[key]?.kind === 'map') return addressSummary(section[key])
-  if (CONDITIONS[key]?.kind === 'flag') return 'true'
-  const values = list(section[key] as string | string[] | undefined)
-  return (
-    key === 'rule_set'
-      ? values.map((ref) => {
-          const set = findRuleSet(profile, ref)
-          return set ? label(set) : ref
-        })
-      : values
-  ).join(', ')
+  return list(section[key]).join(', ')
 }
 
 // A flat condition as shown in the editor or the rule list.
-export function conditionText(profile: Profile, options: Record<string, unknown>) {
-  const not = options.invert === '1' ? 'not ' : ''
+export function conditionText(options: Record<string, unknown>) {
+  const not = options.invert === true ? 'not ' : ''
   const keys = conditionKeys(options)
-  if (keys.length === 1) return { type: `${not}${keys[0]}`, value: valuesText(profile, keys[0], options) }
+  if (keys.length === 1) return { type: `${not}${keys[0]}`, value: valuesText(keys[0], options) }
   if (!keys.length) return { type: `${not}全部匹配`, value: '' }
-  return { type: `${not}${keys.length} 项条件`, value: keys.map((key) => `${key} ${valuesText(profile, key, options)}`).join(' · ') }
+  return { type: `${not}${keys.length} 项条件`, value: keys.map((key) => `${key} ${valuesText(key, options)}`).join(' · ') }
 }
 
-export function conditionOptions(profile: Profile, key: string, values: string[]): ConditionOptions {
+// Convert text controls once, at the edge of the condition dialog.
+export function conditionValue(key: string, values: string[]) {
   const kind = CONDITIONS[key].kind
-  if (kind === 'flag') return { [key]: '1' }
-  if (kind === 'choice' || kind === 'text' || kind === 'map' || kind === 'rcode') return { [key]: values[0] }
-  if (key === 'rule_set') return { [key]: values.map((ref) => findRuleSet(profile, ref)?.['.name'] ?? ref) }
-  return { [key]: values }
+  if (kind === 'flag') return true
+  if (key === 'match_response') return values[0] === 'true' ? true : values[0].slice(4)
+  if (key === 'ip_version') return Number(values[0])
+  if (['port', 'source_port', 'user_id'].includes(key)) return values.map(Number)
+  if (key === 'query_type') return values.map(v => /^\d+$/.test(v) ? Number(v) : v)
+  if (kind === 'rcode') return parseRcode(values[0])
+  if (kind === 'choice' || kind === 'text') return values[0]
+  return values
 }

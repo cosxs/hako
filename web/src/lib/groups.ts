@@ -18,13 +18,10 @@ export const groupStateQuery = (profile: string) => queryOptions({
   },
 })
 
-export type GroupOptions = Record<string, string | string[]>
-type GroupResult = { changed: boolean; reloaded?: boolean }
-
-export async function groupAction(action: 'save' | 'delete' | 'update', profile: string, name: string, values?: GroupOptions): Promise<GroupResult> {
-  const response = await call<GroupResult & { result: boolean; error?: string }>(
-    'luci.hako', `group_${action}`, { profile, name, values: JSON.stringify(values ?? {}) },
+export async function updateGroup(profile: string, name: string) {
+  const response = await call<{ result: boolean; changed: boolean; error?: string }>(
+    'luci.hako', 'group_update', { profile, name },
   )
-  if (!response.result) throw new Error(response.error || '策略组操作失败')
+  if (!response.result) throw new Error(response.error || '策略组更新失败')
   return response
 }

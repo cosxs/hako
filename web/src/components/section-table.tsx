@@ -14,7 +14,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import type { ConfigSection } from '@/lib/config'
 import { cn } from '@/lib/utils'
 
 // words joined as Chinese text has them: a space before a Latin one
@@ -24,7 +23,7 @@ function joined(before: string, word: string) {
 
 // sections of a type in a table, as the rule sets are: a click selects one,
 // a double click opens it; + adds one and − deletes the one selected
-export function SectionTable({
+export function SectionTable<T extends { id: string }>({
   label,
   columns,
   sections,
@@ -35,16 +34,16 @@ export function SectionTable({
 }: {
   label: string
   columns: string[]
-  sections: ConfigSection[]
-  cells: (section: ConfigSection) => ReactNode[]
+  sections: T[]
+  cells: (section: T) => ReactNode[]
   busy?: boolean
-  onOpen: (section: ConfigSection | null) => void
-  onDelete?: (section: ConfigSection) => void
+  onOpen: (section: T | null) => void
+  onDelete?: (section: T) => void
 }) {
   const [selected, setSelected] = useState<string | null>(null)
-  const selectedSection = sections.find((section) => section['.name'] === selected) ?? null
+  const selectedSection = sections.find((section) => section.id === selected) ?? null
 
-  const keyDown = (event: KeyboardEvent, section: ConfigSection) => {
+  const keyDown = (event: KeyboardEvent, section: T) => {
     if (event.key === 'Enter') {
       event.preventDefault()
       onOpen(section)
@@ -68,7 +67,7 @@ export function SectionTable({
         </TableHeader>
         <TableBody>
           {sections.map((section) => {
-            const name = section['.name']
+            const name = section.id
             return (
               <TableRow
                 key={name}

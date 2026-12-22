@@ -1,5 +1,5 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -7,12 +7,11 @@ import { ChoiceSelect } from '@/components/choice-select'
 import { DialFieldsRow } from '@/components/client-fields'
 import { FieldRow, FieldSection, OptionField, SaveButton, SingBoxDocs, SwitchRow } from '@/components/fields'
 import { ListenFields } from '@/components/listen-fields'
-import { Skeleton } from '@/components/ui/skeleton'
 import { dialErrors } from '@/lib/client-fields'
-import type { ConfigSection } from '@/lib/config'
+import { itemsOf, type Item } from '@/lib/config'
+import { dialChoices } from '@/lib/dns'
 import {
-  dialChoices,
-  experimentalQuery,
+  experimentalValues,
   LOG_LEVELS,
   logValues,
   ntpValues,
@@ -20,7 +19,6 @@ import {
   saveLog,
   saveNtp,
   saveService,
-  sectionsOf,
   serviceValues,
   validDuration,
   type ExperimentalValues,
@@ -55,7 +53,7 @@ function useSave<T>(save: (values: T) => Promise<void>, done: string) {
 
 export function LogTab({ profile }: { profile: Profile }) {
   const values = logValues(profile)
-  return <LogForm key={JSON.stringify(values)} profile={profile} values={values} />
+  return <LogForm key={profile.revision} profile={profile} values={values} />
 }
 
 function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
@@ -102,7 +100,7 @@ function LogForm({ profile, values }: { profile: Profile; values: LogValues }) {
 
 export function NtpTab({ profile }: { profile: Profile }) {
   const values = ntpValues(profile)
-  return <NtpForm key={JSON.stringify([profile.config, values])} profile={profile} values={values} />
+  return <NtpForm key={profile.revision} profile={profile} values={values} />
 }
 
 function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
@@ -182,16 +180,16 @@ const API_INPUT_WIDTH = 'w-full @sm:w-2/3 @sm:max-w-[calc(100%-14.5rem)]'
 
 // Edit one service in place. The generator still consumes every enabled service.
 export function ApiTab({ profile }: { profile: Profile }) {
-  const section = sectionsOf(profile, 'service')[0] ?? null
+  const section = itemsOf(profile, 'service')[0] ?? null
   const values = serviceValues(section)
-  return <ApiForm key={JSON.stringify([profile.config, section?.['.name'], values])} profile={profile} section={section} values={values} />
+  return <ApiForm key={profile.revision} profile={profile} section={section} values={values} />
 }
 
-function ApiForm({ profile, section, values }: { profile: Profile; section: ConfigSection | null; values: ServiceValues }) {
+function ApiForm({ profile, section, values }: { profile: Profile; section: Item<'service'> | null; values: ServiceValues }) {
   const save = useSave((next: ServiceValues) => saveService(profile, section, next), '已保存 sing-box API 设置')
   const clients = Object.fromEntries([
     ['', '默认'],
-    ...sectionsOf(profile, 'http_client').map((client) => [client['.name'], label(client)]),
+    ...itemsOf(profile, 'http_client').map((client) => [label(client), label(client)]),
   ])
   const form = useForm({
     defaultValues: values,
@@ -281,23 +279,17 @@ function ApiForm({ profile, section, values }: { profile: Profile; section: Conf
   )
 }
 
-export function ExperimentalTab({ profile }: { profile: Profile | undefined }) {
-  const result = useQuery(experimentalQuery)
-  if (!result.data || !profile)
-    return (
-      <div className="flex w-full max-w-[1120px] flex-col gap-6">
-        <Skeleton className="h-60 w-full rounded-lg" />
-      </div>
-    )
-  return <ExperimentalForm key={JSON.stringify(result.data)} profile={profile} values={result.data} />
+export function ExperimentalTab({ profile }: { profile: Profile }) {
+  const values = experimentalValues(profile)
+  return <ExperimentalForm key={profile.revision} profile={profile} values={values} />
 }
 
 function ExperimentalForm({ profile, values }: { profile: Profile; values: ExperimentalValues }) {
-  const save = useSave(saveExperimental, '已保存实验性设置')
+  const save = useSave((next: ExperimentalValues) => saveExperimental(profile, next), '已保存实验性设置')
   // the outbound the panel downloads through; none is the default outbound
   const outbounds: Record<string, string> = Object.fromEntries([
     ['', '默认出站'],
-    ...profile.outbounds.filter((section) => section.hidden !== '1' || section.type === 'direct').map((section) => [section['.name'], label(section)]),
+    ...profile.outbounds.filter((section) => !section.extra.hidden || section.value.type === 'direct').map((section) => [label(section), label(section)]),
   ])
   const form = useForm({
     defaultValues: values,

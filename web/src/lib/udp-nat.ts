@@ -1,4 +1,5 @@
 import { durationField } from '@/lib/duration'
+import type { UdpNatOptions } from '@/sing-box/shared/udp-nat'
 
 const DEFAULT_TIMEOUT = 300
 const DEFAULT_BEHAVIOR = 'endpoint_independent'
@@ -10,8 +11,8 @@ export const UDP_NAT_BEHAVIORS = {
 
 // Keep duration units out of the editor. Imported profiles can use 5m,
 // compound durations or the older integer-second form.
-export function udpNatValues(section?: Record<string, string | string[]> | null) {
-  const text = (key: string) => String(section?.[key] ?? '').trim()
+export function udpNatValues(section?: UdpNatOptions) {
+  const text = (key: keyof UdpNatOptions) => String(section?.[key] ?? '').trim()
   const timeout = text('udp_timeout')
   const max = text('udp_nat_max')
   return {
@@ -37,19 +38,14 @@ export function udpNatErrors(value: UdpNatValues) {
   return errors
 }
 
-// Empty options remove previous overrides when the user restores defaults.
-export function udpNatOptions(value: UdpNatValues, previous?: UdpNatValues) {
+// Omitting an override restores the core default.
+export function udpNatOptions(value: UdpNatValues): UdpNatOptions {
   const timeout = value.udp_timeout.trim()
   const max = value.udp_nat_max.trim()
-  const options = {
-    udp_timeout: !timeout || Number(timeout) === DEFAULT_TIMEOUT ? '' : `${timeout}s`,
-    udp_mapping: value.udp_mapping === DEFAULT_BEHAVIOR ? '' : value.udp_mapping,
-    udp_filtering: value.udp_filtering === DEFAULT_BEHAVIOR ? '' : value.udp_filtering,
-    udp_nat_max: Number(max) === 0 ? '' : max.replace(/^0+/, ''),
+  return {
+    udp_timeout: !timeout || Number(timeout) === DEFAULT_TIMEOUT ? undefined : `${timeout}s`,
+    udp_mapping: value.udp_mapping === DEFAULT_BEHAVIOR ? undefined : value.udp_mapping,
+    udp_filtering: value.udp_filtering === DEFAULT_BEHAVIOR ? undefined : value.udp_filtering,
+    udp_nat_max: Number(max) || undefined,
   }
-  // Preserve native units and explicitly configured defaults on other tabs.
-  if (!previous) return options
-  return Object.fromEntries((Object.keys(options) as (keyof UdpNatValues)[])
-    .filter(key => value[key] !== previous[key])
-    .map(key => [key, options[key]]))
 }

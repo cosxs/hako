@@ -1,5 +1,5 @@
 import { transportErrors, transportKeys, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
-import type { NodeField, NodeValues } from '@/lib/node-fields'
+import type { NodeField, NodeValues } from '@/lib/node-draft'
 import { QUIC_NODES } from '@/lib/quic-nodes'
 
 function hasHost(values: NodeValues) {
@@ -9,7 +9,7 @@ function hasHost(values: NodeValues) {
 // Keep automatic selection implicit in the saved profile. Resolve it here
 // only to decide which transport controls and checks apply to the draft.
 export function httpVersion(values: NodeValues) {
-  const version = String(values.http_version || '0')
+  const version = String(values.version || '0')
   if (version !== '0') return version
   return String(values.path ?? '').trim() || hasHost(values) ? '1' : '2'
 }
@@ -26,13 +26,11 @@ export const NODE_TRANSPORT_FIELDS: NodeField[] = transportKeys('3').map((key) =
 }))
 
 export function nodeTransportOptions(values: NodeValues): ClientOptions {
-  return Object.fromEntries(transportKeys(transportVersion(values)).map((key) =>
-    [key, key === 'disable_path_mtu_discovery' ? values[key] === '1' : values[key]]))
+  return Object.fromEntries(transportKeys(transportVersion(values)).map(key => [key, values[key]]))
 }
 
-export function nodeTransportPatch(values: NodeValues, next: ClientOptions): NodeValues {
-  return Object.fromEntries(transportKeys(transportVersion(values)).map((key) =>
-    [key, typeof next[key] === 'boolean' ? (next[key] ? '1' : '') : String(next[key] ?? '')]))
+export function nodeTransportPatch(values: NodeValues, next: ClientOptions) {
+  return Object.fromEntries(transportKeys(transportVersion(values)).map(key => [key, next[key]]))
 }
 
 export function nodeTransportErrors(values: NodeValues): OptionErrors {
@@ -49,9 +47,9 @@ export function httpErrors(values: NodeValues, tlsEnabled: boolean): OptionError
     if (hasHost(values)) errors.headers = 'Host 请求头仅支持 HTTP/1，请移除或选择自动版本'
   }
   if (!tlsEnabled) {
-    if (version === '3') errors.tls_fields = 'HTTP/3 必须启用 TLS'
-    if (version === '2' && values.disable_version_fallback === '1')
-      errors.tls_fields = 'HTTP/2 禁止回退时必须启用 TLS'
+    if (version === '3') errors.tls = 'HTTP/3 必须启用 TLS'
+    if (version === '2' && values.disable_version_fallback === true)
+      errors.tls = 'HTTP/2 禁止回退时必须启用 TLS'
   }
   return errors
 }

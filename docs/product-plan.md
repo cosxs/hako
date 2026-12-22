@@ -79,7 +79,9 @@
 
 ### 3.2 数据模型
 
-`native.uc` 按原生数组和对象定位条目。`editor.uc` 将表单改动作为一批操作处理，`forms.uc` 只转换发生变化的对象及迁移期的旧字段。`config profile` 记录配置索引，`config extension` 按配置标识和条目标识保存非内核字段。规则注释与启停标记按内容和重复次序关联，表单调整顺序时跟随对应项。直接在 JSON 中改写规则内容会产生新的规则身份。
+`native.uc` 将原生配置项和扩展信息关联起来。界面读取带版本的快照，使用 `kind` 和 `id` 定位条目。`value` 保留原生对象和标签，`extra` 记录启停、隐藏、注释、动态成员和订阅。逻辑规则直接包含原生子规则数组。
+
+`editor.uc` 对一批修改检查版本和引用。修改单个字段时，未编辑的键、数值、数组及嵌套对象保留原样。配置文件和本机配置分别存储，修改标签时同步处理受影响的跨文件引用。配置索引与扩展信息仍写入 UCI。直接在 JSON 编辑器中改写规则内容可能改变其元数据关联。
 
 <details>
 <summary>历史存储版本 8 的 UCI 样例，仅供迁移时比对</summary>
@@ -518,7 +520,7 @@ config route_rule                  # 匹配已经知道的国内真实 IP
 
 ### 3.3.3 升级
 
-`migrate.uc` 负责版本 1 至 8 的历史迁移，随后 `native-migrate.uc` 将旧包转换为 JSON。旧配置先备份，成功写入全部文件并提交版本后再清理旧包。新安装只复制缺失的默认文件。后续升级保留用户数据。 存储版本 10 将旧版已经启用或定制过的 TProxy 和 Mixed 保留为自定义入站，清理旧版内置占位项与防火墙设置。旧 TProxy 安装需自行配置转发规则。
+`migrate.uc` 负责版本 1 至 8 的历史迁移，随后 `native-migrate.uc` 调用 `legacy.uc` 将旧包转换为 JSON。旧配置先备份，成功写入全部文件并提交版本后再清理旧包。新安装只复制缺失的默认文件。后续升级保留用户数据。 存储版本 10 将旧版已经启用或定制过的 TProxy 和 Mixed 保留为自定义入站，清理旧版内置占位项与防火墙设置。旧 TProxy 安装需自行配置转发规则。
 
 ### 3.3.4 订阅更新
 
@@ -539,7 +541,7 @@ rpcd ucode 插件（luci.hako）：状态、内核安装、可选的出站模式
    │
    ▼
 /etc/init.d/hako（procd）
-   ├─ generate.uc（设备设置 + 当前配置包，HAKO_PROFILE 可指定别的配置）→ /var/run/hako/config.json
+   ├─ generate.uc（设备设置 + 当前配置文档，HAKO_PROFILE 可指定别的配置）→ /var/run/hako/config.json
    ├─ sing-box check
    ├─ mode.uc（重载时 sing-box 不重启）← 经 clash API 设置出站模式
    └─ run.sh → sing-box run           ← TUN 接管的规则由 sing-box 设置
@@ -567,7 +569,7 @@ hako/
 │       ├── subscription.sh     # 下载、检查并替换订阅的内容（subscriptions/<配置标识>/<策略组标识>.json）；cron 每小时执行 due
 │       ├── rule-set/           # geosite-cn.srs 和 geoip-cn.srs 随包提供，CI 分别刷新
 │       └── ucode/              # generate.uc、firewall.uc、migrate.uc、mode.uc、inspect.uc；
-│                               # clash.uc、config.uc、profile.uc 为共享模块，装到 /usr/share/ucode/hako/
+│                               # native.uc、editor.uc、clash.uc、config.uc、profile.uc 为共享模块，装到 /usr/share/ucode/hako/
 ├── luci-app-hako/
 │   ├── Makefile
 │   ├── htdocs/…/view/hako/app.js   # 接收 LuCI 登录会话并跳转至 /hako/

@@ -73,9 +73,9 @@ export function ConditionList({
                 </TableRow>
               )}
               {value.map((row, index) => {
-                const text = describe ? describe(row) : conditionText(profile, row)
+                const text = describe ? describe(row) : conditionText(row)
                 const editable = subrules ? !('invalid' in text && text.invalid) : conditionKeys(row).length === 1
-                const summary = !subrules && row[MATCH_SOURCE] === '1' ? `来源 · ${text.value}` : text.value
+                const summary = !subrules && row[MATCH_SOURCE] === true ? `来源 · ${text.value}` : text.value
                 return (
                   <TableRow
                     key={index}

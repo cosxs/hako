@@ -1,6 +1,6 @@
 import { headerError } from '@/lib/client-fields'
 import { duration } from '@/lib/duration'
-import type { NodeField } from '@/lib/node-fields'
+import type { NodeField } from '@/lib/node-draft'
 
 export const V2RAY_NODES = ['vmess', 'vless', 'trojan']
 
@@ -13,11 +13,10 @@ const host = (value: string) => /^[^\s/]+$/.test(value)
 // Keep the form, its validation and the stored options in sync. HTTP and
 // HTTPUpgrade share a form field, but only HTTP accepts a list of hosts.
 function field(name: string, transports: string[], kind: NodeField['kind'] = 'text', check?: NodeField['check']): NodeField {
-  const option = 'transport_' + name
   return {
-    key: option, option, label: name, kind, check, tab: 'transport',
+    key: 'transport_' + name, parent: 'transport', option: name, label: name, kind, check, tab: 'transport',
     show: (values) => V2RAY_NODES.includes(String(values.type)) &&
-      (!transports.length || transports.includes(String(values.transport_type))),
+      (!transports.length || transports.includes(String(values.transport.type))),
   }
 }
 

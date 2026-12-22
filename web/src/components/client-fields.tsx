@@ -4,7 +4,7 @@ import { useId, type ReactNode } from 'react'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { FieldsDialog, FieldsDialogRow } from '@/components/fields-dialog'
 import { dialErrors, isObject, resolverErrors, resolverTag, tlsErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
-import { STRATEGIES } from '@/lib/core'
+import { STRATEGIES } from '@/lib/dns'
 import { devicesQuery } from '@/lib/hako'
 
 type Choices = Record<string, string>
@@ -253,14 +253,14 @@ export function DialFields({ outbounds, resolvers, ...props }: FieldsProps & Dia
 
 type RowProps = {
   id: string
-  value: ClientOptions | null
+  value: ClientOptions
   invalid: boolean
   onChange: FieldsProps['onChange']
 }
 
 export function TlsFieldsRow({ hideEnabled, ...props }: RowProps & { hideEnabled?: boolean }) {
   return (
-    <FieldsDialogRow {...props} label="TLS" option="tls_fields" validate={tlsErrors}>
+    <FieldsDialogRow {...props} label="TLS" validate={tlsErrors}>
       {(fields) => <TlsFields {...fields} hideEnabled={hideEnabled} />}
     </FieldsDialogRow>
   )
@@ -268,7 +268,7 @@ export function TlsFieldsRow({ hideEnabled, ...props }: RowProps & { hideEnabled
 
 export function DialFieldsRow({ outbounds, resolvers, ...props }: RowProps & DialChoices) {
   return (
-    <FieldsDialogRow {...props} label="拨号字段" option="dial_fields" validate={dialErrors}>
+    <FieldsDialogRow {...props} label="拨号字段" validate={dialErrors}>
       {(fields) => <DialFields {...fields} outbounds={outbounds} resolvers={resolvers} />}
     </FieldsDialogRow>
   )

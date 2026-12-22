@@ -8,19 +8,18 @@ import { RuleTable } from '@/components/rules/rule-table'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { ConfigSection } from '@/lib/config'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { profileQuery } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
 import { loadRouteDefaults, replaceRouteRules, routeDefaultsProblem, splitRouteRules } from '@/lib/route-rule-data'
-import { fixedRouteRule, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
+import { type RouteItem, fixedRouteRule, routeActionTarget, reorderRules, ruleKind, ruleText, setRuleEnabled, routeRules, type RuleKind } from '@/lib/rules'
 import { cn } from '@/lib/utils'
 import { RouteSettings } from '@/pages/rules/route-settings'
 import { RuleDialog } from '@/pages/rules/rule-dialog'
 import { RuleSetList } from '@/pages/rules/rule-sets'
 import { DeleteRuleDialog } from '@/pages/rules/small-dialogs'
 
-type Opened = { kind: RuleKind; section: ConfigSection | null }
+type Opened = { kind: RuleKind; section: RouteItem | null }
 
 type Tab = 'rules' | 'sets' | 'route'
 
@@ -43,13 +42,13 @@ export function RulesPage() {
     retry: false,
     refetchOnWindowFocus: false,
   })
-  const { builtin, custom, insertBefore } = profile && defaults.data
-    ? splitRouteRules(profile, defaults.data)
-    : { builtin: [], custom: [], insertBefore: undefined }
+  const { builtin, custom } = profile && defaults.data
+    ? splitRouteRules(profile)
+    : { builtin: [], custom: [] }
   const [selected, setSelected] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [opened, setOpened] = useState<Opened | null>(null)
-  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
+  const [deleting, setDeleting] = useState<RouteItem | null>(null)
   // the order dragged to, until the profile read again has it
   const [moved, setMoved] = useState<string[] | null>(null)
 
@@ -60,9 +59,8 @@ export function RulesPage() {
 
   const restore = useMutation({
     mutationFn: () => untilApplied(async () => {
-      const current = await queryClient.fetchQuery({ ...profileQuery, staleTime: 0 })
-      if (current.config !== profile?.config || !defaults.data) throw new Error('当前配置已切换，请重新确认')
-      await replaceRouteRules(current, defaults.data)
+      if (!profile || !defaults.data) throw new Error('当前配置已切换，请重新确认')
+      await replaceRouteRules(profile, defaults.data)
     }),
     onSuccess: async ({ effect }) => {
       setDefaultsOpen(false)
@@ -88,7 +86,7 @@ export function RulesPage() {
   })
 
   const toggle = useMutation({
-    mutationFn: ({ section, enabled }: { section: ConfigSection; enabled: boolean }) => untilApplied(() => setRuleEnabled(profile!, section, enabled)),
+    mutationFn: ({ section, enabled }: { section: RouteItem; enabled: boolean }) => untilApplied(() => setRuleEnabled(profile!, section, enabled)),
     onSuccess: ({ effect }, { enabled }) => {
       effectToast(enabled ? '已启用规则' : '已停用规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -97,15 +95,15 @@ export function RulesPage() {
   })
 
   const busy = reorder.isPending || toggle.isPending || restore.isPending
-  const byName = new Map(custom.map((section) => [section['.name'], section]))
-  const ordered = moved ? moved.map((name) => byName.get(name)).filter((section): section is ConfigSection => !!section) : custom
+  const byName = new Map(custom.map((section) => [section.id, section]))
+  const ordered = moved ? moved.map((name) => byName.get(name)).filter((section): section is RouteItem => !!section) : custom
 
   const rows = ordered.map((section) => {
-    const text = ruleText(profile!, section)
+    const text = ruleText(section)
     const target = routeActionTarget(profile!, section)
     return {
-      id: section['.name'], item: section, enabled: section.enabled !== '0',
-      cells: [text.type, text.value, routeAction(section), target || '—', String(section.comment ?? '')],
+      id: section.id, item: section, enabled: section.extra.enabled,
+      cells: [text.type, text.value, routeAction(section), target || '—', String(section.extra.comment ?? '')],
     }
   })
 
@@ -178,10 +176,10 @@ export function RulesPage() {
         <BuiltinRulesDialog
           kind="route"
           builtin={builtin.map((section) => {
-            const { type, value } = ruleText(profile, section)
+            const { type, value } = ruleText(section)
             const fixed = fixedRouteRule(section)
             return {
-              id: section['.name'], enabled: section.enabled !== '0', comment: String(section.comment || fixed?.comment || ''),
+              id: section.id, enabled: section.extra.enabled, comment: String(section.extra.comment || fixed?.comment || ''),
               summary: type, parameter: value, action: routeAction(section),
               target: routeActionTarget(profile, section),
             }
@@ -195,7 +193,7 @@ export function RulesPage() {
         />
       )}
       {profile && opened && (
-        <RuleDialog {...opened} profile={profile} insertBefore={insertBefore}
+        <RuleDialog {...opened} profile={profile}
           onOpenChange={(open) => !open && setOpened(null)} />
       )}
       {profile && (
@@ -204,7 +202,7 @@ export function RulesPage() {
           section={deleting}
           onOpenChange={(isOpen) => {
             if (isOpen) return
-            if (deleting && selected === deleting['.name']) setSelected(null)
+            if (deleting && selected === deleting.id) setSelected(null)
             setDeleting(null)
           }}
         />

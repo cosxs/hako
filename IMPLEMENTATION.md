@@ -9,7 +9,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 - **未实现**：计划要做，还没有做。
 - **不做**：有意不支持，原因写在说明里。
 
-表格记录表单可编辑的功能。原始 JSON 可以包含更多内核支持的字段。生成器在运行副本上展开订阅和设备设置，完整的存储及覆盖规则见 [配置文件管理](README.md#配置文件)。
+所有已提供的 sing-box 配置表单使用带版本号的原生 JSON 读写接口，启停、注释和订阅等 Hako 扩展保存在 UCI。表格记录表单可编辑的功能。原始 JSON 可以包含更多内核支持的字段。生成器在运行副本上展开订阅和设备设置，完整的存储及覆盖规则见 [配置文件管理](README.md#配置文件)。
 
 ## 1. sing-box 配置
 
@@ -45,7 +45,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | `enabled`、`server`、`server_port`、`interval` | 已实现 | 内核设置 › NTP，时间间隔直接使用 `30m` 等带单位的值。 |
-| 拨号字段 | 已实现 | 在 `interval` 下方点击「配置…」，弹窗复用 HTTP 客户端的拨号字段表单。保存时把独立的 `detour` 和 `domain_resolver` 合入 `dial_fields`，生成器将拨号字段写到 `ntp` 对象中。 |
+| 拨号字段 | 已实现 | 在 `interval` 下方点击「配置…」，弹窗复用 HTTP 客户端的拨号字段表单。拨号字段直接写入 NTP 原生对象，解析器可以使用标签或者带选项的对象。 |
 
 ### 1.4 证书 [`certificate`](https://sing-box.sagernet.org/zh/configuration/certificate/)
 
@@ -57,14 +57,14 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 ### 1.6 入站 [`inbounds`](https://sing-box.sagernet.org/zh/configuration/inbound/)
 
-**部分实现。** 「接管」与「策略」共用卡片和菜单。内置入站只有 TUN，可以添加自定义 Mixed 和 TProxy。
+**部分实现。** 「接管」与「策略」共用卡片和菜单。内置入站只有 TUN，可以添加自定义 Mixed 和 TProxy。三种入站的编辑和启停均通过带版本检查的原生 JSON 接口完成，启停信息保留在 UCI。
 
 | 入站 | 状态 | 说明 |
 | --- | --- | --- |
 | `tun` | 已实现 | 接管方式 TUN：`auto_route` + `auto_redirect`，接口名、地址、MTU、绕过的地址和规则集 |
 | `tproxy` | 已实现 | 「监听字段」单独成页，复用 sing-box API 的监听组件。监听地址、端口、接口、路由标记、命名空间、TCP 参数、UDP 分段和入站转发保存到本机 JSON。`udp_timeout` 仅在「UDP NAT」中编辑。 |
 | `direct`（`dns-in`） | 已实现 | TUN 运行时的内部 DNS 监听，处理网关及本机回环 DNS 请求。 |
-| `mixed` | 已实现 | 基本页配置 `tag` 和多用户 `users`，空列表无需认证。监听字段复用通用组件，包含 `udp_timeout`。已有 TLS 配置原样保留。活动页快捷开关控制第一条 Mixed。 |
+| `mixed` | 已实现 | 基本页配置 `tag` 和多用户 `users`，空列表无需认证。监听字段复用通用组件，包含 `udp_timeout`。使用带版本检查的原生 JSON 局部更新，保留已有 TLS 等未编辑字段。活动页快捷开关控制第一条可编辑的 Mixed。 |
 | `redirect` 和其他入站 | 不做 | M1 不做 redirect 接管 |
 
 ### 1.7 出站 [`outbounds`](https://sing-box.sagernet.org/zh/configuration/outbound/)
@@ -91,7 +91,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `default_interface`、`default_network_strategy` 等多网卡策略 | 不做 | 设计文档里不列出 |
 | 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作、出站和注释。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新建自定义规则默认排在模式规则之后、尚未改动的国内直连规则之前。恢复前检查出站和规则集，确认后整组替换路由规则及子规则。 |
 | 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑，同一字段的多个值在同一行编辑。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。暂未提供路由 `preferred_by`、Wi-Fi 和移动平台专用条件。 |
-| 路由规则：逻辑规则 `and` / `or` | 已实现 | 与 DNS 共用子规则编辑器。普通子规则可组合多个匹配字段，逻辑子规则可逐层嵌套，每层可反向匹配。动作由最外层规则设置。支持编辑原有字段和 JSON 子规则，保存前检查嵌套的规则集及 DNS 服务器引用。 |
+| 路由规则：逻辑规则 `and` / `or` | 已实现 | 与 DNS 共用子规则编辑器。普通子规则可组合多个匹配字段，逻辑子规则可逐层嵌套，每层可反向匹配。动作由最外层规则设置。子规则按原生数组递归编辑，保存前检查嵌套的规则集及 DNS 服务器引用。 |
 | 路由动作 | 已实现 | 普通规则和逻辑规则共用独立的 `action` 选择框。选择 `route` 时必须指定出站，`bypass` 可不指定。两者与 `route-options` 共用地址、端口、网络、UDP、TLS 参数。`route-options` 至少需要一项生效的参数。 |
 | `reject`、`hijack-dns`、`sniff` | 已实现 | 拒绝方式支持 `default`、`drop` 和 `reply`，`drop` 时隐藏并清除 `no_drop`。DNS 劫持无附加参数。协议探测支持多选 `sniffer` 和设置 `timeout`。 |
 | `resolve` | 已实现 | 默认按 DNS 规则解析，也可指定 `server`。复用解析器的六个选项。基线 1.15.0-beta.3 不支持 `route_only`。 |
@@ -159,7 +159,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 日志 | 已实现 | 按天轮转和自动清理；日志页设置自动清理和保留天数，查看当天的插件日志和内核日志 |
 | 测速设置 | 已实现 | 设置页 |
 | 配置迁移 | 已实现 | `migrate.uc` 迁移旧 UCI 格式，`native-migrate.uc` 迁移至原生 JSON 和存储版本 10。 |
-| 回归测试与 CI | 已实现 | `tests/run.sh` 覆盖生成器和迁移；CI 构建前端并打包 |
+| 回归测试与 CI | 已实现 | `tests/run.sh` 覆盖原生配置编辑、生成器和迁移。CI 运行前端原生读写测试后构建并打包 |
 | 分享链接导入、订阅格式转换（Clash、分享链接、base64） | 不做 | M1 不做 |
 
 ## 3. 界面（`/hako/`）

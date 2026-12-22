@@ -7,9 +7,8 @@ import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
 import { dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
 import { valid_name, subscription_file } from 'hako.profile';
-import { PROFILES, TEMPLATES, DEVICE_FILE, profile_file, load_document, seed, GROUPS, fingerprint } from 'hako.native';
-import { forms } from 'hako.forms';
-import { visible, snapshot } from 'hako.editor';
+import { PROFILES, DEVICE_FILE, profile_file, load_document, read_items, GROUPS, fingerprint } from 'hako.native';
+import { settings, snapshot, item_view, template_rules, inbound_snapshot } from 'hako.editor';
 
 const GENERATOR = '/usr/share/hako/ucode/generate.uc';
 const RUN_DIR = '/var/run/hako';
@@ -155,20 +154,20 @@ function list_profiles() {
 }
 
 function rule_defaults(kind) {
-  // Transient rows only, never commit these template annotations.
-  const doc = load_document(TEMPLATES + '/default.json');
-  const rows = forms(seed(cursor(), '@template', doc));
-  return { sections: filter(rows, (s) => s['.type'] in [ kind, 'dns_server', 'rule_set', 'outbound', 'route_subrule' ]) };
+  return { items: map(template_rules(kind), item_view) };
 }
 
-function read_forms(config) {
-  const device = config == 'hako';
-  const name = device ? current_profile() : match(config ?? '', /^profile:([a-z0-9_]+)$/)?.[1];
-  if (!profile_exists(name)) return { error: '找不到配置文件' };
+function read_config(config) {
   try {
-    const doc = load_document(profile_file(name));
-    const site = load_document(DEVICE_FILE);
-    return { sections: visible(snapshot(cursor(), name, doc, site).rows, device) };
+    const db = cursor();
+    if (config == 'settings') return { settings: settings(db) };
+    if (config == 'native:inbound')
+      return inbound_snapshot(current_profile(), read_items(db, '@device', load_document(DEVICE_FILE)));
+    const name = config == 'native:profile' ? current_profile() : match(config ?? '', /^native:profile:([a-z0-9_]+)$/)?.[1];
+    if (!profile_exists(name)) return { error: '找不到配置文件' };
+    const source = read_items(db, name, load_document(profile_file(name)));
+    const local = read_items(db, '@device', load_document(DEVICE_FILE));
+    return { ...snapshot(name, source, local), mode: db.get('hako', 'main', 'mode') ?? '' };
   } catch (e) {
     return { error: '' + e };
   }
@@ -423,19 +422,6 @@ function manage(action, name, id, data) {
   system(`rm -rf ${temp}`);
   return result;
 }
-
-function group_method(action) {
-  return {
-    args: { profile: 'profile', name: 'name', values: 'values' },
-    call: function(req) {
-      const name = current_profile();
-      if (req.args?.profile != 'profile:' + name)
-        return { result: false, error: '当前配置已变更，请刷新后重试' };
-      return manage(action, name, req.args?.name, req.args?.values);
-    }
-  };
-}
-
 
 const methods = {
   router_options: {
@@ -723,14 +709,14 @@ const methods = {
 
   config_read: {
     args: { config: 'config' },
-    call: function(req) { return read_forms(req.args.config); }
+    call: function(req) { return read_config(req.args.config); }
   },
 
   config_write: {
     args: { action: 'action', name: 'name', data: 'data' },
     call: function(req) {
       const a = req.args.action;
-      if (!(a in [ 'edit', 'raw', 'site', 'copy', 'remote', 'refresh' ]))
+      if (!(a in [ 'native', 'settings', 'raw', 'site', 'copy', 'remote', 'refresh' ]))
         return { result: false, error: '操作无效' };
       const name = a in [ 'copy', 'remote' ] ? new_profile_id() : req.args.name || current_profile();
       return manage(a, name, 'profile', req.args.data);
@@ -810,10 +796,13 @@ const methods = {
     }
   },
 
-  node_save: group_method('node'),
-  group_save: group_method('save'),
-  group_update: group_method('update'),
-  group_delete: group_method('delete'),
+  group_update: {
+    args: { profile: 'profile', name: 'name' },
+    call: function(req) {
+      if (req.args.profile != current_profile()) return { result: false, error: '当前配置已变更，请刷新后重试' };
+      return manage('update', req.args.profile, req.args.name, null);
+    }
+  },
 
   profile_use: {
     args: { name: 'name' },

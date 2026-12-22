@@ -1,49 +1,83 @@
-// Bridge the existing form controls to the native source objects. A batch is
-// evaluated against one snapshot and committed by manage.uc after validation.
+// Native editor. Every edit identifies an item in a versioned snapshot.
+// manage.uc holds the write lock and commits all affected documents together.
 'use strict';
-import { forms, form_item, refs_for, patch_fields } from 'hako.forms';
-import { read_items, save_extras, assemble, array, GROUPS } from 'hako.native';
+import { read_items, save_extras, assemble, array, fingerprint, GROUPS, extension_keys,
+  template_items, load_document, TEMPLATES } from 'hako.native';
 
-const DEVICE = [ 'log', 'service', 'experimental', 'inbound', 'hako' ];
-const EDITABLE = [ ...DEVICE, 'dns', 'dns_server', 'dns_rule', 'route', 'route_rule',
-  'route_subrule', 'rule_set', 'http_client', 'ntp', 'outbound' ];
+const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
+const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'route', 'route_rule', 'rule_set' ];
+const SINGLE = [ 'log', 'cache_file', 'clash_api', 'dns', 'ntp', 'route' ];
+const RULES = [ 'dns_rule', 'route_rule' ];
 const UCI_KEYS = {
   logs: [ 'auto_clean', 'retention_days' ],
   latency: [ 'url', 'timeout' ],
   router: [ 'proxy', 'dns', 'bypass_user', 'bypass_group', 'bypass_service' ]
 };
 
-function snapshot(uci, name, doc, site) {
-  const local = read_items(uci, '@device', site);
-  const source = read_items(uci, name, doc);
-  const rows = forms([ ...source, ...local ]);
-  const settings = [];
-  uci.foreach('hako', 'hako', (s) => push(settings, s));
-  return { local, source, rows: [ ...settings, ...rows ] };
+// Hako-specific settings have their own small, allowlisted UCI interface.
+function settings(uci) {
+  const result = {};
+  for (let id, fields in UCI_KEYS) {
+    const s = uci.get_all('hako', id) ?? {};
+    result[id] = {};
+    for (let key in fields)
+      if (s[key] != null) result[id][key] = s[key];
+  }
+  return result;
 }
 
-function visible(rows, device) {
-  const shown = filter(rows, (s) => device ? (s['.type'] in DEVICE)
-    : !(s['.type'] in [ 'inbound', 'experimental', 'hako' ]));
-  for (let i, row in shown) row['.index'] = i;
-  return shown;
-}
-
-function check_id(id) {
-  if (type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/))
-    die('表单标识无效');
-}
-
-function validate_values(values) {
-  if (type(values) != 'object') die('无效的表单');
-  for (let key, value in values) {
-    if (!match(key, /^[a-z][a-z0-9_]*$/)) die('无效的字段');
-    for (let v in array(value))
-      if (type(v) != 'string' || match(v, /[\r\n]/)) die(`${key} 不允许换行`);
+function change_settings(uci, changes) {
+  if (type(changes) != 'object') die('设备设置格式错误');
+  for (let id, values in changes) {
+    if (!exists(UCI_KEYS, id) || type(values) != 'object') die('此设置不可修改');
+    if (!uci.get('hako', id)) uci.set('hako', id, 'hako');
+    for (let key, value in values) {
+      if (!(key in UCI_KEYS[id]) || !(type(value) in [ 'string', 'array' ])) die('无效的设置项');
+      for (let v in array(value))
+        if (type(v) != 'string' || match(v, /[\r\n]/)) die('无效的设置值');
+      if (!length(value)) uci.delete('hako', id, key);
+      else if (!uci.set('hako', id, key, value)) die('无法保存设备设置');
+    }
   }
 }
 
+function check_id(id) {
+  if (type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/)) die('配置标识无效');
+}
+
+// Child arrays are addressed independently. They must never be overwritten
+// by saving the DNS or route settings card.
+function item_view(item) {
+  const value = { ...item.value };
+  if (item.kind == 'route' || item.kind == 'dns') {
+    delete value.rules;
+    if (item.kind == 'route') delete value.rule_set;
+    else delete value.servers;
+  }
+  const extra = { ...item.extra, enabled: item.extra.enabled != '0' };
+  for (let k in [ 'hidden', 'include_all_proxies' ])
+    if (extra[k] != null) extra[k] = extra[k] == '1';
+  if (extra.include_other_group != null) extra.include_other_group = array(extra.include_other_group);
+  return { kind: item.kind, id: item.id, value, extra };
+}
+
+function snapshot(name, source, local) {
+  const items = map([ ...source, ...filter(local, (i) => i.kind in DEVICE) ], item_view);
+  return { name, items, revision: fingerprint(sprintf('%J', [ name, items ])) };
+}
+
+function inbound_snapshot(name, local) {
+  const items = map(filter(local, (i) => i.kind == 'inbound'), item_view);
+  return { items, revision: fingerprint(sprintf('%J', [ name, items ])) };
+}
+
+function template_rules(kind) {
+  const source = template_items(load_document(TEMPLATES + '/default.json'), false);
+  return filter(source, (item) => item.kind == kind);
+}
+
 function validate_users(users) {
+  if (type(users) != 'array') die('用户列表格式错误');
   const seen = {};
   for (let user in users) {
     if (type(user) != 'object' || type(user.username) != 'string' || !length(trim(user.username)) ||
@@ -54,191 +88,343 @@ function validate_users(users) {
   }
 }
 
-function set_setting(uci, id, values) {
-  if (!UCI_KEYS[id]) die('此设置不可修改');
-  if (!uci.get('hako', id)) uci.set('hako', id, 'hako');
-  for (let key, v in values) {
-    if (!(key in UCI_KEYS[id])) die('无效的设置项');
-    if (!length(v)) uci.delete('hako', id, key);
-    else if (!uci.set('hako', id, key, v)) die('无法保存设备设置');
+// Only top-level keys are patched. Nested options and lists are native values.
+function patch_native(kind, value, patch, unset) {
+  if (type(patch) != 'object' || type(unset) != 'array') die('配置修改格式错误');
+  for (let key in [ ...keys(patch), ...unset ]) {
+    if (type(key) != 'string' || !match(key, /^[a-z][a-z0-9_]*$/) ||
+        key in extension_keys(kind) ||
+        (key == 'enabled' && !(kind in [ 'ntp', 'cache_file' ])) ||
+        (kind == 'dns' && key in [ 'rules', 'servers' ]) ||
+        (kind == 'route' && key in [ 'rules', 'rule_set', 'auto_detect_interface' ]))
+      die('无效的原生配置字段');
+  }
+  const next = { ...value, ...patch };
+  for (let key in unset) {
+    if (exists(patch, key)) die('不能同时修改和删除同一字段');
+    delete next[key];
+  }
+  return next;
+}
+
+function patch_extra(item, changes) {
+  if (changes == null) return;
+  if (type(changes) != 'object') die('扩展信息格式错误');
+  const group = item.kind == 'outbound' && item.value.type in GROUPS;
+  for (let key, v in changes) {
+    if (!(key in extension_keys(item.kind)) ||
+        !(key == 'enabled' || (key == 'comment' && item.kind in RULES) ||
+          (group && !(key in [ 'builtin', 'last_error', 'last_update' ]))))
+      die('无效的扩展字段');
+    if (key in [ 'enabled', 'hidden', 'include_all_proxies' ]) {
+      if (type(v) != 'bool') die('开关值必须为布尔值');
+      if (v == (key == 'enabled')) delete item.extra[key];
+      else item.extra[key] = v ? '1' : '0';
+      continue;
+    }
+    if (type(v) != (key == 'include_other_group' ? 'array' : 'string')) die('扩展字段类型无效');
+    for (let s in array(v))
+      if (type(s) != 'string' || match(s, /[\r\n]/)) die('扩展字段不允许换行');
+    if (!length(v)) delete item.extra[key];
+    else item.extra[key] = v;
   }
 }
 
-// Resolve references once against the final edit set. Return whether an edit
-// to a profile also changed a device-owned reference.
-function update_references(old, rows, items, endpoints) {
-  const renamed = {}, deleted = {}, renamedSets = {}, dns = {}, clients = {};
-  const targets = { outbound: renamed, rule_set: renamedSets, dns_server: dns, http_client: clients };
-  const current = {};
-  for (let row in rows) current[row['.name']] = row;
-  for (let id, row in old) {
-    const kind = row['.type'], tag = row.tag;
-    if (!tag || !targets[kind]) continue;
-    if (!current[id]) {
-      if (kind == 'outbound') deleted[tag] = true;
-    } else if (tag != current[id].tag) {
-      targets[kind][tag] = current[id].tag;
-    }
-  }
-  let deviceChanged = false;
-  for (let item in items) {
-    const v = item.value;
-    if (item.kind == 'dns' && dns[v.final]) v.final = dns[v.final];
-    if (item.kind == 'route') {
-      const resolver = v.default_domain_resolver;
-      if (type(resolver) == 'object') {
-        if (dns[resolver.server]) resolver.server = dns[resolver.server];
-      } else if (dns[resolver]) v.default_domain_resolver = dns[resolver];
-      if (clients[v.default_http_client]) v.default_http_client = clients[v.default_http_client];
-    }
-    if (item.kind == 'route_rule' && v.action == 'resolve' && dns[v.server]) v.server = dns[v.server];
-    if (item.kind == 'rule_set' && clients[v.http_client]) v.http_client = clients[v.http_client];
-    if (item.kind == 'outbound' && v.realm && clients[v.realm.http_client])
-      v.realm.http_client = clients[v.realm.http_client];
-    if (item.kind == 'service' && v.dashboard && clients[v.dashboard.http_client]) {
-      v.dashboard.http_client = clients[v.dashboard.http_client];
-      deviceChanged = true;
-    }
-  }
-  // Resolve native tags here, including unedited rules nested under logical parents.
-  if (length(keys(renamedSets))) {
-    function update_set(value, key) {
-      const tags = value[key];
-      if (!length(filter(array(tags), (tag) => renamedSets[tag]))) return false;
-      value[key] = type(tags) == 'array' ? map(tags, (tag) => renamedSets[tag] ?? tag) : renamedSets[tags];
-      return true;
-    }
-    function update_rule(rule) {
-      update_set(rule, 'rule_set');
-      for (let child in rule.rules ?? []) update_rule(child);
-    }
-    for (let item in items) {
-      if (item.kind in [ 'dns_rule', 'route_rule' ]) update_rule(item.value);
-      if (item.kind == 'inbound') {
-        for (let key in [ 'route_address_set', 'route_exclude_address_set' ])
-          if (update_set(item.value, key)) deviceChanged = true;
-      }
-    }
-  }
-  if (length(keys(renamed)) || length(keys(deleted))) {
-    function ref(value) {
-      if (deleted[value]) die(`仍有配置引用 ${value}，请先修改引用`);
-      return renamed[value] ?? value;
-    }
-    function rewrite(v, listener) {
-      if (type(v) == 'array') {
-        for (let entry in v) rewrite(entry);
-      } else if (type(v) == 'object') {
-        for (let key, entry in v) {
-          // A listener's own detour names another inbound. A nested dial
-          // option still names an outbound. Header names are user data.
-          if ((listener && key == 'detour') || key in [ 'headers', 'extra_headers' ]) continue;
-          if (key in [ 'detour', 'outbound', 'external_ui_download_detour' ] && type(entry) == 'string')
-            v[key] = ref(entry);
-          else rewrite(entry);
-        }
-      }
-    }
-    for (let item in items) {
-      const v = item.value;
-      if (item.kind == 'route' && v.final) v.final = ref(v.final);
-      if (item.kind == 'outbound' && v.type in GROUPS) {
-        if (v.default && deleted[v.default]) delete v.default;
-        if (v.default) v.default = ref(v.default);
-        v.outbounds = map(filter(array(v.outbounds), (m) => !deleted[m]), ref);
-        if (item.extra.include_other_group)
-          item.extra.include_other_group = map(filter(array(item.extra.include_other_group), (m) => !deleted[m]), ref);
-      }
-      if (item.kind == 'clash_api' && renamed[v.external_ui_download_detour]) deviceChanged = true;
-      // DNS and route children are separate items. Visit their references once.
-      if (!(item.kind in [ 'route', 'dns' ])) rewrite(v, item.kind in [ 'inbound', 'service' ]);
-    }
-    rewrite(endpoints);
-  }
-  return deviceChanged;
+// For a filtered table, fill only the slots belonging to the sorted items.
+function reorder(items, ids, selected) {
+  const rows = filter(items, selected);
+  if (type(ids) != 'array' || length(ids) != length(rows) || length(uniq(ids)) != length(ids))
+    die('列表已变化，请刷新');
+  const byId = {};
+  for (let row in rows) byId[row.id] = row;
+  for (let id in ids)
+    if (type(id) != 'string' || !exists(byId, id)) die('列表已变化，请刷新');
+  let n = 0;
+  return map(items, (item) => selected(item) ? byId[ids[n++]] : item);
 }
 
-function change(uci, name, doc, site, ops) {
-  const state = snapshot(uci, name, doc, site);
-  const old = {}, orig = {}, edited = {};
-  for (let row in state.rows) old[row['.name']] = row;
-  for (let item in [ ...state.source, ...state.local ]) orig[item.id] = item;
-  let rows = map(state.rows, (row) => ({ ...row }));
-  const before = refs_for(state.rows);
-  let profileChanged = false, deviceChanged = false;
-  for (let op in ops) {
+function custom_inbound(item) {
+  return item?.kind == 'inbound' && item.value.type in [ 'mixed', 'tproxy' ] &&
+    item.extra.hidden != '1' && !item.extra.builtin;
+}
+
+function builtin_tun(item) {
+  return item?.kind == 'inbound' && item.id == 'tun' && item.value.type == 'tun' && item.extra.hidden != '1';
+}
+
+// Disabled listeners are excluded from sing-box check. Reject malformed
+// patches at the boundary without normalizing untouched imported options.
+function validate_inbound(item, next, patch, unset) {
+  if (next.type !== item.value.type) die('不允许修改入站类型');
+  const tun = next.type == 'tun';
+  if (tun) {
+    if (next.tag !== item.value.tag) die('内置 TUN 不允许修改标签');
+    if ('address' in unset || (exists(patch, 'address') && !length(next.address))) die('请至少填写一个 TUN 地址');
+    if (exists(patch, 'mtu') && (type(next.mtu) != 'int' || next.mtu < 1280 || next.mtu > 65535))
+      die('MTU 范围为 1280–65535');
+    for (let key in [ 'interface', 'mac_address' ]) {
+      if (length(next['include_' + key]) && length(next['exclude_' + key]))
+        die(`include_${key} 和 exclude_${key} 不能同时使用`);
+    }
+  } else if (next.listen_port !== item.value.listen_port || 'listen_port' in unset) {
+    if (type(next.listen_port) != 'int' || next.listen_port < 1 || next.listen_port > 65535)
+      die('端口范围为 1–65535');
+  }
+  if (exists(patch, 'users')) {
+    if (next.type != 'mixed') die('此入站不支持用户列表');
+    validate_users(patch.users);
+  }
+  if (exists(patch, 'network') && (next.type != 'tproxy' || !(patch.network in [ 'tcp', 'udp' ])))
+    die('请选择 TCP、UDP 或全部');
+  if (exists(patch, 'udp_nat_max') && (type(patch.udp_nat_max) != 'int' || patch.udp_nat_max < 0 ||
+      patch.udp_nat_max > 4294967295)) die('udp_nat_max 必须是 32 位无符号整数');
+  for (let key in [ 'udp_mapping', 'udp_filtering' ])
+    if (exists(patch, key) && !(patch[key] in [ 'endpoint_independent', 'address_dependent', 'address_and_port_dependent' ]))
+      die('无效的 UDP NAT 行为');
+}
+
+function change_inbounds(uci, name, site, data) {
+  let local = read_items(uci, '@device', site);
+  if (data.revision !== inbound_snapshot(name, local).revision) die('入站配置已发生变化，请刷新后重新打开');
+  if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
+  for (let op in data.ops) {
+    if (op.kind != 'inbound' || exists(op, 'values')) die('无效的原生入站请求');
     if (op.action == 'order') {
-      const order = op.sections;
-      const reordered = filter(rows, (s) => s['.name'] in order);
-      if (length(reordered) != length(uniq(order)) || length(order) != length(reordered))
-        die('列表已变化，请刷新');
-      sort(reordered, (a, b) => index(order, a['.name']) - index(order, b['.name']));
-      let n = 0;
-      rows = map(rows, (s) => s['.name'] in order ? reordered[n++] : s);
+      // Reorder custom entries only. TUN and managed listeners keep their slots.
+      local = reorder(local, op.ids, custom_inbound);
+      continue;
+    }
+    check_id(op.id);
+    let item = filter(local, (entry) => entry.id == op.id)[0];
+    if (op.action == 'add') {
+      const protocol = op.value?.type;
+      if (item || !(protocol in [ 'mixed', 'tproxy' ]) || index(op.id, protocol + '_') != 0)
+        die('无效或重复的入站标识');
+      if (op.value.listen_port == null) die('请填写监听端口');
+      item = { kind: 'inbound', id: op.id, value: { type: protocol }, extra: { enabled: '0' } };
+      push(local, item);
+    } else if (!custom_inbound(item) && !builtin_tun(item)) die('找不到可编辑的入站');
+    else if (op.action == 'delete') {
+      if (builtin_tun(item)) die('内置入站不可删除');
+      local = filter(local, (entry) => entry != item);
+      continue;
+    } else if (op.action != 'set') die('无效的入站操作');
+
+    const patch = op.value ?? {};
+    const next = patch_native('inbound', item.value, patch, op.unset ?? []);
+    validate_inbound(item, next, patch, op.unset ?? []);
+    if (op.action == 'add' || next.tag !== item.value.tag) {
+      if (type(next.tag) != 'string' || !length(trim(next.tag)) || match(next.tag, /[\r\n]/) ||
+          next.tag == 'dns-in' || length(filter(local, (v) => v.kind == 'inbound' && v != item && v.value.tag == next.tag)))
+        die('入站标签无效或已被使用');
+    }
+    item.value = next;
+    patch_extra(item, op.extra);
+  }
+  const inbounds = map(filter(local, (item) => item.kind == 'inbound'), (item) => item.value);
+  const changed = sprintf('%J', inbounds) != sprintf('%J', site.inbounds ?? []);
+  if (changed) site.inbounds = inbounds;
+  save_extras(uci, '@device', local);
+  return changed;
+}
+
+// Resolve each namespace independently, against the final result of the batch.
+// Only known references are rewritten. Transport headers and user maps are data.
+function update_references(previous, source, local, endpoints) {
+  const changes = { outbound: {}, dns_server: {}, rule_set: {}, http_client: {} };
+  const current = {};
+  for (let item in source)
+    if (changes[item.kind]) current[item.kind + '/' + item.id] = item.value.tag;
+  let changed = false;
+  for (let item in previous) {
+    const tag = item.value.tag;
+    if (!tag || !changes[item.kind]) continue;
+    const next = current[item.kind + '/' + item.id];
+    if (next === tag) continue;
+    changes[item.kind][tag] = next ?? null;
+    changed = true;
+  }
+  if (!changed) return;
+
+  function ref(kind, value) {
+    const table = changes[kind];
+    if (type(value) != 'string' || !exists(table, value)) return value;
+    if (!table[value]) die(`仍有配置引用 ${value}，请先修改引用`);
+    return table[value];
+  }
+  function rewrite(obj, key, kind) {
+    const v = obj?.[key];
+    if (type(v) == 'string') obj[key] = ref(kind, v);
+    else if (type(v) == 'array') obj[key] = map(v, (s) => ref(kind, s));
+  }
+  function resolver(obj, key) {
+    if (type(obj[key]) == 'object') rewrite(obj[key], 'server', 'dns_server');
+    else rewrite(obj, key, 'dns_server');
+  }
+  function rule_refs(rule, dns) {
+    rewrite(rule, 'rule_set', 'rule_set');
+    rewrite(rule, 'outbound', 'outbound');
+    if (dns || rule.action == 'resolve') rewrite(rule, 'server', 'dns_server');
+    if (dns) rewrite(rule, 'preferred_by', 'dns_server');
+    for (let key in [ 'dns_server_address', 'dns_search_domain' ]) {
+      if (type(rule[key]) != 'object' || !length(keys(changes.dns_server))) continue;
+      const renamed = {};
+      for (let tag, value in rule[key]) {
+        const name = ref('dns_server', tag);
+        if (exists(renamed, name)) die('DNS 映射键重名');
+        renamed[name] = value;
+      }
+      rule[key] = renamed;
+    }
+    for (let child in rule.rules ?? []) rule_refs(child, dns);
+  }
+  function dial(obj, listener) {
+    if (type(obj) == 'array') {
+      for (let v in obj) dial(v);
+    } else if (type(obj) == 'object') {
+      if (!listener) rewrite(obj, 'detour', 'outbound');
+      resolver(obj, 'domain_resolver');
+      rewrite(obj, 'http_client', 'http_client');
+      for (let key, v in obj)
+        if (!(key in [ 'headers', 'extra_headers', 'users', 'rule_set' ]) && type(v) in [ 'object', 'array' ]) dial(v);
+    }
+  }
+  function removed(tag) {
+    return exists(changes.outbound, tag) && changes.outbound[tag] == null;
+  }
+  function members(obj, key) {
+    if (obj[key] == null) return;
+    const tags = array(obj[key]);
+    if (!length(filter(tags, (tag) => exists(changes.outbound, tag)))) return;
+    obj[key] = map(filter(tags, (s) => !removed(s)), (s) => ref('outbound', s));
+  }
+  for (let item in [ ...source, ...local ]) {
+    const v = item.value, k = item.kind;
+    if (k == 'dns') rewrite(v, 'final', 'dns_server');
+    else if (k == 'route') {
+      rewrite(v, 'final', 'outbound');
+      resolver(v, 'default_domain_resolver');
+      rewrite(v, 'default_http_client', 'http_client');
+    } else if (k in RULES) rule_refs(v, k == 'dns_rule');
+    else if (k == 'clash_api') rewrite(v, 'external_ui_download_detour', 'outbound');
+    else if (k == 'rule_set') rewrite(v, 'http_client', 'http_client');
+    else if (k == 'outbound' && v.type in GROUPS) {
+      if (v.default && removed(v.default)) delete v.default;
+      rewrite(v, 'default', 'outbound');
+      members(v, 'outbounds');
+      members(item.extra, 'include_other_group');
+    } else {
+      if (k == 'inbound') {
+        rewrite(v, 'route_address_set', 'rule_set');
+        rewrite(v, 'route_exclude_address_set', 'rule_set');
+      }
+      dial(v, k in [ 'inbound', 'service' ]);
+    }
+  }
+  dial(endpoints);
+}
+
+function check_value(kind, item, old) {
+  const v = item.value;
+  if (kind == 'service' && v.type != 'api') die('设备服务仅支持 API');
+  if (kind in [ 'outbound', 'rule_set', 'http_client', 'dns_server' ] && (!old || old.tag !== v.tag)) {
+    if (type(v.tag) != 'string' || !length(trim(v.tag)) || match(v.tag, /[\r\n]/) ||
+        (kind == 'outbound' && v.tag == 'GLOBAL')) die('标签无效');
+  }
+  if (kind == 'outbound') {
+    if (!v.type || (old && (old.type in GROUPS) != (v.type in GROUPS))) die('出站类型无效');
+    if (v.type in GROUPS && item.extra.policy_path && !match(item.extra.policy_path, /^https?:\/\/[^[:space:]]+$/i))
+      die('请检查订阅地址');
+  }
+  if (kind in RULES && v.type == 'logical' && (type(v.rules) != 'array' || !length(v.rules)))
+    die('逻辑规则至少需要一条子规则');
+}
+
+function change_profile(uci, name, doc, site, data) {
+  const previous = read_items(uci, name, doc);
+  const device = read_items(uci, '@device', site);
+  if (data.revision !== snapshot(name, previous, device).revision) die('配置已发生变化，请刷新后重新打开');
+  if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
+  const originalSite = sprintf('%J', site);
+  let items = [ ...previous, ...device ];
+  let profileChanged = false, deviceChanged = false;
+  const subscriptions = [];
+  for (let op in data.ops) {
+    if (type(op) != 'object' || exists(op, 'values')) die('无效的原生配置请求');
+    const kind = op.kind;
+    if (kind in DEVICE) deviceChanged = true;
+    else if (kind in PROFILE) {
+      if (uci.get('hako', 'profile_' + name, 'type') == 'remote') die('远程配置只读，请先复制为本地配置');
       profileChanged = true;
+    } else die('无效的配置类别');
+
+    if (op.action == 'restore' && kind in RULES) {
+      const defaults = template_rules(kind);
+      if (!length(defaults)) die('默认模板中没有规则');
+      items = [ ...filter(items, (v) => v.kind != kind), ...defaults ];
+      continue;
+    }
+    if (op.action == 'order' && kind in RULES) {
+      const builtin = (v) => v.kind == kind && !!v.extra.builtin;
+      const fixed = map(filter(items, builtin), (v) => v.id);
+      if (kind == 'dns_rule') {
+        items = reorder(items, op.ids, (v) => v.kind == kind);
+        if (sprintf('%J', map(filter(items, builtin), (v) => v.id)) != sprintf('%J', fixed))
+          die('内置 DNS 规则的相对顺序不可修改');
+      } else {
+        items = reorder(items, op.ids, (v) => v.kind == kind && !v.extra.builtin);
+      }
       continue;
     }
     const id = op.id;
     check_id(id);
-    let row = filter(rows, (s) => s['.name'] == id)[0];
+    if (kind == 'outbound' && id in [ 'global', 'direct' ]) die('不能修改内置出站');
+    const at = index(map(items, (v) => v.kind == kind ? v.id : null), id);
+    const old = at >= 0 ? items[at] : null;
     if (op.action == 'add') {
-      if (row || !(op.kind in EDITABLE)) die('配置项已存在或无法创建');
-      row = { '.name': id, '.type': op.kind };
-      push(rows, row);
-    }
-    if (!row) die('配置项已变化，请刷新');
-    const k = row['.type'];
-    if (k == 'hako') {
-      if (op.action == 'delete') die('不能删除设备设置');
-      validate_values(op.values);
-      set_setting(uci, id, op.values);
-      continue;
-    }
-    if (k == 'experimental' && !(id in [ 'clash_api', 'cache_file' ])) die('无效的实验性设置');
-    if (k in DEVICE) deviceChanged = true;
-    else profileChanged = true;
-    if (op.action == 'delete') {
-      rows = filter(rows, (s) => s != row);
-      continue;
-    }
-    edited[id] = true;
-    for (let key, v in op.values) {
-      if (!match(key, /^[a-z][a-z0-9_]*$/) || !(type(v) in [ 'string', 'array' ])) die('无效的表单字段');
-      if (!length(v)) delete row[key];
-      else row[key] = v;
-    }
-  }
-  const refs = refs_for(rows);
-  const local = [], source = [];
-  for (let row in rows) {
-    const id = row['.name'], k = row['.type'];
-    if (k in [ 'hako', 'route_subrule' ]) continue;
-    let item = orig[id];
-    if (edited[id]) {
-      const next = form_item(row, refs, rows);
-      // Validate the edited list only, so imported duplicates can be repaired.
-      if (k == 'inbound' && row.type == 'mixed' && row.users !== old[id]?.users)
-        validate_users(next.value.users ?? []);
-      if (item && (k != 'outbound' || row.type == old[id].type)) {
-        const prior = form_item(old[id], before, state.rows);
-        next.value = patch_fields(item.value, prior.value, next.value);
+      if (old || (kind in SINGLE && (id != kind || length(filter(items, (v) => v.kind == kind)))))
+        die('配置项已存在或无法创建');
+    } else {
+      if (!old) die('配置项已变化，请刷新');
+      if (kind == 'route_rule' && old.extra.builtin) die('固定的内置路由规则不可修改');
+      if (op.action == 'delete') {
+        if (kind in SINGLE || kind == 'service' || old.extra.builtin) die('内置配置不可删除');
+        if (kind == 'http_client' && length(filter(items, (v) => v.kind == kind)) <= 1)
+          die('至少需要保留一个 HTTP 客户端');
+        splice(items, at, 1);
+        continue;
       }
-      item = next;
+      if (op.action != 'set') die('无效的配置操作');
     }
-    if (!item) die('无法定位原始配置');
-    push(k in DEVICE ? local : source, item);
+    const next = {
+      kind, id, extra: { ...(old?.extra ?? {}) },
+      value: patch_native(kind, old?.value ?? {}, op.value ?? {}, op.unset ?? [])
+    };
+    patch_extra(next, op.extra);
+    check_value(kind, next, old?.value);
+    if (kind == 'outbound' && next.value.type in GROUPS) {
+      if (next.extra.policy_path) push(subscriptions, id);
+      else {
+        delete next.extra.last_update;
+        delete next.extra.last_error;
+      }
+    }
+    if (old) items[at] = next;
+    else push(items, next);
   }
-  if (update_references(old, rows, [ ...source, ...local ], doc.endpoints)) deviceChanged = true;
+  const source = filter(items, (item) => item.kind in PROFILE);
+  const local = filter(items, (item) => !(item.kind in PROFILE));
   if (profileChanged) {
-    if (uci.get('hako', 'profile_' + name, 'type') == 'remote') die('远程配置只读，请先复制为本地配置');
+    update_references(previous, source, local, doc.endpoints);
     assemble(doc, source, false);
     save_extras(uci, name, source);
   }
-  if (deviceChanged) {
+  if (deviceChanged || sprintf('%J', site) != originalSite) {
+    deviceChanged = true;
     assemble(site, local, true);
     save_extras(uci, '@device', local);
   }
-  return { profileChanged, deviceChanged, source, local };
+  return { profileChanged, deviceChanged, previous, subscriptions, source };
 }
 
-export { snapshot, visible, change };
+export { inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile };

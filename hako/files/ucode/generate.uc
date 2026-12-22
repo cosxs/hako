@@ -56,20 +56,13 @@ function bool(value) {
   return value in [ '1', 'true', 'yes', 'on' ];
 }
 
-function list(value) {
-  if (type(value) == 'array')
-    return value;
-
-  return (value != null && value != '') ? [ value ] : [];
+function tag(item) {
+  return item.value.tag || item.id;
 }
 
-function tag(section) {
-  return section.tag || section['.name'];
-}
-const sections = map(filter(items, (i) => i.kind == 'outbound'),
-  (i) => ({ ...i.value, ...i.extra, '.name': i.id }));
-let groups = filter(sections, (s) => s.type in GROUPS);
-const proxies = filter(sections, (s) => !(s.type in GROUPS));
+const outboundItems = filter(items, (item) => item.kind == 'outbound');
+let groups = filter(outboundItems, (item) => item.value.type in GROUPS);
+const proxies = filter(outboundItems, (item) => !(item.value.type in GROUPS));
 // A policy_path owns its download. Stage changed downloads
 // under a private directory, falling back to the current cache for others.
 const staged = getenv('HAKO_STAGED_SOURCES');
@@ -84,19 +77,18 @@ const subNodes = [];
 const external = {};
 const sourceNodes = {};
 const taken = {};
-for (let section in [ ...sections, ...(config.endpoints ?? []) ]) {
-  if (!section.tag) continue;
-  if (taken[tag(section)])
-    group_issue(`重复的出站标签：${tag(section)}`);
-  taken[tag(section)] = true;
+for (let node in [ ...(config.outbounds ?? []), ...(config.endpoints ?? []) ]) {
+  if (!node.tag) continue;
+  if (taken[node.tag]) group_issue('重复的出站标签：' + node.tag);
+  taken[node.tag] = true;
 }
 
 for (let group in groups) {
-  if (!group.policy_path)
+  if (!group.extra.policy_path)
     continue;
-  const id = group['.name'];
+  const id = group.id;
   const path = subscription_file(profile, id);
-  const prefix = subscription_prefix(group);
+  const prefix = subscription_prefix(group.extra);
   let sub = null;
   try {
     if (path)
@@ -146,32 +138,32 @@ for (let group in groups) {
 }
 
 // A migrated, never downloaded source has no usable outbound yet. Keep it
-// editable in UCI, but do not create a bogus empty group on startup.
-groups = filter(groups, (g) => !g.policy_path || length(sourceNodes[g['.name']]) ||
-  length(list(g.outbounds)) || length(list(g.include_other_group)) || bool(g.include_all_proxies));
+// editable in the source, but do not create a bogus empty group on startup.
+groups = filter(groups, (g) => !g.extra.policy_path || length(sourceNodes[g.id]) ||
+  length(array(g.value.outbounds)) || length(array(g.extra.include_other_group)) || bool(g.extra.include_all_proxies));
 
 
 function find(candidates, ref) {
   for (let o in candidates)
-    if (o.tag == ref) return o;
+    if (o.value.tag == ref) return o;
   return null;
 }
 
 function resolve(ref) {
-  return find(groups, ref) || find(proxies, ref) || external[ref] || find(config.endpoints ?? [], ref) ? ref : null;
+  return find(groups, ref) || find(proxies, ref) || external[ref] || length(filter(config.endpoints ?? [], (v) => v.tag == ref)) ? ref : null;
 }
 
 function global_group(group) {
-  return group['.name'] == 'global';
+  return group.id == 'global';
 }
 
 function global_members() {
-  return filter(groups, (g) => !global_group(g) && !bool(g.hidden));
+  return filter(groups, (g) => !global_group(g) && !bool(g.extra.hidden));
 }
 
 function group_refs(group) {
   const refs = [];
-  for (let ref in [ ...list(group.outbounds), ...list(group.include_other_group) ]) {
+  for (let ref in [ ...array(group.value.outbounds), ...array(group.extra.include_other_group) ]) {
     const member = find(groups, ref);
     if (member)
       push(refs, member);
@@ -182,7 +174,7 @@ function group_refs(group) {
 
 const groupRefs = {};
 for (let group in groups)
-  groupRefs[group['.name']] = group_refs(group);
+  groupRefs[group.id] = group_refs(group);
 
 // the way from a group to another through the groups they take, or null
 function group_path(from, to, seen) {
@@ -190,11 +182,11 @@ function group_path(from, to, seen) {
     return [ from ];
 
   seen ??= {};
-  if (seen[from['.name']])
+  if (seen[from.id])
     return null;
 
-  seen[from['.name']] = true;
-  for (let next in groupRefs[from['.name']]) {
+  seen[from.id] = true;
+  for (let next in groupRefs[from.id]) {
     const rest = group_path(next, to, seen);
     if (rest)
       return [ from, ...rest ];
@@ -207,16 +199,16 @@ function group_path(from, to, seen) {
 // nested; include_other_group copies the referenced group's resolved list.
 const expanded = {};
 function group_members(group) {
-  const id = group['.name'];
+  const id = group.id;
   if (expanded[id] != null)
     return expanded[id];
 
   const members = [];
   const seen = {};
   let pattern = null;
-  if (group.policy_regex_filter) {
+  if (group.extra.policy_regex_filter) {
     try {
-      pattern = regexp(group.policy_regex_filter, 'i');
+      pattern = regexp(group.extra.policy_regex_filter, 'i');
     }
     catch (e) {
       group_issue(`${tag(group)} 的 policy_regex_filter 正则表达式无效`);
@@ -236,7 +228,7 @@ function group_members(group) {
     return true;
   }
 
-  for (let ref in list(group.outbounds)) {
+  for (let ref in array(group.value.outbounds)) {
     if (ref in disabled) continue;
     const other = find(groups, ref);
     if (loop(other))
@@ -247,7 +239,7 @@ function group_members(group) {
     else
       group_issue(`${tag(group)} 引用了不可用的出站：${ref}`);
   }
-  for (let ref in list(group.include_other_group)) {
+  for (let ref in array(group.extra.include_other_group)) {
     if (ref in disabled) continue;
     const other = find(groups, ref);
     if (!other) {
@@ -258,15 +250,15 @@ function group_members(group) {
       for (let name in group_members(other))
         add(name, true);
   }
-  if (bool(group.include_all_proxies) || global_group(group))
+  if (bool(group.extra.include_all_proxies) || global_group(group))
     for (let proxy in proxies)
-      if (!(proxy.type in [ 'direct', 'shadowtls' ]))
+      if (!(proxy.value.type in [ 'direct', 'shadowtls' ]))
         add(tag(proxy), true);
   for (let n in sourceNodes[id] ?? [])
     add(n.tag, true);
   if (global_group(group)) {
     for (let proxy in proxies)
-      if (proxy.type == 'direct')
+      if (proxy.value.type == 'direct')
         add(tag(proxy), false);
     for (let other in global_members())
       add(tag(other), false);

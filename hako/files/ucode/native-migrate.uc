@@ -5,7 +5,7 @@
 import { cursor } from 'uci';
 import { lsdir, readfile, stat, unlink } from 'fs';
 import { valid_name, current_profile } from 'hako.profile';
-import { refs_for, form_item } from 'hako.forms';
+import { refs_for, import_item } from './legacy.uc';
 import { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, profile_file, ensure_dir, replace_file,
   load_document, read_items, save_extras, assemble, seed, set_profile, array } from 'hako.native';
 
@@ -45,7 +45,7 @@ if (upgrade) {
         if (name == active && (k != 'service' || +row.listen_port > 0)) push(device, row);
         continue;
       }
-      const item = form_item(row, refs, rows);
+      const item = import_item(row, refs, rows);
       if (k == 'dns_rule' && row.json && row.invert == '1') item.value.invert = true;
       if (k == 'route_rule' && !item.extra.builtin && row['.anonymous']) {
         const v = item.value;
@@ -95,7 +95,7 @@ if (upgrade) {
     save_extras(uci, name, ordered);
     replace_file(profile_file(name), sprintf('%.J\n', doc));
     if (name == active) {
-      const local = map(device, (row) => form_item(row, refs, rows));
+      const local = map(device, (row) => import_item(row, refs, rows));
       save_extras(uci, '@device', local);
       replace_file(DEVICE_FILE, sprintf('%.J\n', assemble({ route: { auto_detect_interface: true } }, local, true)));
     }

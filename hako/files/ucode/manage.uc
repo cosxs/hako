@@ -7,7 +7,7 @@ import { readfile, writefile, unlink, stat, access } from 'fs';
 import { current_profile, valid_name, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
   load_document, read_items, save_extras, seed, set_profile, fingerprint } from 'hako.native';
-import { change } from 'hako.editor';
+import { change_profile, change_settings, change_inbounds } from 'hako.editor';
 import { tun_route } from 'hako.config';
 
 const action = ARGV[0], name = ARGV[1], id = ARGV[2], work = ARGV[3];
@@ -79,7 +79,7 @@ function install() {
       } else replace_file(path, content);
     }
     if (active && (readfile(work + '/config.json') != readfile(running + '/config.json') ||
-        readfile(work + '/next.nft') != readfile(running + '/firewall.nft') || action in [ 'edit', 'use', 'site' ])) {
+        readfile(work + '/next.nft') != readfile(running + '/firewall.nft') || action in [ 'settings', 'native', 'use', 'site' ])) {
       if (system(`${init} reload >/dev/null 2>&1`) ||
           system(`ucode ${app}/ucode/ready.uc ${work} >/dev/null 2>&1`))
         die('运行配置未生效，已恢复原配置');
@@ -98,6 +98,8 @@ function install() {
 
 function main() {
   if (!valid_name(name) || !subscription_file(name, id)) die('无效的配置标识');
+  if (!(action in [ 'create', 'copy', 'remote', 'import', 'rename', 'remove', 'refresh', 'raw', 'use', 'site',
+                    'native', 'settings', 'update', 'prepare' ])) die('操作无效');
   const path = profile_file(name), p = 'profile_' + name;
   const req = readfile(work + '/request');
   const data = req ? json(req) : {};
@@ -134,9 +136,10 @@ function main() {
 
   const source = !creating ? readfile(path) : null;
   let text = source;
-  let siteText = readfile(DEVICE_FILE);
+  const siteSource = readfile(DEVICE_FILE);
+  let siteText = siteSource;
   const remote = uci.get('hako', p, 'type') == 'remote';
-  if (data.revision && data.revision != fingerprint(action == 'site' ? siteText : source))
+  if (action in [ 'raw', 'site' ] && data.revision && data.revision != fingerprint(action == 'site' ? siteText : source))
     die('配置已发生变化，请重新打开');
   if (creating) {
     if (action == 'remote') {
@@ -193,27 +196,36 @@ function main() {
       }
     }
   }
-  if (action in [ 'edit', 'node', 'save', 'delete' ]) {
-    if (active != name) die('当前配置已变化，请刷新');
-    let ops = data.ops;
-    if (action != 'edit') {
-      if (id in [ 'global', 'direct' ]) die('不能修改内置出站');
-      const old = filter(read_items(uci, name, doc), (item) => item.kind == 'outbound' && item.id == id)[0];
-      if (action != 'delete' && (!length(trim(data.tag ?? '')) || data.tag == 'GLOBAL' ||
-          (action == 'save') != (data.type in GROUPS))) die('标签或类型无效');
-      ops = [ { action: action == 'delete' ? 'delete' : old ? 'set' : 'add', kind: 'outbound', id, values: data } ];
-    }
-    if (type(ops) != 'array') die('无效的修改请求');
-    const result = change(uci, name, doc, site, ops);
-    if (result.profileChanged) text = sprintf('%.J\n', doc);
-    if (result.deviceChanged) {
-      siteText = sprintf('%.J\n', site);
-      outputs[DEVICE_FILE] = siteText;
-    }
-  }
-
-  const oldItems = source && action in [ 'raw', 'save', 'update', 'use', 'prepare' ]
+  let oldItems = source && action in [ 'raw', 'update', 'use', 'prepare' ]
     ? read_items(cursor(conf), name, parse(source)) : [];
+  let subscriptions = [];
+  if (action == 'settings') {
+    change_settings(uci, data.changes);
+  } else if (action == 'native') {
+    if (active != name) die('当前配置已变化，请刷新');
+    if (data.ops?.[0]?.kind == 'inbound') {
+      if (change_inbounds(uci, name, site, data)) siteText = sprintf('%.J\n', site);
+    } else {
+      // Extension-only edits must leave the original JSON bytes alone.
+      const before = sprintf('%J', doc), beforeSite = sprintf('%J', site);
+      const result = change_profile(uci, name, doc, site, data);
+      if (result.profileChanged && before != sprintf('%J', doc)) text = sprintf('%.J\n', doc);
+      if (result.deviceChanged && beforeSite != sprintf('%J', site)) siteText = sprintf('%.J\n', site);
+      oldItems = result.previous;
+      subscriptions = result.subscriptions;
+      // Detach an obsolete cache in the same transaction as its group.
+      const subscribed = {};
+      for (let item in result.source)
+        if (item.kind == 'outbound' && item.extra.policy_path) subscribed[item.id] = true;
+      for (let item in oldItems) {
+        if (!item.extra.policy_path || subscribed[item.id]) continue;
+        const cached = subscription_file(name, item.id);
+        if (cached && stat(cached)) outputs[cached] = null;
+      }
+    }
+    if (length(siteText) > 1048576 || length(text) > 1048576) die('配置文件不得超过 1 MiB');
+    if (siteText !== siteSource) outputs[DEVICE_FILE] = siteText;
+  }
   if (action == 'raw') {
     const next = read_items(uci, name, doc);
     for (let item in oldItems) {
@@ -223,11 +235,11 @@ function main() {
     save_extras(uci, name, next);
   }
   let updated = false;
-  if (action in [ 'save', 'update', 'use', 'prepare' ]) {
+  if (length(subscriptions) || action in [ 'update', 'use', 'prepare' ]) {
     const records = [];
     uci.foreach('hako', 'extension', (s) => {
       if (s.owner == name && s.policy_path && s.enabled != '0' &&
-          (s.id == id || action in [ 'use', 'prepare' ])) push(records, s);
+          (s.id in subscriptions || (action == 'update' && s.id == id) || action in [ 'use', 'prepare' ])) push(records, s);
     });
     for (let s in records) {
       const target = subscription_file(name, s.id);
@@ -241,10 +253,6 @@ function main() {
     }
     if (action == 'update' && !updated) die('策略组没有启用订阅');
   }
-  if (action in [ 'delete', 'save' ] && !data.policy_path) {
-    const cached = subscription_file(name, id);
-    if (stat(cached)) outputs[cached] = null;
-  }
   if (text !== source) outputs[path] = text;
   if (!uci.commit('hako')) die('暂存设置失败');
   outputs[indexFile] = readfile(work + '/hako');
@@ -255,7 +263,7 @@ function main() {
     ensure_dir(SUBSCRIPTION_DIR);
     ensure_dir(SUBSCRIPTION_DIR + '/' + name);
   }
-  if (source !== readfile(path)) die('文件已改动，请刷新重试');
+  if (source !== readfile(path) || siteSource !== readfile(DEVICE_FILE)) die('文件已改动，请刷新重试');
   reload = action == 'use' || name == active;
   return install();
 }

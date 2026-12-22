@@ -32,14 +32,8 @@ function isHeadlessRule(value: unknown): value is MatchRule {
 // import as an empty rule set that could overwrite the original.
 export function readHeadlessRules(raw: unknown): MatchRule[] | null {
   if (raw == null || raw === '') return []
-  if (typeof raw !== 'string') return null
-  try {
-    const parsed: unknown = JSON.parse(raw)
-    const rows = Array.isArray(parsed) ? parsed : [parsed]
-    return rows.every(isHeadlessRule) ? rows : null
-  } catch {
-    return null
-  }
+  const rows = Array.isArray(raw) ? raw : [raw]
+  return rows.every(isHeadlessRule) ? rows : null
 }
 
 export function headlessRulesError(rules: MatchRule[] | null) {

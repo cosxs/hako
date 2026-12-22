@@ -1,17 +1,15 @@
 import { DialFields, Http2Fields, MultiplexFields, QuicFields, TlsFields, UdpOverTcpFields } from '@/components/client-fields'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
-import { Button } from '@/components/ui/button'
 import { V2RayTransportFields } from '@/components/v2ray-transport-fields'
-import { dialErrors, isObject, multiplexErrors, optionsText, parseOptions, udpOverTcpErrors } from '@/lib/client-fields'
-import type { ConfigSection } from '@/lib/config'
-import { dialChoices } from '@/lib/core'
+import { dialErrors, isObject, multiplexErrors, udpOverTcpErrors } from '@/lib/client-fields'
+import { dialChoices } from '@/lib/dns'
+import { nodeInput, nodePatch, type Tab } from '@/lib/node-draft'
 import {
-  multiplexPatch, multiplexValues, NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors, nodeTlsOptions,
-  SS_METHODS, SS_PLUGINS, tlsRequired, udpOverTcpValues, VMESS_SECURITY,
-  type Tab,
+  NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors,
+  SS_METHODS, SS_PLUGINS, tlsRequired, VMESS_SECURITY,
 } from '@/lib/node-fields'
 import { httpErrors, nodeTransportErrors, nodeTransportOptions, nodeTransportPatch } from '@/lib/node-transport'
-import type { Profile } from '@/lib/policy'
+import type { OutboundItem, Profile } from '@/lib/policy'
 import { hopping, QUIC_NODES, usesRealm } from '@/lib/quic-nodes'
 import { cn } from '@/lib/utils'
 import { NaiveTlsFields } from '@/pages/policy/naive-tls-fields'
@@ -78,7 +76,7 @@ const messages: Record<string, string> = {
 export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldProps & {
   tab: Tab
   profile: Profile
-  editing: ConfigSection | null
+  editing: OutboundItem | null
 }) {
   const { values, invalid, onChange } = props
   const type = String(values.type)
@@ -99,18 +97,12 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
     return <V2RayTransportFields values={values} invalid={invalid} onChange={onChange} />
 
   if (tab === 'tls') {
-    const tls = nodeTlsOptions(values)
-    if (!tls) return (
-      <div className="flex items-center gap-3">
-        <p role="alert" className="text-destructive">原有 tls_fields 格式无效，请检查配置或重置 TLS。</p>
-        <Button type="button" variant="outline" onClick={() => onChange({ tls_fields: '' })}>重置 TLS</Button>
-      </div>
-    )
-    const tlsConflict = type === 'http' ? httpErrors(values, tls.enabled === true).tls_fields : undefined
+    const tls = values.tls
+    const tlsConflict = type === 'http' ? httpErrors(values, tls.enabled === true).tls : undefined
     return (
       <div className="@container">
         {tlsConflict && <p role="alert" className="mb-3 text-sm text-destructive">{tlsConflict}</p>}
-        <TlsFields value={tls} hideEnabled={tlsRequired(type)} errors={invalid.tls_fields ? nodeTlsErrors(tls) : undefined}
+        <TlsFields value={tls} hideEnabled={tlsRequired(type)} errors={invalid.tls ? nodeTlsErrors(tls) : undefined}
           onChange={(next) => {
             // Keep the previous Reality default when enabling it in the visual form.
             const realityWasOn = isObject(tls.reality) && tls.reality.enabled
@@ -118,27 +110,26 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
               const utls = isObject(next.utls) ? next.utls : {}
               next.utls = { ...utls, enabled: true, fingerprint: utls.fingerprint || 'chrome' }
             }
-            onChange({ tls_fields: JSON.stringify(next) })
+            onChange({ tls: next })
           }} />
       </div>
     )
   }
 
   if (tab === 'multiplex') {
-    const mux = multiplexValues(values)
+    const mux = values.multiplex
     return (
       <div className="@container">
-        <MultiplexFields value={mux} errors={invalid.multiplex_enabled ? multiplexErrors(mux) : undefined}
-          onChange={(next) => onChange(multiplexPatch(next))} />
+        <MultiplexFields value={mux} errors={invalid.multiplex ? multiplexErrors(mux) : undefined}
+          onChange={(next) => onChange({ multiplex: next })} />
       </div>
     )
   }
   if (tab === 'dial') {
-    const dial = parseOptions(String(values.dial_fields ?? ''))
-    if (!dial) return <p role="alert" className="text-destructive">请检查配置文件中的 dial_fields 格式。</p>
+    const dial = values.dial
     return (
-      <DialFields {...dialChoices(profile, editing)} value={dial} errors={invalid.dial_fields ? dialErrors(dial) : undefined}
-        onChange={(next) => onChange({ dial_fields: optionsText(next) })} />
+      <DialFields {...dialChoices(profile, editing)} value={dial} errors={invalid.dial ? dialErrors(dial) : undefined}
+        onChange={(next) => onChange({ dial: next })} />
     )
   }
 
@@ -149,15 +140,15 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
   const ssh = type === 'ssh'
   const socks = type === 'socks'
   const http = type === 'http'
-  const httpConflicts = http ? httpErrors(values, nodeTlsOptions(values)?.enabled === true) : {}
+  const httpConflicts = http ? httpErrors(values, values.tls.enabled === true) : {}
   const snell = type === 'snell'
   const shadowsocks = type === 'shadowsocks'
   const vmess = type === 'vmess'
   const vless = type === 'vless'
-  const udp = udpOverTcpValues(values)
+  const udp = values.udp_over_tcp
   const udpFields = (
     <UdpOverTcpFields value={udp} errors={invalid.udp_over_tcp ? udpOverTcpErrors(udp) : undefined}
-      onChange={(next) => onChange({ udp_over_tcp: next.enabled ? '1' : '', udp_over_tcp_version: String(next.version ?? 2) })} />
+      onChange={(next) => onChange({ udp_over_tcp: next })} />
   )
   const option = (key: string, choices?: Record<string, string>) => {
     const field = fields[key]
@@ -168,11 +159,11 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
     return (
       <OptionField id={`node-${key}`} label={field.option} width={fieldWidth}
         choices={choices ?? (field.choices && Object.fromEntries(field.choices))}
-        value={field.kind === 'switch' ? values[key] === '1' : values[key]}
+        value={nodeInput(values, field)}
         inputType={numeric ? 'number' : undefined} unit={field.unit} itemLabel="请求头"
-        invalid={key in invalid || !!httpConflicts[key] || ((key === 'security' || key === 'snell_version') && !values[key])}
+        invalid={key in invalid || !!httpConflicts[key] || ((key === 'security' || key === 'snell_version') && !nodeInput(values, field))}
         error={key === 'tag' ? invalid.tag : key === 'uuid' && tuic ? '请填写有效的 UUID' : httpConflicts[key] ?? messages[key]}
-        onChange={(next) => onChange({ [key]: typeof next === 'boolean' ? (next ? '1' : '') : next })} />
+        onChange={(next) => onChange(nodePatch(values, field, next))} />
     )
   }
 
@@ -189,7 +180,7 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
           {usesRealm(values) ? (
             <div className="flex items-center justify-between gap-3 py-3">
               <span className="font-mono text-[13px]">realm</span>
-              <span className="truncate text-muted-foreground">{values.realm_realm_id || '已启用'}</span>
+              <span className="truncate text-muted-foreground">{String(values.realm.realm_id ?? '') || '已启用'}</span>
             </div>
           ) : (
             <>
@@ -236,9 +227,9 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
             <>
               {option('http_version')}
               {option('disable_version_fallback')}
-              {(!['2', '3'].includes(String(values.http_version)) || !!values.path) && option('path')}
-              {httpConflicts.tls_fields && (
-                <p className="py-2 text-xs text-muted-foreground">{httpConflicts.tls_fields}</p>
+              {(!['2', '3'].includes(String(values.version)) || !!values.path) && option('path')}
+              {httpConflicts.tls && (
+                <p className="py-2 text-xs text-muted-foreground">{httpConflicts.tls}</p>
               )}
             </>
           )}
@@ -294,13 +285,13 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
             </>
           )}
         </FieldSection>
-        {snell && values.snell_version === '4' && (
+        {snell && values.version === '4' && (
           <FieldSection title="混淆">
             {option('obfs_mode')}
             {option('obfs_host')}
           </FieldSection>
         )}
-        {snell && values.snell_version === '6' && (
+        {snell && values.version === '6' && (
           <FieldSection title="流量整形">{option('mode')}</FieldSection>
         )}
         {(shadowsocks || socks) && udpFields}

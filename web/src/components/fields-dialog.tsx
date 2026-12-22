@@ -13,19 +13,15 @@ type EditorProps<T> = {
   children: (fields: { value: T; onChange: (value: T) => void; errors?: Record<string, string> }) => ReactNode
 }
 
-type RowProps<T> = Omit<EditorProps<T>, 'value'> & { value: T | null; invalid: boolean; option?: string }
+type RowProps<T> = EditorProps<T> & { invalid: boolean }
 
-export function FieldsDialogRow<T extends object>({ id, value, invalid, option, label, ...props }: RowProps<T>) {
+export function FieldsDialogRow<T extends object>({ id, value, invalid, label, ...props }: RowProps<T>) {
   return (
     <FieldRow label={label} htmlFor={id} wide>
-      {value ? (
-        <div className="flex items-center justify-end gap-2">
-          {invalid && <span role="alert" className="text-xs text-destructive">请检查{label}</span>}
-          <FieldsDialog id={id} label={label} value={value} {...props} />
-        </div>
-      ) : (
-        <p role="alert" className="text-destructive">{label}格式错误，请检查配置文件中的 {option}。</p>
-      )}
+      <div className="flex items-center justify-end gap-2">
+        {invalid && <span role="alert" className="text-xs text-destructive">请检查{label}</span>}
+        <FieldsDialog id={id} label={label} value={value} {...props} />
+      </div>
     </FieldRow>
   )
 }

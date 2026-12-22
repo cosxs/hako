@@ -1,5 +1,5 @@
 import { resolverErrors, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
-import { flag, type ConfigSection } from '@/lib/config'
+import { list, type Item } from '@/lib/config'
 import { duration } from '@/lib/duration'
 
 export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
@@ -27,24 +27,21 @@ const fields: Record<RouteAction, string[]> = {
   sniff: ['sniffer', 'timeout'],
   resolve: ['server', 'strategy', 'timeout', 'disable_cache', 'disable_optimistic_cache', 'rewrite_ttl', 'client_subnet'],
 }
-const switches = new Set(['no_drop', 'udp_disable_domain_unmapping', 'udp_connect', 'disable_cache', 'disable_optimistic_cache'])
 export const ACTION_FIELDS = new Set(Object.values(fields).flat())
 
-export function routeAction(section: ConfigSection | null): RouteAction {
-  return String(section?.action || 'route') as RouteAction
+export function routeAction(section: Item<'route_rule'> | null): RouteAction {
+  return String(section?.value.action || 'route') as RouteAction
 }
 
-export function routeActionValues(section: ConfigSection | null, outbound: string): RouteActionValues {
+export function routeActionValues(section: Item<'route_rule'> | null, outbound: string): RouteActionValues {
   const action = routeAction(section)
   const result: RouteActionValues = { action }
   if (action === 'route' || action === 'bypass') result.outbound = outbound
   if (!section || !Object.hasOwn(fields, action)) return result
   for (const key of fields[action]) {
-    const raw = section[key]
+    const raw = section.value[key]
     if (key === 'outbound' || raw == null || raw === '') continue
-    if (key === 'sniffer') result.sniffer = Array.isArray(raw) ? raw : [raw]
-    else if (switches.has(key)) result[key] = flag(raw)
-    else if (key === 'override_port' || key === 'rewrite_ttl') result[key] = Number(raw)
+    if (key === 'sniffer') result.sniffer = list(raw)
     else result[key] = raw
   }
   return result
@@ -107,17 +104,16 @@ export function routeActionErrors(value: RouteActionValues): OptionErrors {
   return errors
 }
 
-// A patch retains keys absent from an update. Explicitly unset every option that
-// the new action no longer uses, without touching match fields or rule IDs.
-export function routeActionOptions(value: RouteActionValues): Record<string, string | string[]> {
-  const error = Object.values(routeActionErrors(value))[0]
-  if (error) throw new Error(error)
-  const result: Record<string, string | string[]> = { action: value.action === 'route' ? '' : value.action }
-  for (const key of ACTION_FIELDS) result[key] = ''
+export function routeActionOptions(value: RouteActionValues): ClientOptions {
+  const result: ClientOptions = {}
+  if (value.action !== 'route') result.action = value.action
+  if (!Object.hasOwn(fields, value.action)) return result
   for (const key of activeFields(value)) {
     const raw = value[key]
     if (raw == null || raw === false || (key === 'method' && raw === 'default')) continue
-    result[key] = Array.isArray(raw) ? raw : raw === true ? '1' : String(raw).trim()
+    const v = typeof raw === 'string' ? raw.trim() : raw
+    if (v === '' || (Array.isArray(v) && !v.length)) continue
+    result[key] = key === 'override_port' || key === 'rewrite_ttl' ? Number(v) : v
   }
   return result
 }

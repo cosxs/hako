@@ -1,7 +1,7 @@
+// One-way v8 import. The running service and the editor never load this module.
 'use strict';
 import { GROUPS, array, extension_keys } from 'hako.native';
-// The web forms use strings and lists. These conversions are used only by
-// the editor and the one-time migration, never to regenerate a native profile.
+// Historical UCI sections use string and list options.
 function bool(value) {
   return value in [ '1', 'true', 'yes', 'on' ];
 }
@@ -87,6 +87,7 @@ const ROUTE_FIELDS = {
 
 // array elements: inbounds, http clients, rule sets and rules
 
+// Only native-migrate.uc needs to convert historical UCI inbound options.
 const INBOUND_FIELDS = {
   tag: 'string', type: 'string', listen: 'string', listen_port: 'number', network: 'string',
   bind_interface: 'string', routing_mark: 'mark', reuse_addr: 'bool', netns: 'string',
@@ -755,7 +756,7 @@ function refs_for(rows) {
   };
 }
 
-// Convert exactly one edited form into its native fields.
+// Import one v8 section into its native fields.
 function encode(s, refs) {
   const k = s['.type'];
   if (k == 'dns_server') return clean(dns_server(s, refs));
@@ -796,124 +797,7 @@ function encode(s, refs) {
   return clean(o);
 }
 
-const DIAL = split('detour domain_resolver connect_timeout bind_interface inet4_bind_address inet6_bind_address routing_mark netns bind_address_no_port reuse_addr tcp_fast_open tcp_multi_path disable_tcp_keep_alive udp_fragment tcp_keep_alive tcp_keep_alive_interval', ' ');
-
-function scalar(v) {
-  if (type(v) == 'bool') return v ? '1' : '0';
-  if (type(v) in [ 'array', 'object' ]) return sprintf('%J', v);
-  return '' + v;
-}
-
-function flatten(o, target, prefix) {
-  for (let key, v in o ?? {}) {
-    if (v == null) continue;
-    const name = (prefix || '') + key;
-    if (key in [ 'headers', 'extra_headers' ] && type(v) == 'object') {
-      const rows = [];
-      for (let header, values in v)
-        for (let item in array(values)) push(rows, `${header}: ${item}`);
-      target[name] = rows;
-    }
-    else if (type(v) == 'object' && key in [ 'transport', 'multiplex', 'brutal', 'realm', 'port_mapping', 'obfs' ])
-      flatten(v, target, name + '_');
-    else if (key == 'tls') {
-      target.tls_fields = scalar(v);
-      if (v.enabled) target.tls_enabled = '1';
-    }
-    else if (type(v) == 'object' && key in [ 'udp_over_tcp', 'dashboard', 'optimistic' ]) {
-      target[name] = scalar(!!v.enabled);
-      for (let prop, part in v)
-        if (prop != 'enabled') target[name + '_' + prop] = scalar(part);
-    }
-    else if (key == 'default_domain_resolver' && type(v) == 'object') {
-      const fields = { ...v };
-      delete fields.server;
-      target[name] = v.server;
-      target.default_domain_resolver_fields = scalar(fields);
-    }
-    else if (key == 'rules') target[name] = scalar(v);
-    else if (type(v) == 'array') target[name] = map(v, scalar);
-    else target[name] = scalar(v);
-  }
-}
-
-function to_form(item, refs) {
-  const k = item.kind, v = { ...item.value };
-  const s = { '.type': k in [ 'clash_api', 'cache_file' ] ? 'experimental' : k,
-    '.name': item.id, '.anonymous': false, ...item.extra };
-  if (k == 'dns_rule') {
-    s.json = scalar(v);
-    return s;
-  }
-  if (k == 'route' || k == 'dns' || k == 'route_rule') {
-    delete v.rules;
-    if (k == 'route') delete v.rule_set;
-    if (k == 'dns') delete v.servers;
-  }
-  if (k == 'inbound' && v.type == 'mixed' && v.users != null) {
-    s.users = scalar(v.users);
-    delete v.users;
-  }
-  if (k in [ 'http_client', 'dns_server', 'outbound', 'ntp' ]) {
-    const dial = {};
-    for (let key in DIAL) {
-      if (v[key] != null) dial[key] = v[key];
-      delete v[key];
-    }
-    if (length(keys(dial))) s.dial_fields = scalar(dial);
-  }
-  if (k == 'service') {
-    const extra = {};
-    for (let key, value in v)
-      if (!(key in [ 'type', 'tag', 'listen', 'listen_port', 'secret', 'access_control_allow_origin', 'access_control_allow_private_network', 'dashboard', 'tls' ])) {
-        extra[key] = value;
-        delete v[key];
-      }
-    if (length(keys(extra))) s.extra_fields = scalar(extra);
-  }
-  flatten(v, s);
-  if (k == 'route_rule' && v.type == 'logical') s.id = item.id;
-  if (k == 'outbound') {
-    if (v.type == 'vless' && v.packet_encoding === '') s.packet_encoding = 'disabled';
-    if (s.outbounds) s.outbounds = map(list(s.outbounds), refs.outbound);
-    if (s.default) s.default = refs.outbound(s.default);
-    if (s.include_other_group) s.include_other_group = map(list(s.include_other_group), refs.outbound);
-    if (s.realm_http_client) s.realm_http_client = refs.http_client(s.realm_http_client);
-  }
-  if (s.dashboard_http_client) s.dashboard_http_client = refs.http_client(s.dashboard_http_client);
-  for (let key, field in TABLES[k] ?? {}) {
-    if (!s[key]) continue;
-    if (field == 'rule_sets') s[key] = map(list(s[key]), refs.rule_set);
-    else if (field in [ 'outbound', 'detour', 'dns_server', 'http_client' ]) s[key] = refs[field](s[key]);
-  }
-  return s;
-}
-
-function forms(items) {
-  function resolver(kind) {
-    const ids = {};
-    for (let item in items)
-      if (item.kind == kind && item.value.tag) ids[item.value.tag] = item.id;
-    return (tag) => ids[tag] ?? tag;
-  }
-  const refs = {
-    outbound: resolver('outbound'), detour: resolver('outbound'), rule_set: resolver('rule_set'),
-    dns_server: resolver('dns_server'), http_client: resolver('http_client')
-  };
-  const rows = [];
-  for (let item in items) {
-    const row = to_form(item, refs);
-    if (row['.type'] == 'experimental') row['.name'] = item.kind;
-    push(rows, row);
-    if (item.kind == 'route_rule' && item.value.type == 'logical')
-      for (let i, child in item.value.rules ?? [])
-        push(rows, { '.type': 'route_subrule', '.name': item.id + '_' + i, '.anonymous': false, rule: item.id, json: scalar(child) });
-  }
-  for (let i, row in rows) row['.index'] = i;
-  return rows;
-}
-
-function form_item(row, refs, rows) {
+function import_item(row, refs, rows) {
   const kind = row['.type'] == 'experimental' ? row['.name'] : row['.type'];
   const extra = {};
   for (let k in extension_keys(kind))
@@ -926,22 +810,4 @@ function form_item(row, refs, rows) {
   return { id: row['.name'], kind, value, extra };
 }
 
-// Apply a form delta over the original, including any fields which this
-// version of the UI doesn't know. Never reserialize unrelated items via a form.
-function patch_fields(original, before, after) {
-  if (sprintf('%J', before) == sprintf('%J', after)) return original;
-  if (type(before) != 'object' || type(after) != 'object' || type(original) != 'object' ||
-      before.type != after.type) return after;
-  const result = { ...original };
-  for (let key in uniq([ ...keys(before), ...keys(after) ])) {
-    if (!exists(after, key)) {
-      // An off switch is serialized as absent by several forms.
-      if (original[key] !== false && original[key] !== '') delete result[key];
-    }
-    else if (!exists(before, key) || sprintf('%J', before[key]) != sprintf('%J', after[key]))
-      result[key] = patch_fields(original[key], before[key], after[key]);
-  }
-  return result;
-}
-
-export { forms, form_item, refs_for, patch_fields };
+export { import_item, refs_for };

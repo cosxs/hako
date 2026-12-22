@@ -4,10 +4,10 @@ import { FieldSection, OptionField } from '@/components/fields'
 import { ConditionList } from '@/components/rules/condition-list'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import type { ConditionChoices, ConditionOptions } from '@/lib/conditions'
+import type { ConditionChoices } from '@/lib/conditions'
 import type { Profile } from '@/lib/policy'
 import {
-  childrenOf, readRouteChild, subruleError, updateMatches, writeRouteChild,
+  childrenOf, subruleError, updateMatches,
   type Matches, type MatchRule,
 } from '@/lib/rule-matches'
 
@@ -21,36 +21,17 @@ type Context = {
   depth?: number
 }
 
-export function NativeRuleList({ value, onChange, ...props }: Context & {
+export function NativeRuleList({ value, onChange, invalid, headless, ...context }: Context & {
   value: MatchRule[]
   onChange: (rules: MatchRule[]) => void
   headless?: boolean
   invalid?: boolean
 }) {
-  return (
-    <SubruleList {...props} value={value.map((rule) => ({ json: JSON.stringify(rule) }))}
-      onChange={(next) => onChange(next.map((row) => JSON.parse(String(row.json))))} />
-  )
-}
-
-// The first level of a route rule can contain UCI fields. Further levels
-// and DNS and inline rules use native JSON, with the same editor at every depth.
-export function SubruleList({ value, onChange, invalid, routeSections, headless, ...context }: Context & {
-  value: ConditionOptions[]
-  onChange: (rows: ConditionOptions[]) => void
-  invalid?: boolean
-  routeSections?: boolean
-  headless?: boolean
-}) {
   const { profile, choices, matches, depth = 0 } = context
-  function read(row: ConditionOptions): MatchRule | null {
-    return routeSections ? readRouteChild(profile, row) : JSON.parse(String(row.json))
-  }
   return (
     <ConditionList
       profile={profile} groups={matches.groups} choices={choices} value={value} onChange={onChange} invalid={invalid} headless={headless}
-      describe={(row) => {
-        const child = read(row)
+      describe={(child) => {
         if (!child) return { type: '无效', value: '子规则格式错误，请检查配置', invalid: true }
         const type = child.type === 'logical' ? String(child.mode).toUpperCase() : 'default'
         return { type, value: matches.matchSummary(child) }
@@ -60,8 +41,8 @@ export function SubruleList({ value, onChange, invalid, routeSections, headless,
           {...context}
           depth={headless ? 0 : depth + 1}
           logical={logical}
-          initial={value[index] ? read(value[index]) : null}
-          onDone={(child) => commit(routeSections ? writeRouteChild(profile, child, value[index]) : { json: JSON.stringify(child) })}
+          initial={value[index] ?? null}
+          onDone={commit}
           onCancel={cancel}
         />
       )}
@@ -90,7 +71,7 @@ export function RuleMatches({ rule, onChange, ...context }: Context & {
       ) : (
         <ConditionList profile={profile} groups={matches.groups} choices={choices} value={rows}
           emptyText={context.depth != null ? '请添加匹配条件' : '全部匹配'}
-          onChange={(next) => onChange(updateMatches(profile, rule, rows, next))} />
+          onChange={(next) => onChange(updateMatches(rule, rows, next))} />
       )}
       {!!extra.length && <p className="break-all text-xs text-muted-foreground">保留原有条件（只读） {extra.join('、')}</p>}
       <FieldSection title="选项">

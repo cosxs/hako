@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { getConfig, type ConfigSection } from '@/lib/config'
+import { first, itemsOf, readSource, text, type Item, type Source } from '@/lib/config'
 import { call } from '@/lib/ubus'
 
 // what the policy page shows: the groups and nodes of the profile in use,
@@ -29,52 +29,36 @@ export const NODE_PROTOCOLS: Record<string, string> = {
 
 export const NODE_TYPES: Record<string, string> = { ...NODE_PROTOCOLS, direct: 'Direct' }
 
-export function isGroup(section: ConfigSection) {
-  return typeof section.type === 'string' && section.type in GROUP_TYPES
+export type OutboundItem = Item<'outbound'>
+
+export function isGroup(item: Item) {
+  return item.kind === 'outbound' && Object.hasOwn(GROUP_TYPES, text(item.value.type))
 }
 
-export function label(section: ConfigSection) {
-  return (section.tag as string) || section['.name']
+export function label(item: Item) {
+  return text(item.value.tag) || item.id
 }
 
-export type Profile = {
-  // The profile identifier used for batched form edits
-  config: string
-  // the outbound mode chosen, as main.mode or else the default of the clash API
-  mode: string
-  outbounds: ConfigSection[]
-  // every section of the profile, which may refer to an outbound
-  sections: ConfigSection[]
-  // the outbound the clash API downloads its panel through
-  clashDetour: string | null
-  // the group the Global mode sends everything to, by section name
+export type Profile = Source & {
+  outbounds: OutboundItem[]
   globalGroup: string | null
+}
+
+export function profileFrom(source: Source): Profile {
+  const outbounds = itemsOf(source, 'outbound')
+  const global = itemsOf(source, 'route_rule').find(item => text(item.value.clash_mode).toLowerCase() === 'global')
+  const mode = source.mode || first(source, 'clash_api')?.value.default_mode || ''
+  return {
+    ...source, mode, outbounds,
+    globalGroup: global?.value.outbound ? outbounds.find(item => item.value.tag === global.value.outbound)?.id ?? null : null,
+  }
 }
 
 export const profileQuery = queryOptions({
   queryKey: ['hako', 'profile'],
-  queryFn: async (): Promise<Profile> => {
-    const device = await getConfig('hako')
-    const main = device.find(s => s['.name'] === 'main')!
-    const clashApi = device.find(s => s['.name'] === 'clash_api')
-    const config = `profile:${main.profile || 'default'}`
-    const sections = await getConfig(config)
-    const outbounds = sections.filter((section) => section['.type'] === 'outbound')
-
-    // the outbound of the route rule of the Global mode
-    const rule = sections.find((section) => section['.type'] === 'route_rule' && String(section.clash_mode ?? '').toLowerCase() === 'global')
-    const ref = rule?.outbound as string | undefined
-    const global = ref ? (outbounds.find((section) => section['.name'] === ref) ?? outbounds.find((section) => section.tag === ref)) : undefined
-
-    return {
-      config,
-      mode: String(main.mode ?? clashApi?.default_mode ?? ''),
-      outbounds,
-      sections,
-      clashDetour: (clashApi?.external_ui_download_detour as string | undefined) || null,
-      globalGroup: global?.['.name'] ?? null,
-    }
-  },
+  queryFn: async () => profileFrom(await readSource()),
+  // Invalidate after a mutation. An unrelated focus change must not reset a draft.
+  refetchOnWindowFocus: false,
 })
 
 // the outbounds of the running sing-box, from its clash API

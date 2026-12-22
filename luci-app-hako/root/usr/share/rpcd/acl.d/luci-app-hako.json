@@ -9,7 +9,7 @@
     },
     "write": {
       "ubus": {
-        "luci.hako": [ "control", "mode_set", "select", "delay", "core_install", "profile_create", "config_write", "profile_delete", "profile_use", "profile_rename", "profile_import", "node_save", "group_save", "group_delete", "group_update" ]
+        "luci.hako": [ "control", "mode_set", "select", "delay", "core_install", "profile_create", "config_write", "profile_delete", "profile_use", "profile_rename", "profile_import", "group_update" ]
       },
       "file": {
         "/tmp/hako-core-upload.apk": [ "write" ]

@@ -78,6 +78,7 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
   onSave: (next: DnsRow[]) => void
   onClose: () => void
 }) {
+  const [revision] = useState(profile.revision)
   const { row, index, insert } = editor
   const [rule, setRule] = useState(row.rule)
   const [comment, setComment] = useState(row.comment)
@@ -93,6 +94,7 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
   }
 
   function submit() {
+    if (profile.revision !== revision) return setError('配置已发生变化，请重新打开')
     const result = { ...rule }
     for (const key of ['tag', 'timeout', 'client_subnet', 'rcode']) {
       if (typeof result[key] !== 'string') continue

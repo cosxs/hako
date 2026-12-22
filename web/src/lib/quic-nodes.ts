@@ -1,19 +1,21 @@
 import { z } from 'zod'
 
 import type { OptionErrors } from '@/lib/client-fields'
-import type { NodeField, NodeValues } from '@/lib/node-fields'
+import { nestedFields, nodeInput, type NodeField, type NodeValues } from '@/lib/node-draft'
 
 export const QUIC_NODES = ['hysteria2', 'tuic']
 const hy2 = (v: NodeValues) => v.type === 'hysteria2'
 const tuic = (v: NodeValues) => v.type === 'tuic'
-export const usesRealm = (v: NodeValues) => hy2(v) && !!String(v.realm_server_url ?? '').trim()
-export const hopping = (v: NodeValues) => hy2(v) && !usesRealm(v) && v.port_hopping === '1'
-const gecko = (v: NodeValues) => hy2(v) && v.obfs_type === 'gecko'
-const mapping = (v: NodeValues) => usesRealm(v) && v.realm_ip_version !== '6'
-const mappingEnabled = (v: NodeValues) => mapping(v) && v.realm_port_mapping_enabled === '1'
+export const usesRealm = (v: NodeValues) => hy2(v) && !!String(v.realm.server_url ?? '').trim()
+export const hopping = (v: NodeValues) => hy2(v) && !usesRealm(v) && v.port_hopping === true
+const gecko = (v: NodeValues) => hy2(v) && v.obfs.type === 'gecko'
+const mapping = (v: NodeValues) => usesRealm(v) && v.realm.ip_version !== '6'
+const mappingEnabled = (v: NodeValues) => mapping(v) && nestedFields(v, 'port_mapping').enabled === true
 
 function field(key: string, show: NodeField['show'], options: Partial<NodeField> = {}): NodeField {
-  return { key, option: key, label: key, kind: 'text', tab: 'general', show, ...options }
+  const parent = key.startsWith('realm_port_mapping_') ? 'port_mapping'
+    : key.startsWith('realm_') ? 'realm' : key.startsWith('obfs_') ? 'obfs' : undefined
+  return { key, parent, option: parent ? options.label! : key, label: key, kind: 'text', tab: 'general', show, ...options }
 }
 
 const seconds = { duration: 's', unit: '秒' } as const
@@ -33,7 +35,7 @@ export const QUIC_NODE_FIELDS: NodeField[] = [
   field('hop_interval_max', hopping, seconds),
 
   field('obfs_type', hy2, { label: 'type', tab: 'obfs', kind: 'select', choices: [['', '未设置'], ['salamander', 'salamander'], ['gecko', 'gecko']] }),
-  field('obfs_password', (v) => hy2(v) && !!v.obfs_type, { label: 'password', tab: 'obfs', kind: 'password' }),
+  field('obfs_password', (v) => hy2(v) && !!v.obfs.type, { label: 'password', tab: 'obfs', kind: 'password' }),
   field('obfs_min_packet_size', gecko, { label: 'min_packet_size', tab: 'obfs', unit: '字节', initial: '512' }),
   field('obfs_max_packet_size', gecko, { label: 'max_packet_size', tab: 'obfs', unit: '字节', initial: '1200' }),
 
@@ -48,22 +50,11 @@ export const QUIC_NODE_FIELDS: NodeField[] = [
   field('realm_port_mapping_lifetime', mappingEnabled, { label: 'lifetime', tab: 'realm', duration: 'm', unit: '分钟', initial: '10' }),
 
   field('congestion_control', tuic, { kind: 'select', initial: 'cubic', choices: [['cubic', 'cubic'], ['new_reno', 'new_reno'], ['bbr', 'bbr']] }),
-  field('udp_relay_mode', tuic, { kind: 'select', initial: 'native', choices: [['native', 'native'], ['quic', 'quic']], disabled: (v) => v.udp_over_stream === '1' }),
+  field('udp_relay_mode', tuic, { kind: 'select', initial: 'native', choices: [['native', 'native'], ['quic', 'quic']], disabled: (v) => v.udp_over_stream === true }),
   field('udp_over_stream', tuic, { kind: 'switch' }),
   field('zero_rtt_handshake', tuic, { kind: 'switch' }),
   field('heartbeat', tuic, { ...seconds, initial: '10' }),
 ]
-
-export function initQuicNode(values: NodeValues) {
-  for (const entry of QUIC_NODE_FIELDS)
-    if (entry.initial && !values[entry.key]) values[entry.key] = entry.initial
-  if (hy2(values)) {
-    values.port_hopping = values.server_ports.length ? '1' : ''
-    // Earlier profiles used a password alone to select salamander.
-    if (!values.obfs_type && values.obfs_password) values.obfs_type = 'salamander'
-    if (values.realm_ip_version === '0') values.realm_ip_version = ''
-  }
-}
 
 const port = (value: string) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535
 
@@ -81,8 +72,15 @@ function validStunServer(value: string) {
 
 export function quicNodeErrors(v: NodeValues): OptionErrors {
   const errors: OptionErrors = {}
-  const text = (key: string) => String(v[key] ?? '').trim()
-  const items = (key: string) => Array.isArray(v[key]) ? v[key].map((item) => item.trim()).filter(Boolean) : []
+  const fieldValue = (key: string) => {
+    const entry = QUIC_NODE_FIELDS.find(field => field.key === key)
+    return entry ? nodeInput(v, entry) : v[key]
+  }
+  const text = (key: string) => String(fieldValue(key) ?? '').trim()
+  const items = (key: string) => {
+    const list = fieldValue(key)
+    return Array.isArray(list) ? list.map(item => item.trim()).filter(Boolean) : []
+  }
   for (const entry of QUIC_NODE_FIELDS) {
     if (!entry.show(v) || entry.disabled?.(v)) continue
     const value = text(entry.key)
@@ -106,7 +104,7 @@ export function quicNodeErrors(v: NodeValues): OptionErrors {
     if (text('hop_interval_max') && Number(text('hop_interval_max')) < Number(text('hop_interval') || 30))
       errors.hop_interval_max = '不能小于 hop_interval'
   }
-  if (v.obfs_type && !v.obfs_password) errors.obfs_password = '请填写混淆密码'
+  if (v.obfs.type && !v.obfs.password) errors.obfs_password = '请填写混淆密码'
   if (gecko(v)) {
     const min = text('obfs_min_packet_size') || '512'
     const max = text('obfs_max_packet_size') || '1200'

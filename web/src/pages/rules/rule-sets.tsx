@@ -19,28 +19,28 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
-import { deleteRuleSet, inboundsQuery, RULE_SET_TYPES, ruleSetFormat, ruleSets, ruleSetSource, ruleSetType, ruleSetUsers } from '@/lib/rules'
-import type { ConfigSection } from '@/lib/config'
+import { type SetItem, deleteRuleSet, RULE_SET_TYPES, ruleSetFormat, ruleSets, ruleSetSource, ruleSetType, ruleSetUsers } from '@/lib/rule-sets'
+import { deviceQuery, type Inbound } from '@/lib/takeover'
 import { RuleSetDialog } from '@/pages/rules/rule-set-dialog'
 
 // the rule sets of the profile, which rules name by their tags: selected by
 // a click, opened by a double click. One a rule or anything else uses is not
 // deleted
 export function RuleSetList({ profile, search }: { profile: Profile | undefined; search: string }) {
-  const inboundsResult = useQuery(inboundsQuery)
-  const inbounds = inboundsResult.data ?? []
+  const inboundsResult = useQuery(deviceQuery)
+  const inbounds = inboundsResult.data?.items ?? []
   const [selected, setSelected] = useState<string | null>(null)
-  const [opened, setOpened] = useState<{ section: ConfigSection | null } | null>(null)
-  const [deleting, setDeleting] = useState<ConfigSection | null>(null)
+  const [opened, setOpened] = useState<{ section: SetItem | null } | null>(null)
+  const [deleting, setDeleting] = useState<SetItem | null>(null)
 
   const sets = profile ? ruleSets(profile) : []
   const query = search.trim().toLowerCase()
   const shown = sets.filter((set) => !query || [label(set), ruleSetSource(set)].some((part) => part.toLowerCase().includes(query)))
-  const selectedSet = sets.find((set) => set['.name'] === selected) ?? null
-  const open = (set: ConfigSection) => setOpened({ section: set })
+  const selectedSet = sets.find((set) => set.id === selected) ?? null
+  const open = (set: SetItem) => setOpened({ section: set })
   const ready = !!profile && inboundsResult.isSuccess
 
-  const keyDown = (event: KeyboardEvent, set: ConfigSection) => {
+  const keyDown = (event: KeyboardEvent, set: SetItem) => {
     if (event.key === 'Enter') {
       event.preventDefault()
       open(set)
@@ -72,7 +72,7 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
                 </TableRow>
               ))
             : shown.map((set) => {
-                const name = set['.name']
+                const name = set.id
                 const source = ruleSetSource(set)
                 return (
                   <TableRow
@@ -121,7 +121,7 @@ export function RuleSetList({ profile, search }: { profile: Profile | undefined;
           section={deleting}
           onOpenChange={(open) => {
             if (open) return
-            if (deleting && selected === deleting['.name']) setSelected(null)
+            if (deleting && selected === deleting.id) setSelected(null)
             setDeleting(null)
           }}
         />
@@ -138,13 +138,13 @@ function DeleteRuleSetDialog({
   onOpenChange,
 }: {
   profile: Profile
-  inbounds: ConfigSection[]
-  section: ConfigSection | null
+  inbounds: Inbound[]
+  section: SetItem | null
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (target: ConfigSection) => untilApplied(() => deleteRuleSet(profile, target)),
+    mutationFn: (target: SetItem) => untilApplied(() => deleteRuleSet(profile, target)),
     onSuccess: ({ effect }, target) => {
       effectToast(`已删除规则集 ${label(target)}`, effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })

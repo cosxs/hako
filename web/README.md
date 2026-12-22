@@ -14,10 +14,13 @@ HAKO_ROUTER=http://127.0.0.1:18081 pnpm dev
 
 `HAKO_ROUTER` 是开发时 `/ubus` 转发到的路由器，默认 `http://127.0.0.1:18081`（测试容器的 LuCI 经 ssh 隧道）。不要指向正在使用的路由器。
 
-## 构建
+## 检查与构建
+
+使用 Node.js 24 或更高版本。前端测试通过 Node.js 直接加载 TypeScript，模拟 ubus 请求，不访问路由器。
 
 ```sh
 pnpm lint
+pnpm test
 pnpm build
 ```
 
@@ -32,12 +35,32 @@ pnpm build
 | `src/pages/` | 按路由懒加载。页面专用的弹窗和表单与所属页面放在一起。 |
 | `src/components/` | 多个页面共用的界面组件。`fields.tsx` 提供基础表单，`rules/` 提供 DNS 和路由共用的规则编辑器。 |
 | `src/components/ui/`、`src/components/reui/` | 仅保留实际使用的上游组件。 |
+| `src/sing-box/` | 原生配置的 TypeScript 类型，通用参数放在 `shared/`。 |
 | `src/lib/` | 配置读写、字段转换、验证和查询。这里的代码可以独立于页面使用。 |
 
 `src/router.tsx` 注册路由，`src/components/app-shell.tsx` 提供页面框架。共享组件不导入页面，`lib` 不导入界面组件。Oxlint 检查这两项约束。
 
-## 保存配置
+## 读取与保存
 
-`lib/ubus.ts` 负责 LuCI 会话和 JSON-RPC。`lib/config.ts` 通过 `config_read` 读取表单视图。保存时，在本次操作内构造 `ConfigEdit`，调用一次 `applyEdits` 提交关联改动。例如，逻辑路由规则的父规则、子规则和顺序应一起提交。
+`lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，调用 `config_write` 提交修改。
 
-表单中的 section ID 只用于定位配置项。路由器负责将 ID 转回 sing-box 标签，更新引用，并把变更合入原生 JSON。原始配置与运行配置的区别见[配置文件](../README.md#配置文件)。
+| 读取范围 | 内容 |
+| --- | --- |
+| `native:profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
+| `native:profile:<name>` | 指定配置的同类数据，用于跨配置引用检查 |
+| `native:inbound` | 全部入站，供接管页、活动页、规则集引用检查和本机接管设置共用 |
+| `settings` | Hako 自身的日志清理、测速和路由器接管设置，只接受白名单中的 UCI 选项 |
+
+原生快照包含 `items` 和 `revision`。每项的 `kind` 和 `id` 用于定位，`value` 是内核对象，`extra` 是 Hako 扩展。引用使用原生标签。DNS 服务器、DNS 规则、路由规则、规则集分别管理，不重复出现在基础设置对象中。逻辑规则的 `rules` 保留为嵌套数组。
+
+### 表单开发
+
+1. 在 `src/sing-box/` 定义原生类型。在表单边界处理未完成的数字输入、单位、请求头行等显示差异。TLS、拨号字段、匹配条件和子规则直接传递对象或数组。
+2. 用 `editItem` 比较初始草稿和当前草稿，将变化合回原始值。未编辑的字段保留原始类型和缺省状态。切换协议时重新构造对应协议的字段。
+3. 调用 `applyEdits` 提交配置改动。入站使用独立的 `applyNativeEdits` 快照。只保存开关、注释或订阅属性时通过 `extra` 提交。保持原始版本号，冲突后重新读取。
+
+### 写入约定
+
+- `add` 创建条目。`set` 仅写入变化的顶层字段，嵌套对象和列表按字段替换。用 `unset` 显式移除可选字段。数值零、布尔值 false 和空字符串有各自的含义。
+- `delete` 删除指定项。`order` 排列同类项，保留受保护条目的顺序。`restore` 从设备自带模板恢复指定类别的规则。
+- `editor.uc` 在写锁内检查快照、更新引用和扩展信息。`manage.uc` 暂存修改和订阅结果，检查后应用，失败时回滚。原始文档与运行副本的区别见[配置文件](../README.md#配置文件)。

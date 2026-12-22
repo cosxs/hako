@@ -15,8 +15,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
 import type { Profile } from '@/lib/policy'
 import { routeAction } from '@/lib/route-actions'
-import { deleteRule, routeActionTarget, ruleText } from '@/lib/rules'
-import type { ConfigSection } from '@/lib/config'
+import { type RouteItem, deleteRule, routeActionTarget, ruleText } from '@/lib/rules'
 
 // a rule deleted, with its conditions
 export function DeleteRuleDialog({
@@ -25,12 +24,12 @@ export function DeleteRuleDialog({
   onOpenChange,
 }: {
   profile: Profile
-  section: ConfigSection | null
+  section: RouteItem | null
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (target: ConfigSection) => untilApplied(() => deleteRule(profile, target)),
+    mutationFn: (target: RouteItem) => untilApplied(() => deleteRule(profile, target)),
     onSuccess: ({ effect }) => {
       effectToast('已删除规则', effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -39,7 +38,7 @@ export function DeleteRuleDialog({
     onError: (error: Error) => toast.error(`无法删除规则：${error.message}`),
   })
 
-  const text = section ? ruleText(profile, section) : null
+  const text = section ? ruleText(section) : null
   const action = section ? [routeAction(section), routeActionTarget(profile, section)].filter(Boolean).join(' · ') : ''
   return (
     <AlertDialog open={!!section} onOpenChange={onOpenChange}>

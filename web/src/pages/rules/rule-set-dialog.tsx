@@ -1,5 +1,6 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { toast } from 'sonner'
 import { z } from 'zod'
 
@@ -8,12 +9,11 @@ import { NativeRuleList } from '@/components/rules/rule-matches'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
-import type { ConfigSection } from '@/lib/config'
 import { effectToast, untilApplied } from '@/lib/hako'
 import { headlessMatches, headlessRulesError } from '@/lib/headless-rules'
 import { label, type Profile } from '@/lib/policy'
+import { httpClients } from '@/lib/rules'
 import {
-  httpClients,
   inferRuleSetFormat,
   RULE_SET_FORMATS,
   ruleSets,
@@ -21,20 +21,22 @@ import {
   saveRuleSet,
   validRuleSetHours,
   type RuleSetValues,
-} from '@/lib/rules'
+  type SetItem,
+} from '@/lib/rule-sets'
 
 const types = { remote: 'remote', local: 'local', inline: 'inline' }
 const width = 'w-full @min-[20rem]:w-[calc(100%-10rem)]'
 const absolutePath = (value: string) => value.startsWith('/') && value.length > 1 && !/[\r\n]/.test(value)
 
-export function RuleSetDialog({ profile, section, onOpenChange }: { profile: Profile; section: ConfigSection | null; onOpenChange: (open: boolean) => void }) {
+export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: SetItem | null; onOpenChange: (open: boolean) => void }) {
+  const [profile] = useState(initialProfile)
   const queryClient = useQueryClient()
   const others = ruleSets(profile)
     .filter((set) => set !== section)
     .map(label)
   const clients: Record<string, string> = Object.fromEntries([
     ['', '默认 HTTP 客户端'],
-    ...httpClients(profile).map((client) => [client['.name'], label(client)]),
+    ...httpClients(profile).map((client) => [label(client), label(client)]),
   ])
 
   const mutation = useMutation({

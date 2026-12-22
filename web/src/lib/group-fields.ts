@@ -1,8 +1,8 @@
-import { flag, list, type ConfigSection } from '@/lib/config'
+import { addItem, applyEdits, editItem, list, mergeDraft, sameValue, text } from '@/lib/config'
 import { durationField } from '@/lib/duration'
-import type { GroupOptions, GroupState } from '@/lib/groups'
+import type { GroupState } from '@/lib/groups'
 import { findOutbound } from '@/lib/outbounds'
-import { isGroup, label, type Profile } from '@/lib/policy'
+import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
 import { outboundText } from '@/lib/rules'
 import { DEFAULT_TEST_URL } from '@/lib/settings'
 
@@ -13,26 +13,27 @@ function tolerance(input: string) {
   return Number(input) === 0 ? testDefaults.tolerance : input.trim()
 }
 
-export function groupFields(section: ConfigSection | null, tag: string) {
-  const text = (key: string) => typeof section?.[key] === 'string' ? section[key] as string : ''
+export function groupFields(section: OutboundItem | null, tag: string) {
+  const v = section?.value
+  const extra = section?.extra
   return {
     tag,
-    type: text('type') || 'selector',
-    default: text('default'),
-    url: text('url') || DEFAULT_TEST_URL,
-    interval: durationField(section?.interval, 'm') || testDefaults.interval,
-    tolerance: tolerance(text('tolerance')),
-    idle_timeout: durationField(section?.idle_timeout, 'm') || testDefaults.idle_timeout,
-    interrupt_exist_connections: flag(section?.interrupt_exist_connections),
-    hidden: flag(section?.hidden),
-    outbounds: list(section?.outbounds),
-    include_other_group: list(section?.include_other_group),
-    include_all_proxies: flag(section?.include_all_proxies),
-    policy_regex_filter: text('policy_regex_filter'),
-    policy_path: text('policy_path'),
-    update_interval: text('update_interval') === '0' ? '0' : durationField(section?.update_interval, 'h') || '24',
-    external_policy_name_prefix: text('external_policy_name_prefix'),
-    user_agent: text('user_agent'),
+    type: v?.type || 'selector',
+    default: v?.default || '',
+    url: text(v?.url) || DEFAULT_TEST_URL,
+    interval: durationField(v?.interval, 'm') || testDefaults.interval,
+    tolerance: tolerance(text(v?.tolerance)),
+    idle_timeout: durationField(v?.idle_timeout, 'm') || testDefaults.idle_timeout,
+    interrupt_exist_connections: !!v?.interrupt_exist_connections,
+    hidden: !!extra?.hidden,
+    outbounds: list(v?.outbounds),
+    include_other_group: list(extra?.include_other_group),
+    include_all_proxies: !!extra?.include_all_proxies,
+    policy_regex_filter: extra?.policy_regex_filter ?? '',
+    policy_path: extra?.policy_path ?? '',
+    update_interval: extra?.update_interval === '0' ? '0' : durationField(extra?.update_interval, 'h') || '24',
+    external_policy_name_prefix: extra?.external_policy_name_prefix ?? '',
+    user_agent: extra?.user_agent ?? '',
   }
 }
 
@@ -87,7 +88,7 @@ export function groupErrors(value: GroupFields, taken: string[]): GroupErrors {
 }
 
 // Use the original duration when its value is a repeating fraction of the display unit.
-function duration(input: string, unit: 'h' | 'm', previous?: string | string[]) {
+function duration(input: string, unit: 'h' | 'm', previous?: string) {
   const value = input.trim()
   if (typeof previous === 'string' && value && value === durationField(previous, unit)) return previous
   if (unit === 'h') {
@@ -98,49 +99,68 @@ function duration(input: string, unit: 'h' | 'm', previous?: string | string[]) 
   return value ? `${value}m` : ''
 }
 
-export function groupOptions(value: GroupFields, section: ConfigSection | null): GroupOptions {
-  const auto = value.type === 'urltest'
-  const source = value.policy_path.trim()
+function groupOptions(v: GroupFields, item: OutboundItem | null) {
+  const source = v.policy_path.trim()
+  const test = v.type === 'urltest'
   return {
-    tag: value.tag.trim(), type: value.type, hidden: value.hidden ? '1' : '',
-    outbounds: value.outbounds, include_other_group: value.include_other_group,
-    include_all_proxies: value.include_all_proxies ? '1' : '',
-    policy_regex_filter: value.policy_regex_filter.trim(),
-    default: auto ? '' : value.default,
-    url: auto ? value.url.trim() : '',
-    interval: auto ? duration(value.interval, 'm', section?.interval) : '',
-    idle_timeout: auto ? duration(value.idle_timeout, 'm', section?.idle_timeout) : '',
-    tolerance: auto ? tolerance(value.tolerance) : '',
-    interrupt_exist_connections: value.interrupt_exist_connections ? '1' : '',
-    policy_path: source,
-    update_interval: source ? duration(value.update_interval, 'h', section?.update_interval) : '',
-    external_policy_name_prefix: source ? value.external_policy_name_prefix.trim() : '',
-    user_agent: source ? value.user_agent.trim() : '',
+    value: {
+      tag: v.tag.trim(),
+      type: v.type,
+      outbounds: v.outbounds,
+      default: test ? undefined : v.default || undefined,
+      url: test ? v.url.trim() || undefined : undefined,
+      interval: test ? duration(v.interval, 'm', item?.value.interval) || undefined : undefined,
+      idle_timeout: test ? duration(v.idle_timeout, 'm', item?.value.idle_timeout) || undefined : undefined,
+      tolerance: test ? Number(tolerance(v.tolerance)) : undefined,
+      interrupt_exist_connections: v.interrupt_exist_connections || undefined,
+    },
+    extra: {
+      hidden: v.hidden,
+      include_other_group: v.include_other_group,
+      include_all_proxies: v.include_all_proxies,
+      policy_regex_filter: v.policy_regex_filter.trim(),
+      policy_path: source,
+      update_interval: source ? duration(v.update_interval, 'h', item?.extra.update_interval) : '',
+      external_policy_name_prefix: source ? v.external_policy_name_prefix.trim() : '',
+      user_agent: source ? v.user_agent.trim() : '',
+    },
   }
 }
 
+export function saveGroup(profile: Profile, item: OutboundItem | null, copy: boolean, draft: GroupFields) {
+  const next = groupOptions(draft, item)
+  if (!item) return applyEdits(profile, addItem('outbound', next.value, next.extra))
+  const old = groupOptions(groupFields(item, label(item)), item)
+  if (copy) {
+    const value = mergeDraft(item.value, old.value, next.value)
+    return applyEdits(profile, addItem('outbound', value, next.extra))
+  }
+  const extra = Object.fromEntries(Object.entries(next.extra)
+    .filter(([key, v]) => !sameValue(old.extra[key as keyof typeof old.extra], v)))
+  return applyEdits(profile, editItem(item, old.value, next.value, extra))
+}
+
 // Use the saved subscription when suggesting selector defaults.
-export function defaultChoices(profile: Profile, state: GroupState | undefined, section: ConfigSection | null,
+export function defaultChoices(profile: Profile, state: GroupState | undefined, section: OutboundItem | null,
   value: GroupFields) {
   const result: Record<string, string> = { '': '第一个成员' }
   const filter = pattern(value.policy_regex_filter)
   const sources = new Map(Object.values(state?.nodes ?? {}).flat().map((node) => [node.tag, node.name]))
-  const selected = findOutbound(profile, value.default)
   const add = (ref: string, dynamic = true, original?: string) => {
     const item = findOutbound(profile, ref)
     const name = item ? label(item) : ref
     if (dynamic && !filter?.test(original ?? sources.get(name) ?? name)) return
-    result[item && item === selected ? value.default : item?.['.name'] ?? ref] = outboundText(profile, ref)
+    result[name] = outboundText(profile, ref)
   }
   for (const ref of value.outbounds) add(ref, false)
   for (const ref of value.include_other_group) {
     const other = findOutbound(profile, ref)
-    if (other) for (const name of state?.members[other['.name']] ?? []) add(name)
+    if (other) for (const name of state?.members[other.id] ?? []) add(name)
   }
   if (value.include_all_proxies)
     for (const item of profile.outbounds)
-      if (!isGroup(item) && item.type !== 'direct' && item.type !== 'shadowtls' && item.enabled !== '0') add(item['.name'])
-  const nodes = section && value.policy_path && value.policy_path === section.policy_path ? state?.nodes[section['.name']] : undefined
+      if (!isGroup(item) && item.value.type !== 'direct' && item.value.type !== 'shadowtls' && item.extra.enabled) add(label(item))
+  const nodes = section && value.policy_path && value.policy_path === section.extra.policy_path ? state?.nodes[section.id] : undefined
   if (nodes) {
     const prefix = value.external_policy_name_prefix.trim()
     for (const node of nodes) add(prefix ? `${prefix} · ${node.name}` : node.name, true, node.name)

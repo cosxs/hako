@@ -13,10 +13,9 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { effectToast, untilApplied } from '@/lib/hako'
-import { groupAction } from '@/lib/groups'
+import { applyEdits, deleteItem } from '@/lib/config'
 import { outboundUsers } from '@/lib/outbounds'
-import { label, type Profile } from '@/lib/policy'
-import type { ConfigSection } from '@/lib/config'
+import { label, type OutboundItem, type Profile } from '@/lib/policy'
 
 // deleting a group or a node: the groups listing it no longer do; one still
 // used anywhere else is not deleted, and the dialog says where
@@ -27,13 +26,13 @@ export function DeleteOutboundDialog({
   onOpenChange,
 }: {
   profile: Profile | undefined
-  section: ConfigSection | null
+  section: OutboundItem | null
   kind: '策略组' | '节点'
   onOpenChange: (open: boolean) => void
 }) {
   const queryClient = useQueryClient()
   const mutation = useMutation({
-    mutationFn: (target: ConfigSection) => untilApplied(() => groupAction('delete', profile!.config, target['.name'])),
+    mutationFn: (target: OutboundItem) => untilApplied(() => applyEdits(profile!, deleteItem(target))),
     onSuccess: ({ effect }, target) => {
       effectToast(`已删除 ${label(target)}`, effect)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -61,7 +60,7 @@ export function DeleteOutboundDialog({
             </p>
             {(blocked || users.groups.length > 0) && (
               <ul className="list-disc pl-5 text-foreground">
-                {blocked ? users.blockers.map((text) => <li key={text}>{text}</li>) : users.groups.map((group) => <li key={group['.name']}>策略组：{label(group)}</li>)}
+                {blocked ? users.blockers.map((text) => <li key={text}>{text}</li>) : users.groups.map((group) => <li key={group.id}>策略组：{label(group)}</li>)}
               </ul>
             )}
           </AlertDialogDescription>

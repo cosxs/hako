@@ -3,7 +3,7 @@ import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { ClientOptions } from '@/lib/client-fields'
-import { activeDnsServers } from '@/lib/core'
+import { activeDnsServers } from '@/lib/dns'
 import { label, type Profile } from '@/lib/policy'
 import {
   changeRouteAction, PROTOCOLS, ROUTE_ACTIONS, routeActionErrors, usesRouteOptions,
@@ -27,7 +27,7 @@ export function RouteActionFields({ profile, value, onChange, invalid }: {
   const choices = outboundChoices(profile, value.outbound ?? '', action === 'bypass' ? 'bypass' : 'rule')
   const servers = Object.fromEntries([
     ['', '按 DNS 规则'],
-    ...activeDnsServers(profile).filter((server) => server.type !== 'fakeip').map((server) => [server['.name'], label(server)]),
+    ...activeDnsServers(profile).filter((server) => server.value.type !== 'fakeip').map((server) => [label(server), label(server)]),
   ])
   const errors = invalid ? routeActionErrors(value) : {}
   const options = { value, errors, onChange: (next: ClientOptions) => onChange({ ...next, action }) }
