@@ -1,8 +1,8 @@
 import { addItem, applyEdits, editItem, list, mergeDraft, sameValue, text } from '@/lib/config'
-import { durationField, validMinutes } from '@/lib/duration'
+import { durationField, validHours, validMinutes } from '@/lib/duration'
 import type { GroupState } from '@/lib/groups'
-import { findOutbound } from '@/lib/outbounds'
-import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
+import { tagError } from '@/lib/outbounds'
+import { label, type OutboundItem, type Profile } from '@/lib/policy'
 import { DEFAULT_TEST_URL } from '@/lib/settings'
 
 const testDefaults = { interval: '3', tolerance: '50', idle_timeout: '30' }
@@ -43,20 +43,11 @@ function validUrl(value: string) {
   return /^https?:\/\/[^/\s?#]+\S*$/i.test(value) && URL.canParse(value)
 }
 
-function pattern(value: string) {
-  try {
-    return new RegExp(value.trim(), 'i')
-  } catch {
-    return null
-  }
-}
-
-export function groupErrors(value: GroupFields, taken: string[]): GroupErrors {
+export function groupErrors(value: GroupFields, taken: string[], subscribed?: ReadonlySet<string>): GroupErrors {
   const errors: GroupErrors = {}
   const tag = value.tag.trim()
-  if (!tag) errors.tag = '请填写策略组标签'
-  else if (tag === 'GLOBAL') errors.tag = 'GLOBAL 是保留标签'
-  else if (taken.includes(tag)) errors.tag = '该标签已被使用'
+  const conflict = tag ? tagError(tag, taken, subscribed) : '请填写策略组标签'
+  if (conflict) errors.tag = conflict
   if (!Object.hasOwn(groupTypes, value.type)) errors.type = '请选择策略组类型'
   if (value.type === 'urltest') {
     if (value.url.trim() && !validUrl(value.url.trim())) errors.url = '请填写有效的 HTTP 或 HTTPS 地址'
@@ -70,14 +61,14 @@ export function groupErrors(value: GroupFields, taken: string[]): GroupErrors {
   if (value.policy_path.trim()) {
     if (!validUrl(value.policy_path.trim())) errors.policy_path = '请填写有效的 HTTP 或 HTTPS 订阅地址'
     const hours = value.update_interval.trim()
-    if (hours && (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(hours) || !Number.isSafeInteger(Math.round(Number(hours) * 3600)) || (Number(hours) > 0 && Number(hours) * 3600 < 1)))
-      errors.update_interval = '请填写非负小时数，0 表示仅手动更新，最小精度为秒'
+    const seconds = Math.round(Number(hours) * 3600)
+    if (hours && hours !== '0' && (!validHours(hours) || !Number.isSafeInteger(seconds) || seconds < 60))
+      errors.update_interval = '更新间隔至少为 1 分钟，0 表示仅手动更新'
     if (/[\r\n]/.test(value.user_agent)) errors.user_agent = 'User-Agent 不能换行'
     if (/[=\r\n]/.test(value.external_policy_name_prefix)) errors.external_policy_name_prefix = '节点前缀不能包含等号或换行'
   } else if (!value.outbounds.length && !value.include_other_group.length && !value.include_all_proxies) {
     errors.outbounds = '请添加成员、引入其他策略组、本地节点或配置订阅'
   }
-  if (!pattern(value.policy_regex_filter)) errors.policy_regex_filter = '正则表达式无效'
   return errors
 }
 
@@ -134,28 +125,39 @@ export function saveGroup(profile: Profile, item: OutboundItem | null, copy: boo
   return applyEdits(profile, editItem(item, old.value, next.value, extra))
 }
 
-// Use the saved subscription when suggesting selector defaults.
-export function defaultChoices(profile: Profile, state: GroupState | undefined, section: OutboundItem | null,
-  value: GroupFields) {
-  const result: Record<string, string> = { '': '第一个成员' }
-  const filter = pattern(value.policy_regex_filter)
-  const sources = new Map(Object.values(state?.nodes ?? {}).flat().map((node) => [node.tag, node.name]))
-  const add = (name: string, dynamic = true, original?: string) => {
-    if (dynamic && !filter?.test(original ?? sources.get(name) ?? name)) return
-    result[name] = name
+// Send only membership inputs. Neither credentials nor subscription URLs
+// belong in a query key, and a new source has no local cache to inspect.
+export function memberDraft(value: GroupFields, section: OutboundItem | null) {
+  const source = value.policy_path.trim() && value.policy_path.trim() === section?.extra.policy_path ? section.id : ''
+  return {
+    source,
+    external_policy_name_prefix: source ? value.external_policy_name_prefix.trim() : '',
+    outbounds: value.outbounds,
+    include_other_group: value.include_other_group,
+    include_all_proxies: value.include_all_proxies ? '1' : '0',
+    policy_regex_filter: value.policy_regex_filter.trim(),
   }
-  for (const ref of value.outbounds) add(ref, false)
-  for (const ref of value.include_other_group) {
-    const other = findOutbound(profile, ref)
-    if (other) for (const name of state?.members[other.id] ?? []) add(name)
+}
+
+export function defaultChoices(members: string[]) {
+  return { '': '第一个成员', ...Object.fromEntries(members.map(name => [name, name])) }
+}
+
+function withPrefix(prefix: string, name: string) {
+  return prefix.trim() ? prefix.trim() + ' · ' + name : name
+}
+
+// A copy owns a separate cache and needs distinct final labels. Keep its
+// selected default attached to the same source node as the prefix changes.
+export function prefixChange(value: GroupFields, prefix: string, nodes: GroupState['nodes'][string] = []) {
+  const selected = nodes.find(node => withPrefix(value.external_policy_name_prefix, node.name) === value.default)
+  return { ...value, external_policy_name_prefix: prefix, default: selected ? withPrefix(prefix, selected.name) : value.default }
+}
+
+export function prefixError(value: GroupFields, nodes: GroupState['nodes'][string], taken: string[], subscribed: ReadonlySet<string>) {
+  const local = new Set([...taken, value.tag.trim()])
+  for (const node of nodes) {
+    const tag = withPrefix(value.external_policy_name_prefix, node.name)
+    if (local.has(tag) || subscribed.has(tag)) return '订阅节点「' + tag + '」重名，请调整节点前缀'
   }
-  if (value.include_all_proxies)
-    for (const item of profile.outbounds)
-      if (!isGroup(item) && item.value.type !== 'direct' && item.value.type !== 'shadowtls' && item.extra.enabled) add(label(item))
-  const nodes = section && value.policy_path && value.policy_path === section.extra.policy_path ? state?.nodes[section.id] : undefined
-  if (nodes) {
-    const prefix = value.external_policy_name_prefix.trim()
-    for (const node of nodes) add(prefix ? `${prefix} · ${node.name}` : node.name, true, node.name)
-  }
-  return result
 }

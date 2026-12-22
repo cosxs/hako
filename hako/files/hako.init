@@ -16,7 +16,7 @@ SUBSCRIPTION="/usr/share/hako/subscription.sh"
 CRONTAB="/etc/crontabs/root"
 
 # while the service is running: rotate the logs daily at midnight, and
-# update the subscriptions whose interval is up hourly
+# update the subscriptions whose interval is up, checking once per minute
 set_cron() {
 	mkdir -p "${CRONTAB%/*}"
 	touch "$CRONTAB"
@@ -24,7 +24,7 @@ set_cron() {
 
 	[ "$1" = 1 ] || return 0
 	echo "0 0 * * * /etc/init.d/hako rotate_logs $CRON_TAG" >> "$CRONTAB"
-	echo "30 * * * * $SUBSCRIPTION due >/dev/null 2>&1 $CRON_TAG" >> "$CRONTAB"
+	echo "* * * * * $SUBSCRIPTION due >/dev/null 2>&1 $CRON_TAG" >> "$CRONTAB"
 }
 
 start_service() {

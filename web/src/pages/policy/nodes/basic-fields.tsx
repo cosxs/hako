@@ -1,36 +1,17 @@
-import { Http2Fields, MultiplexFields, QuicFields, UdpOverTcpFields } from '@/components/client-fields'
-import { DialFields } from '@/components/dial-fields'
-import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
-import { TlsFields } from '@/components/tls'
-import { V2RayTransportFields } from '@/components/v2ray-transport-fields'
-import { multiplexErrors, udpOverTcpErrors } from '@/lib/client-fields'
-import { dialErrors } from '@/lib/dial'
-import { dialChoices } from '@/lib/dns-choices'
-import { nodeInput, nodePatch, type Tab } from '@/lib/node-draft'
-import {
-  NETWORK_CHOICES, NODE_FIELDS, NODE_PROTOCOLS, nodeTlsErrors, nodeTlsGroups,
-  SS_METHODS, SS_PLUGINS, tlsRequired, VMESS_SECURITY,
-} from '@/lib/node-fields'
-import { httpErrors, nodeTransportErrors, nodeTransportOptions, nodeTransportPatch } from '@/lib/node-transport'
-import type { OutboundItem, Profile } from '@/lib/policy'
-import { hopping, QUIC_NODES, usesRealm } from '@/lib/quic-nodes'
+import { UdpOverTcpFields } from '@/components/client-fields'
+import { FieldSection, SingBoxDocs } from '@/components/fields'
+import { udpOverTcpErrors } from '@/lib/client-fields'
 import { cn } from '@/lib/utils'
-import { NaiveTlsFields } from '@/pages/policy/naive-tls-fields'
-import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
-import { ObfsFields, QuicNodeField, quicWidth, RealmFields } from '@/pages/policy/quic-node-fields'
-import { SshFields } from '@/pages/policy/ssh-fields'
+import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
+import { NaiveTlsFields } from '@/pages/policy/nodes/naive-tls-fields'
+import { QUIC_NODES, usesRealm } from '@/pages/policy/nodes/quic'
+import { QuicNodeField, quicWidth } from '@/pages/policy/nodes/quic-fields'
+import { httpErrors } from '@/pages/policy/nodes/transport'
 
 const width = 'w-full @min-[13rem]:w-[calc(100%-6.25rem)] @min-[20rem]:w-[calc(100%-7rem)]'
-const fields = Object.fromEntries(NODE_FIELDS.map((field) => [field.key, field]))
 const longWidth = 'w-full @min-[23rem]:w-[calc(100%-14rem)]'
-const protocols = Object.fromEntries(Object.keys(NODE_PROTOCOLS).map((type) => [type, type]))
-const methods = Object.fromEntries(SS_METHODS.map((method) => [method, method]))
-const plugins = Object.fromEntries(SS_PLUGINS)
-const networks = Object.fromEntries(NETWORK_CHOICES)
-const security = Object.fromEntries(VMESS_SECURITY.map((method) => [method, method]))
 const vmessEncoding = { '': '禁用', packetaddr: 'packetaddr', xudp: 'xudp' }
 const vlessEncoding = { '': '默认（xudp）', disabled: '禁用', packetaddr: 'packetaddr', xudp: 'xudp' }
-const flows = { '': '无', 'xtls-rprx-vision': 'xtls-rprx-vision' }
 const connectionWidth = 'w-full @min-[20rem]:w-[calc(100%-8.5rem)]'
 const widths: Record<string, string> = {
   uuid: 'w-full @min-[28rem]:w-[calc(100%-7rem)]',
@@ -76,60 +57,10 @@ const messages: Record<string, string> = {
   mode: '请选择有效的流量整形模式',
 }
 
-export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldProps & {
-  tab: Tab
-  profile: Profile
-  editing: OutboundItem | null
-}) {
+export function BasicFields(props: NodeFieldProps) {
   const { values, invalid, onChange } = props
-  const type = String(values.type)
+  const type = values.type
   const quic = QUIC_NODES.includes(type)
-  if (tab === 'obfs') return <ObfsFields {...props} />
-  if (tab === 'realm') return <RealmFields {...props} profile={profile} />
-  if (tab === 'key' || tab === 'advanced') return <SshFields {...props} advanced={tab === 'advanced'} />
-  if (tab === 'http2' || tab === 'quic') {
-    const Transport = tab === 'http2' ? Http2Fields : QuicFields
-    return (
-      <div className="@container">
-        <Transport value={nodeTransportOptions(values)} onChange={(next) => onChange(nodeTransportPatch(values, next))}
-          errors={Object.keys(invalid).length ? nodeTransportErrors(values) : undefined} />
-      </div>
-    )
-  }
-  if (tab === 'transport')
-    return <V2RayTransportFields values={values} invalid={invalid} onChange={onChange} />
-
-  if (tab === 'tls') {
-    return (
-      <div className="@container">
-        <TlsFields
-          value={values.tls}
-          required={tlsRequired(values)}
-          groups={nodeTlsGroups(values)}
-          errors={invalid.tls ? nodeTlsErrors(values) : undefined}
-          onChange={(tls) => onChange({ tls })}
-        />
-      </div>
-    )
-  }
-
-  if (tab === 'multiplex') {
-    const mux = values.multiplex
-    return (
-      <div className="@container">
-        <MultiplexFields value={mux} errors={invalid.multiplex ? multiplexErrors(mux) : undefined}
-          onChange={(next) => onChange({ multiplex: next })} />
-      </div>
-    )
-  }
-  if (tab === 'dial') {
-    const dial = values.dial
-    return (
-      <DialFields {...dialChoices(profile, editing)} value={dial} errors={invalid.dial ? dialErrors(dial) : undefined}
-        onChange={(next) => onChange({ dial: next })} />
-    )
-  }
-
   const hysteria2 = type === 'hysteria2'
   const tuic = type === 'tuic'
   const anytls = type === 'anytls'
@@ -148,23 +79,15 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
       onChange={(next) => onChange({ udp_over_tcp: next })} />
   )
   const option = (key: string, choices?: Record<string, string>) => {
-    const field = fields[key]
-    if (!field.show(values)) return null
-    const numeric = field.duration || ['server_port', 'alter_id', 'min_idle_session', 'insecure_concurrency'].includes(key)
     const fieldWidth = key === 'network' && quic ? quicWidth
       : key === 'network' && (vmess || vless) ? connectionWidth : widths[key] ?? width
     return (
-      <OptionField id={`node-${key}`} label={field.option} width={fieldWidth}
-        choices={choices ?? (field.choices && Object.fromEntries(field.choices))}
-        value={nodeInput(values, field)}
-        inputType={numeric ? 'number' : undefined} unit={field.unit} itemLabel="请求头"
-        invalid={key in invalid || !!httpConflicts[key] || ((key === 'security' || key === 'snell_version') && !nodeInput(values, field))}
-        error={key === 'tag' ? invalid.tag : key === 'uuid' && tuic ? '请填写有效的 UUID' : httpConflicts[key] ?? messages[key]}
-        onChange={(next) => onChange(nodePatch(values, field, next))} />
+      <NodeOption {...props} name={key} width={fieldWidth} choices={choices} itemLabel="请求头"
+        conflict={httpConflicts[key]} message={key === 'uuid' && tuic ? '请填写有效的 UUID' : messages[key]} />
     )
   }
 
-  const password = fields.password.show(values) && <NodeSecret {...props} name="password" title="password" width={width} />
+  const password = option('password')
   return (
     <div className={cn('grid grid-cols-1 items-start gap-4 md:gap-6',
       http ? 'min-[560px]:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)]'
@@ -172,7 +95,7 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
         : 'min-[560px]:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]')}>
       <div className={cn('flex min-w-0 flex-col', naive ? 'gap-4' : 'gap-5')}>
         <FieldSection title="基本信息" action={<SingBoxDocs page={`outbound/${type}`} />}>
-          {option('type', protocols)}
+          {option('type')}
           {option('tag')}
           {usesRealm(values) ? (
             <div className="flex items-center justify-between gap-3 py-3">
@@ -182,18 +105,18 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
           ) : (
             <>
               {option('server')}
-              {!hopping(values) && option('server_port')}
+              {option('server_port')}
             </>
           )}
-          {(vmess || vless || tuic) && option('uuid')}
-          {shadowsocks && option('method', methods)}
-          {socks && option('socks_version')}
-          {(naive || http || socks) && option('username')}
+          {option('uuid')}
+          {option('method')}
+          {option('socks_version')}
+          {option('username')}
           {snell ? (
             <>
               {option('snell_version')}
-              <NodeSecret {...props} name="psk" title="psk" width={width} />
-              <NodeSecret {...props} name="userkey" title="userkey" width={width} />
+              {option('psk')}
+              {option('userkey')}
             </>
           ) : !ssh && password}
           {hysteria2 && (
@@ -229,21 +152,21 @@ export function ProxyNodeFields({ tab, profile, editing, ...props }: NodeFieldPr
           )}
           {shadowsocks && (
             <>
-              {option('plugin', plugins)}
-              {!!values.plugin && option('plugin_opts')}
+              {option('plugin')}
+              {option('plugin_opts')}
             </>
           )}
           {vmess && (
             <>
-              {option('security', security)}
+              {option('security')}
               {option('alter_id')}
               {option('global_padding')}
               {option('authenticated_length')}
             </>
           )}
-          {vless && option('flow', flows)}
-          {option('network', networks)}
-          {snell && option('reuse')}
+          {option('flow')}
+          {option('network')}
+          {option('reuse')}
           {anytls && (
             <>
               {option('idle_session_check_interval')}

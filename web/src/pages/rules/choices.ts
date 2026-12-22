@@ -29,7 +29,7 @@ export function outboundChoices(profile: Profile, state?: GroupState, allowEmpty
   }
   // Subscription references use the final tag, including the configured prefix.
   for (const source of Object.values(state?.nodes ?? {}))
-    for (const { tag } of source) nodes.items.push([tag, tag])
+    for (const { tag, hidden } of source) if (!hidden) nodes.items.push([tag, tag])
   return [builtin, nodes, groups].filter(group => group.items.length)
 }
 

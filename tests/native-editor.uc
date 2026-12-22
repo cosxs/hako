@@ -193,4 +193,11 @@ if (prefs.logs.retention_days !== '12' || length(prefs.router.bypass_user) != 2 
 let blocked = false;
 try { change_settings(db, { main: { profile: 'other' } }); } catch (e) { blocked = true; }
 if (!blocked) die('unlisted settings accepted');
+change_settings(db, { latency: { url: 'https://example.org/check' } });
+for (let url in [ 'http://example.org', 'https://', 'https:///bad', 'https://a b' ]) {
+  blocked = false;
+  try { change_settings(db, { latency: { url } }); } catch (e) { blocked = true; }
+  if (!blocked) die('invalid latency URL accepted');
+}
+change_settings(db, { latency: { url: '' } });
 print('ok   native snapshots, settings, metadata, nested rules, restore, tags and conflicts\n');

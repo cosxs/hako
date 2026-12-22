@@ -383,6 +383,8 @@ function request_delay(api, name, group) {
   const uci = cursor();
   const url = uci.get('hako', 'latency', 'url');
   const timeout = min(duration_ms(uci.get('hako', 'latency', 'timeout')) || DELAY_TIMEOUT, DELAY_TIMEOUT_MAX);
+  if (!group && url && !match(url, /^https:\/\//))
+    return { status: 400, data: { message: '测速地址必须使用 HTTPS' } };
   let query = `timeout=${timeout}`;
   if (url)
     query += `&url=${escape_path(url)}`;
@@ -528,7 +530,7 @@ const methods = {
       if (resp?.status != 200)
         return { available: false, reason: 'unreachable' };
 
-      const names = [], groups = {}, delays = {};
+      const names = [], groups = {}, delays = {}, measuredAt = {};
 
       for (let name, proxy in resp.data?.proxies ?? {}) {
         // GLOBAL is added by the clash API itself
@@ -536,18 +538,20 @@ const methods = {
           continue;
 
         const history = proxy.history ?? [];
-        const delay = length(history) ? history[length(history) - 1].delay : 0;
+        const latest = history[length(history) - 1];
 
         push(names, name);
 
-        if (delay > 0)
-          delays[name] = delay;
+        if (latest?.delay > 0) {
+          delays[name] = latest.delay;
+          if (latest.time) measuredAt[name] = latest.time;
+        }
 
         if (type(proxy.all) == 'array')
           groups[name] = { type: lc(proxy.type), now: proxy.now, all: proxy.all };
       }
 
-      return { available: true, names: names, groups: groups, delays: delays };
+      return { available: true, names: names, groups: groups, delays: delays, measuredAt: measuredAt };
     }
   },
 
@@ -789,13 +793,18 @@ const methods = {
   },
 
   group_state: {
-    call: function() {
+    args: { draft: 'draft' },
+    call: function(req) {
+      const draft = req.args?.draft;
+      if (draft != null && (type(draft) != 'string' || length(draft) > 1048576))
+        return { error: '策略组草稿无效' };
       const temp = make_temp();
       if (!temp)
         return { error: '无法读取策略组' };
       const name = current_profile();
-      const ok = profile_exists(name) &&
-        system(`HAKO_GROUP_REPORT=${temp}/report ${generate_command(name)} >/dev/null 2>/dev/null`) == 0;
+      const preview = draft != null ? `HAKO_GROUP_DRAFT=${temp}/draft ` : '';
+      const ok = profile_exists(name) && (draft == null || writefile(temp + '/draft', draft) == length(draft)) &&
+        system(`${preview}HAKO_GROUP_REPORT=${temp}/report ${generate_command(name)} >/dev/null 2>/dev/null`) == 0;
       const result = ok ? load_json(`${temp}/report`) : null;
       remove_temp(temp);
       return result ?? { error: '无法读取策略组' };

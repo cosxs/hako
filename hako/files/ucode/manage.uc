@@ -103,7 +103,8 @@ function install() {
     if (active) system(`${init} reload >/dev/null 2>&1`);
     die('' + e);
   }
-  return { result: true, name, reloaded: applied, changed: length(keys(originals)) > 0 };
+  const changed = action == 'update' ? exists(originals, subscription_file(name, id)) : length(keys(originals)) > 0;
+  return { result: true, name, reloaded: applied, changed };
 }
 
 function main() {
@@ -257,7 +258,6 @@ function main() {
       if (action != 'update' && stat(target) && s.policy_path == old?.policy_path && s.user_agent == old?.user_agent) continue;
       outputs[target] = fetch(s.policy_path, s.user_agent, s.id);
       uci.set('hako', s['.name'], 'last_update', '' + time());
-      uci.delete('hako', s['.name'], 'last_error');
       updated = true;
     }
     if (action == 'update' && !updated) die('策略组没有启用订阅');

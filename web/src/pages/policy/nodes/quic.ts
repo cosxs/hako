@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 import type { OptionErrors } from '@/lib/client-fields'
-import { nestedFields, nodeInput, type NodeField, type NodeValues } from '@/lib/node-draft'
+import { nestedFields, nodeInput, type NodeField, type NodeValues } from '@/pages/policy/nodes/draft'
 
 export const QUIC_NODES = ['hysteria2', 'tuic']
 const hy2 = (v: NodeValues) => v.type === 'hysteria2'

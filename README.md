@@ -89,7 +89,7 @@ make package/luci-app-hako/compile
 
 `tests/run.sh` 不带参数时先在临时 UCI 目录里验证原生编辑事务、冲突检测和引用更新，再用 `tests/cases` 下的旧 UCI 样例在临时目录迁移到原生 JSON，运行 `generate.uc`，与各用例的预期结果比对，并用 `sing-box check` 检查生成的配置。在装有 Hako 依赖的设备上，或装有 ucode（含 uci 模块）和 sing-box 的 Linux 上，于仓库根目录运行 `tests/run.sh` 即可；命令路径可用 `UCODE`、`SING_BOX` 环境变量指定。修改生成逻辑后，用 `tests/run.sh --update` 重新生成预期结果，再核对差异。
 
-在 OpenWrt 测试机执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名。`sh tests/router-firewall.sh`，可单独检查 TUN 的本机流量、DNS 开关、接口和 MAC 范围及绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
+在 OpenWrt 测试机执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名、更新版本、成员筛选和定时间隔。`sh tests/router-firewall.sh`，可单独检查 TUN 的本机流量、DNS 开关、接口和 MAC 范围及绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
 
 ## License
 

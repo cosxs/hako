@@ -1,17 +1,13 @@
-import { FieldSection, OptionField } from '@/components/fields'
+import { FieldSection } from '@/components/fields'
 import { Textarea } from '@/components/ui/textarea'
-import { list, text } from '@/lib/config'
-import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
+import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
 
 const grid = 'grid min-w-0 grid-cols-1 items-start gap-5 md:grid-cols-2'
 const width = 'w-full @min-[23rem]:w-[calc(100%-12rem)]'
 
 export function SshFields({ advanced, ...props }: NodeFieldProps & { advanced: boolean }) {
-  const { values, onChange, invalid } = props
-  const option = (key: string, itemLabel?: string) => (
-    <OptionField id={`node-${key}`} label={key} value={itemLabel ? list(values[key]) : text(values[key])} invalid={key in invalid}
-      width={width} itemLabel={itemLabel} onChange={(next) => onChange({ [key]: Array.isArray(next) ? next : String(next) })} />
-  )
+  const { values, onChange } = props
+  const option = (key: string, itemLabel?: string) => <NodeOption {...props} name={key} width={width} itemLabel={itemLabel} />
   if (advanced) return (
     <div className={grid}>
       <FieldSection title="主机验证">
@@ -38,7 +34,7 @@ export function SshFields({ advanced, ...props }: NodeFieldProps & { advanced: b
       </FieldSection>
       <FieldSection title="私钥文件与口令">
         {option('private_key_path')}
-        <NodeSecret {...props} name="private_key_passphrase" title="private_key_passphrase" width={width} />
+        {option('private_key_passphrase')}
       </FieldSection>
     </div>
   )

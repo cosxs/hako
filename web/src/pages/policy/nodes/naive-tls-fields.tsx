@@ -1,7 +1,7 @@
 import { FieldSection, OptionField } from '@/components/fields'
 import { TlsEnabled } from '@/components/tls/basic'
 import { isObject, type ClientOptions } from '@/lib/client-fields'
-import type { NodeFieldProps } from '@/pages/policy/node-controls'
+import type { NodeFieldProps } from '@/pages/policy/nodes/controls'
 
 const width = 'w-full @min-[21rem]:w-[calc(100%-9.5rem)]'
 

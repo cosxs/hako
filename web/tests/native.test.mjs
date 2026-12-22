@@ -35,9 +35,10 @@ const matches = await import('@/lib/rule-matches')
 const actions = await import('@/lib/route-actions')
 const sets = await import('@/pages/rules/rule-sets/config')
 const conditions = await import('@/lib/conditions')
-const groups = await import('@/lib/group-fields')
-const nodes = await import('@/lib/node-fields')
-const { nodeInput, nodePatch } = await import('@/lib/node-draft')
+const groups = await import('@/pages/policy/groups/config')
+const nodeFields = await import('@/pages/policy/nodes/fields')
+const nodes = await import('@/pages/policy/nodes/config')
+const { nodeInput, nodePatch } = await import('@/pages/policy/nodes/draft')
 const device = await import('@/lib/takeover')
 const fixture = JSON.parse(readFileSync(new URL('../../tests/cases/node-options/expected.json', import.meta.url)))
 const testNodes = fixture.outbounds.filter(v => Object.hasOwn(policy.NODE_PROTOCOLS, v.type))
@@ -94,7 +95,7 @@ test('native node options keep nested values, flags and numeric types separate',
   })
   const draft = nodes.nodeValues(node)
   assert.equal(draft.packet_encoding, 'disabled')
-  const path = nodes.NODE_FIELDS.find(field => field.key === 'transport_path')
+  const path = nodeFields.NODE_FIELDS.find(field => field.key === 'transport_path')
   assert.equal(nodeInput(draft, path), '/original')
   Object.assign(draft, nodePatch(draft, path, '/new'))
   draft.tls = { ...draft.tls, server_name: 'new.example' }
@@ -203,15 +204,15 @@ test('HTTP client saves remove empty TLS objects and keep populated ones intact'
 test('mandatory TLS follows node protocol and HTTP version, leaving optional TLS editable', () => {
   for (const type of ['tuic', 'hysteria2', 'anytls', 'naive']) {
     const draft = nodes.nodeValues(null, type)
-    assert.equal(nodes.tlsRequired(draft), true)
+    assert.equal(nodeFields.tlsRequired(draft), true)
     assert.equal(nodes.nodeOptions(draft).tls.enabled, true)
   }
   const draft = nodes.nodeValues(null, 'http')
   for (const [version, noFallback, required] of [['1', false, false], ['3', false, true], ['2', true, true], ['2', false, false]]) {
     Object.assign(draft, { version, disable_version_fallback: noFallback })
-    assert.equal(nodes.tlsRequired(draft), required)
+    assert.equal(nodeFields.tlsRequired(draft), required)
     assert.equal(nodes.nodeOptions(draft).tls?.enabled === true, required)
-    assert.equal(nodes.nodeTlsGroups(draft)?.reality === false, version === '3')
+    assert.equal(nodeFields.nodeTlsGroups(draft)?.reality === false, version === '3')
   }
   assert.deepEqual(draft.tls, {})
 })
@@ -534,7 +535,7 @@ test('route and group choices keep the exact stored outbound tag', () => {
     assert.deepEqual(choices.outboundChoices(profile)[0].items, [[tag, tag]])
     assert.equal(rules.routeActionTarget(item('route_rule', 'direct-rule', { outbound: tag })), tag)
     const draft = { ...groups.groupFields(null, 'Test'), outbounds: [tag] }
-    assert.equal(groups.defaultChoices(profile, undefined, null, draft)[tag], tag)
+    assert.equal(groups.defaultChoices(draft.outbounds)[tag], tag)
   }
 })
 
@@ -1045,4 +1046,88 @@ test('failed writes release the queue and never leak operations into a later sav
   }
   const [op] = await submitted(write)
   assert.deepEqual(op.value, { level: 'info' })
+})
+
+test('turning off TLS or multiplex preserves previously configured fields', async () => {
+  const tls = { enabled: true, server_name: 'node.example', alpn: ['h2'], future: true }
+  const vless = item('outbound', 'vless', { tag: 'V', type: 'vless', tls })
+  const draft = nodes.nodeValues(vless)
+  draft.tls.enabled = false
+  const [change] = await submitted(() => nodes.saveNode(source(vless), vless, false, draft))
+  assert.deepEqual(change.value.tls, { ...tls, enabled: false })
+  assert.deepEqual(change.unset, [])
+  const multiplex = { enabled: true, protocol: 'smux', max_connections: 3 }
+  const ss = item('outbound', 'ss', { tag: 'S', type: 'shadowsocks', multiplex })
+  const ssDraft = nodes.nodeValues(ss)
+  ssDraft.udp_over_tcp.enabled = true
+  const [uot] = await submitted(() => nodes.saveNode(source(ss), ss, false, ssDraft))
+  assert.deepEqual(uot.value.multiplex, { ...multiplex, enabled: false })
+  assert.deepEqual(uot.unset, [])
+  assert.equal(nodes.nodeOptions(nodes.nodeValues(null)).multiplex, undefined)
+  const switched = nodes.switchProtocol(draft, 'socks', '')
+  const [op] = await submitted(() => nodes.saveNode(source(vless), vless, false, switched))
+  assert.ok(op.unset.includes('tls'))
+})
+
+test('only the none method permits an empty Shadowsocks password', () => {
+  const ss = nodes.nodeValues(null, 'shadowsocks')
+  ss.method = 'none'
+  assert.equal(nodes.nodeErrors(ss, []).password, undefined)
+  ss.method = 'aes-128-gcm'
+  assert.ok(nodes.nodeErrors(ss, []).password)
+})
+
+test('node and group labels reserve the final names of filtered subscription nodes', async () => {
+  const { copyName, subscriptionTags } = await import('@/lib/outbounds')
+  const provider = item('outbound', 'sub', { type: 'selector', tag: 'Trip', default: 'A · HK01' }, {
+    policy_path: 'https://example.invalid/list', user_agent: 'example', external_policy_name_prefix: 'A',
+  })
+  const profile = source(provider)
+  const state = { nodes: { sub: [{ name: 'HK01', tag: 'A · HK01' }, { name: 'SG', tag: 'A · SG' }],
+    other: [{ name: 'Trip 副本', tag: 'Trip 副本' }] }, members: { sub: ['A · HK01'] } }
+  const reserved = subscriptionTags(state)
+  const name = copyName(profile, 'Trip', reserved)
+  assert.equal(name, 'Trip 副本 2')
+  const copy = groups.groupFields(provider, name)
+  const local = ['Trip']
+  assert.match(groups.prefixError(copy, state.nodes.sub, local, reserved), /A · HK01/)
+  assert.equal(groups.prefixError(copy, state.nodes.sub, local, subscriptionTags(state, provider.id)), undefined)
+  const changed = groups.prefixChange(copy, 'B', state.nodes.sub)
+  assert.equal(changed.default, 'B · HK01')
+  assert.equal(groups.prefixError(changed, state.nodes.sub, local, reserved), undefined)
+  const [op] = await submitted(() => groups.saveGroup(profile, provider, true, changed))
+  assert.equal(op.value.default, 'B · HK01')
+  assert.equal(op.extra.external_policy_name_prefix, 'B')
+  const tag = 'A · SG'
+  assert.match(groups.groupErrors({ ...copy, tag }, local, reserved).tag, /订阅节点/)
+  assert.match(nodes.nodeErrors({ ...nodes.nodeValues(null), tag }, local, reserved).tag, /订阅节点/)
+  const request = groups.memberDraft(changed, provider)
+  assert.equal(request.source, 'sub')
+  assert.equal('policy_path' in request || 'user_agent' in request, false)
+  assert.equal(groups.memberDraft({ ...changed, policy_path: '' }, provider).source, '')
+})
+
+test('subscription intervals allow manual mode and fractions of an hour, URLTest keeps HTTP', async () => {
+  const value = { ...groups.groupFields(null, 'T'), type: 'urltest', url: 'http://example.org/check',
+    policy_path: 'https://example.org/list', update_interval: '0.5' }
+  assert.deepEqual(groups.groupErrors(value, []), {})
+  const [op] = await submitted(() => groups.saveGroup(source(), null, false, value))
+  assert.equal(op.extra.update_interval, '1800s')
+  assert.equal(groups.groupErrors({ ...value, update_interval: '0' }, []).update_interval, undefined)
+  assert.ok(groups.groupErrors({ ...value, update_interval: '0.01' }, []).update_interval)
+})
+
+test('manual latency survives stale polls and out-of-order tests until a new measurement', async () => {
+  const { latestDelay, recordTest } = await import('@/pages/policy/runtime/measurements')
+  const history = { available: true, names: ['A'], groups: { G: { now: 'A' } }, delays: { A: 43 }, measuredAt: { A: 'old' } }
+  const timeout = recordTest(new Map(), history, ['A'], {}, 2)
+  assert.equal(latestDelay(history, timeout, 'A'), 0)
+  assert.equal(latestDelay(history, timeout, 'G'), 0)
+  const late = recordTest(timeout, history, ['A'], { A: 99 }, 1)
+  assert.equal(latestDelay(history, late, 'A'), 0)
+  assert.equal(latestDelay({ ...history, measuredAt: { A: 'new' } }, late, 'A'), 43)
+  const success = recordTest(late, history, ['A'], { A: 82 }, 3)
+  assert.equal(latestDelay(history, success, 'A'), 82)
+  assert.equal(latestDelay({ ...history, delays: { A: 64 } }, success, 'A'), 64)
+  assert.equal(latestDelay({ ...history, groups: { G: { now: 'G' } } }, success, 'G'), null)
 })

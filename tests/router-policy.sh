@@ -69,3 +69,60 @@ sed -i '/external_policy_name_prefix/d' "$tmp/hako"
 save_node node_1 Local
 reject_duplicate node_2 Osaka
 echo 'ok   node subscription tags'
+
+# Exercise the normal download/commit path without contacting a provider.
+cat > "$tmp/bin/uclient-fetch" <<'END'
+#!/bin/sh
+while [ "$#" -gt 1 ] && [ "$1" != '-O' ]; do shift; done
+test "$1" = '-O' || exit 1
+cp "$HAKO_CONFDIR/response.json" "$2"
+END
+chmod +x "$tmp/bin/uclient-fetch"
+update() {
+  work=$(mktemp -d "$tmp/update.XXXXXX")
+  ucode "$HAKO_APP/ucode/manage.uc" update default provider "$work" > "$tmp/result"
+}
+cp "$cache" "$tmp/response.json"
+rev=$(ucode "$root/tests/snapshot.uc" default)
+update
+grep -q '"changed": *false' "$tmp/result"
+grep -q 'option last_update' "$tmp/hako"
+test "$(ucode "$root/tests/snapshot.uc" default)" = "$rev"
+
+work=$(mktemp -d "$tmp/disable.XXXXXX")
+printf '{"revision":"%s","ops":[{"action":"set","kind":"outbound","id":"node_1","extra":{"enabled":false}}]}' "$rev" > "$work/request"
+ucode "$HAKO_APP/ucode/manage.uc" native default profile "$work" > "$tmp/result"
+test "$(ucode "$root/tests/snapshot.uc" default)" != "$rev"
+sed -i 's/Osaka/Local/' "$tmp/response.json"
+cp "$cache" "$tmp/before.json"
+if update; then echo 'accepted disabled node name' >&2; exit 1; fi
+grep -q 'Provider.*Local.*重名' "$tmp/result"
+cmp "$cache" "$tmp/before.json"
+sed -i 's/Local/Osaka2/' "$tmp/response.json"
+update
+grep -q '"changed": *true' "$tmp/result"
+cmp "$cache" "$tmp/response.json"
+echo 'ok   subscription revisions and disabled tags'
+
+export HAKO_GROUP_REPORT="$tmp/report" HAKO_GROUP_DRAFT="$tmp/draft"
+echo '{"source":"provider","external_policy_name_prefix":"B","policy_regex_filter":"Osaka[[:digit:]]+"}' > "$tmp/draft"
+ucode "$HAKO_APP/ucode/generate.uc" > "$tmp/runtime"
+grep -q '"choices": *\[ *"B · Osaka2" *\]' "$tmp/report"
+! grep -q 'B · Osaka2' "$tmp/runtime"
+echo '{"source":"provider","policy_regex_filter":"^(?:Tokyo|Osaka)"}' > "$tmp/draft"
+ucode "$HAKO_APP/ucode/generate.uc" > "$tmp/runtime"
+grep -q '正则表达式无效' "$tmp/report"
+unset HAKO_GROUP_REPORT HAKO_GROUP_DRAFT
+echo 'ok   default choices use the generator filter'
+
+# Only a due, enabled subscription should be selected.
+now=$(date +%s)
+for entry in 'half 1800s 1801' 'later 30m 1700' 'manual 0 7200' 'mixed 1h30m 5401'; do
+  set -- $entry
+  printf "\nconfig extension 'test_%s'\n option owner 'default'\n option id '%s'\n option policy_path 'https://example.invalid'\n option last_update '%s'\n option update_interval '%s'\n" "$1" "$1" "$((now - $3))" "$2" >> "$tmp/hako"
+done
+test "$(ucode "$HAKO_APP/ucode/due.uc" "$tmp")" = "update default half
+update default mixed"
+touch "$tmp/failed.update.default.half"
+test "$(ucode "$HAKO_APP/ucode/due.uc" "$tmp")" = "update default mixed"
+echo 'ok   subscription intervals and failed update cooldown'

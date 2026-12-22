@@ -1,6 +1,12 @@
 import { Badge } from '@/components/reui/badge'
 import { Spinner } from '@/components/ui/spinner'
 
+function tone(delay: number) {
+  if (delay < 300) return { badge: 'success-light', text: 'text-success-foreground dark:text-success' } as const
+  if (delay <= 1000) return { badge: 'warning-light', text: 'text-warning-foreground dark:text-warning' } as const
+  return { badge: 'destructive-light', text: 'text-destructive-foreground dark:text-destructive' } as const
+}
+
 // a delay as the design system shows it: fast under 300 ms, slow up to
 // 1000 ms, a timeout as 0, a dash when never measured
 export function LatencyBadge({ delay, testing }: { delay: number | null; testing?: boolean }) {
@@ -26,9 +32,8 @@ export function LatencyBadge({ delay, testing }: { delay: number | null; testing
       </Badge>
     )
 
-  const variant = delay < 300 ? 'success-light' : delay <= 1000 ? 'warning-light' : 'destructive-light'
   return (
-    <Badge variant={variant} size="sm" className="font-mono tabular-nums">
+    <Badge variant={tone(delay).badge} size="sm" className="font-mono tabular-nums">
       {delay} ms
     </Badge>
   )
@@ -46,11 +51,5 @@ export function LatencyText({ delay, testing }: { delay: number | null; testing?
   if (delay == null) return <span className="text-muted-foreground">点击测试</span>
   if (delay === 0) return <span className="font-medium text-destructive-foreground dark:text-destructive">超时</span>
 
-  const tone =
-    delay < 300
-      ? 'text-success-foreground dark:text-success'
-      : delay <= 1000
-        ? 'text-warning-foreground dark:text-warning'
-        : 'text-destructive-foreground dark:text-destructive'
-  return <span className={`font-mono font-medium tabular-nums ${tone}`}>{delay} ms</span>
+  return <span className={`font-mono font-medium tabular-nums ${tone(delay).text}`}>{delay} ms</span>
 }

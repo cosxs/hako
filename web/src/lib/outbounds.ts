@@ -1,4 +1,5 @@
 import { list } from '@/lib/config'
+import type { GroupState } from '@/lib/groups'
 import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
 import { routeMatches } from '@/lib/rule-matches'
 
@@ -58,6 +59,20 @@ export function outboundUsers(profile: Profile, section: OutboundItem) {
     }
   }
   return { groups, blockers }
+}
+
+// Subscriptions own final tags even for nodes excluded by their filter.
+export function subscriptionTags(state?: GroupState, except?: string) {
+  const tags = new Set<string>()
+  for (const [id, nodes] of Object.entries(state?.nodes ?? {}))
+    if (id !== except) for (const node of nodes) tags.add(node.tag)
+  return tags
+}
+
+export function tagError(tag: string, taken: string[], subscribed?: ReadonlySet<string>) {
+  if (tag === 'GLOBAL') return 'GLOBAL 是保留标签'
+  if (taken.includes(tag)) return '该标签已被节点或策略组使用'
+  if (subscribed?.has(tag)) return '该标签已被订阅节点使用，请更换标签'
 }
 
 // a name not taken by any outbound, for a copy

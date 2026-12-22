@@ -35,6 +35,9 @@ function change_settings(uci, changes) {
       if (!(key in UCI_KEYS[id]) || !(type(value) in [ 'string', 'array' ])) die('无效的设置项');
       for (let v in array(value))
         if (type(v) != 'string' || match(v, /[\r\n]/)) die('无效的设置值');
+      if (id == 'latency' && key == 'url' && (type(value) != 'string' ||
+          (length(value) && !match(value, /^https:\/\/[^[:space:]\/?#]+[^[:space:]]*$/))))
+        die('测速地址必须使用 HTTPS');
       if (!length(value)) uci.delete('hako', id, key);
       else if (!uci.set('hako', id, key, value)) die('无法保存设备设置');
     }
@@ -63,7 +66,14 @@ function item_view(item) {
 
 function snapshot(name, source, local) {
   const items = map([ ...source, ...filter(local, (i) => i.kind in DEVICE) ], item_view);
-  return { name, items, revision: fingerprint(sprintf('%J', [ name, items ])) };
+  // The last successful check is display state, not part of an edit.
+  const editable = map(items, (item) => {
+    if (item.extra.last_update == null) return item;
+    const extra = { ...item.extra };
+    delete extra.last_update;
+    return { ...item, extra };
+  });
+  return { name, items, revision: fingerprint(sprintf('%J', [ name, editable ])) };
 }
 
 function inbound_snapshot(name, local) {
@@ -127,7 +137,7 @@ function patch_extra(item, changes) {
   const group = item.kind == 'outbound' && item.value.type in GROUPS;
   for (let key, v in changes) {
     if (!(key in extension_keys(item.kind)) ||
-        !(key == 'enabled' || (group && !(key in [ 'builtin', 'last_error', 'last_update' ]))))
+        !(key == 'enabled' || (group && !(key in [ 'builtin', 'last_update' ]))))
       die('无效的扩展字段');
     if (key in [ 'enabled', 'hidden', 'include_all_proxies' ]) {
       if (type(v) != 'bool') die('开关值必须为布尔值');
@@ -446,10 +456,7 @@ function change_profile(uci, name, doc, site, data) {
     check_value(kind, next, old?.value);
     if (kind == 'outbound' && next.value.type in GROUPS) {
       if (next.extra.policy_path) push(subscriptions, id);
-      else {
-        delete next.extra.last_update;
-        delete next.extra.last_error;
-      }
+      else delete next.extra.last_update;
     }
     if (old) items[at] = next;
     else if (kind == 'route_rule') {

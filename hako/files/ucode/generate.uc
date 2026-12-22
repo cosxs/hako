@@ -76,11 +76,14 @@ function group_issue(message) {
 const subNodes = [];
 const external = {};
 const sourceNodes = {};
+const hasMembers = {};
 const taken = {};
-for (let node in [ ...(config.outbounds ?? []), ...(config.endpoints ?? []) ]) {
-  if (!node.tag) continue;
-  if (taken[node.tag]) group_issue('重复的出站标签：' + node.tag);
-  taken[node.tag] = true;
+// Disabled nodes still own their tags but are never expanded as members.
+const localTags = map(filter(profileItems, (i) => i.kind == 'outbound'), (i) => i.value.tag);
+for (let name in [ ...localTags, ...map(config.endpoints ?? [], (e) => e.tag) ]) {
+  if (!name) continue;
+  if (taken[name]) group_issue('重复的出站标签：' + name);
+  taken[name] = true;
 }
 
 for (let group in groups) {
@@ -127,8 +130,9 @@ for (let group in groups) {
     else
       delete n.node.detour;
   }
-  sourceNodes[id] = filter(nodes, (n) => n.type != 'shadowtls');
-  if (!length(sourceNodes[id])) {
+  sourceNodes[id] = nodes;
+  hasMembers[id] = length(filter(nodes, (n) => n.type != 'shadowtls')) > 0;
+  if (!hasMembers[id]) {
     const message = tag(group) + ' 的订阅没有可用节点';
     if (staged && !readfile(staged + '/' + id + '.json') && !sub)
       warn(message + '\n');
@@ -139,7 +143,7 @@ for (let group in groups) {
 
 // A migrated, never downloaded source has no usable outbound yet. Keep it
 // editable in the source, but do not create a bogus empty group on startup.
-groups = filter(groups, (g) => !g.extra.policy_path || length(sourceNodes[g.id]) ||
+groups = filter(groups, (g) => !g.extra.policy_path || hasMembers[g.id] ||
   length(array(g.value.outbounds)) || length(array(g.extra.include_other_group)) || bool(g.extra.include_all_proxies));
 
 
@@ -211,12 +215,13 @@ function group_members(group) {
       pattern = regexp(group.extra.policy_regex_filter, 'i');
     }
     catch (e) {
-      group_issue(`${tag(group)} 的 policy_regex_filter 正则表达式无效`);
+      if (id == '@draft') group.filter_error = '正则表达式无效';
+      else group_issue(`${tag(group)} 的 policy_regex_filter 正则表达式无效`);
       pattern = false;
     }
   }
-  function add(name, dynamic) {
-    if (seen[name] || (dynamic && (pattern === false || (pattern && !match(external[name]?.original ?? name, pattern)))))
+  function add(name, dynamic, original) {
+    if (seen[name] || (dynamic && (pattern === false || (pattern && !match(original ?? external[name]?.original ?? name, pattern)))))
       return;
     seen[name] = true;
     push(members, name);
@@ -255,7 +260,7 @@ function group_members(group) {
       if (!(proxy.value.type in [ 'direct', 'shadowtls' ]))
         add(tag(proxy), true);
   for (let n in sourceNodes[id] ?? [])
-    add(n.tag, true);
+    if (n.type != 'shadowtls') add(n.tag, true, n.original);
   if (global_group(group)) {
     for (let proxy in proxies)
       if (proxy.value.type == 'direct')
@@ -264,7 +269,7 @@ function group_members(group) {
       add(tag(other), false);
   }
 
-  if (!length(members))
+  if (!length(members) && id != '@draft')
     group_issue(`策略组「${tag(group)}」没有可用成员，请检查来源和筛选条件`);
   expanded[id] = members;
   return members;
@@ -287,10 +292,22 @@ for (let item in items) {
   push(outbounds, node);
 }
 
-if (report) {
+// A selector draft reads only the existing cache. It never fetches a URL
+// or participates in the generated config or other groups' expansion.
+const draftFile = getenv('HAKO_GROUP_DRAFT');
+if (report && draftFile) {
+  const draft = json(readfile(draftFile));
+  const group = { id: '@draft', value: { outbounds: draft.outbounds }, extra: draft };
+  const prefix = subscription_prefix(draft);
+  sourceNodes[group.id] = map(sourceNodes[draft.source] ?? [], (n) =>
+    ({ type: n.type, original: n.original, tag: subscription_node(prefix, n.original) }));
+  const choices = group_members(group);
+  writefile(report, sprintf('%J', { choices, filter_error: group.filter_error }));
+} else if (report) {
   const nodes = {};
   for (let id, entries in sourceNodes)
-    nodes[id] = map(entries, (n) => ({ tag: n.tag, name: n.original }));
+    nodes[id] = map(entries, (n) => n.type == 'shadowtls'
+      ? { tag: n.tag, name: n.original, hidden: true } : { tag: n.tag, name: n.original });
   writefile(report, sprintf('%J', { members: expanded, nodes: nodes, issues: issues }));
 }
 

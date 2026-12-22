@@ -1,6 +1,3 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
-
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,7 +9,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
-import { effectToast, untilApplied } from '@/lib/hako'
+import { useSave } from '@/hooks/use-save'
 import { applyEdits, deleteItem } from '@/lib/config'
 import { outboundUsers } from '@/lib/outbounds'
 import { label, type OutboundItem, type Profile } from '@/lib/policy'
@@ -30,16 +27,12 @@ export function DeleteOutboundDialog({
   kind: '策略组' | '节点'
   onOpenChange: (open: boolean) => void
 }) {
-  const queryClient = useQueryClient()
-  const mutation = useMutation({
-    mutationFn: (target: OutboundItem) => untilApplied(() => applyEdits(profile!, deleteItem(target))),
-    onSuccess: ({ effect }, target) => {
-      effectToast(`已删除 ${label(target)}`, effect)
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-      onOpenChange(false)
-    },
-    onError: (error: Error, target) => toast.error(`无法删除 ${label(target)}：${error.message}`),
-  })
+  const mutation = useSave(
+    (target: OutboundItem) => applyEdits(profile!, deleteItem(target)),
+    (target) => '已删除 ' + label(target),
+    () => onOpenChange(false),
+    { failure: '无法删除 ' + (section ? label(section) : ''), outbounds: true },
+  )
 
   const users = profile && section ? outboundUsers(profile, section) : { groups: [], blockers: [] }
   const blocked = users.blockers.length > 0

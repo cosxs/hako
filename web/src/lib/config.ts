@@ -13,7 +13,6 @@ type Extra = {
   external_policy_name_prefix?: string
   user_agent?: string
   last_update?: string
-  last_error?: string
 }
 
 export type ConfigItem<K extends string, T> = { kind: K; id: string; value: T; extra: Extra }
@@ -22,7 +21,7 @@ type Kind = keyof ConfigValues
 export type Item<K extends Kind = Kind> = ConfigItem<K, ConfigValues[K]>
 export type Source = NativeSnapshot<Item> & { name: string; mode: string }
 
-type ExtraEdit = Partial<Omit<Extra, 'builtin' | 'last_update' | 'last_error'>>
+type ExtraEdit = Partial<Omit<Extra, 'builtin' | 'last_update'>>
 type NativeEdit<K extends string, T> = { kind: K } & (
   | { action: 'add'; id: string; value: T; extra?: ExtraEdit }
   | { action: 'set'; id: string; value?: Partial<T>; unset?: (keyof T)[]; extra?: ExtraEdit }

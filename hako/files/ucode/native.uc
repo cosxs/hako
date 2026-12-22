@@ -10,7 +10,7 @@ const DEVICE_FILE = ROOT + '/sing-box.json';
 const PROFILES = ROOT + '/profiles';
 const EXTRA = [ 'policy_path', 'include_other_group',
   'include_all_proxies', 'policy_regex_filter', 'update_interval', 'user_agent',
-  'external_policy_name_prefix', 'last_update', 'last_error' ];
+  'external_policy_name_prefix', 'last_update' ];
 const GROUPS = [ 'selector', 'urltest' ];
 
 function array(v) {

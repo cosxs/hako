@@ -1,6 +1,6 @@
 import { transportErrors, transportKeys, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
-import type { NodeField, NodeValues } from '@/lib/node-draft'
-import { QUIC_NODES } from '@/lib/quic-nodes'
+import type { NodeField, NodeValues } from '@/pages/policy/nodes/draft'
+import { QUIC_NODES } from '@/pages/policy/nodes/quic'
 
 function hasHost(values: NodeValues) {
   return Array.isArray(values.headers) && values.headers.some((line) => /^\s*host\s*:/i.test(line))

@@ -1,6 +1,6 @@
 import { headerError } from '@/lib/client-fields'
 import { duration } from '@/lib/duration'
-import type { NodeField } from '@/lib/node-draft'
+import type { NodeField } from '@/pages/policy/nodes/draft'
 
 export const V2RAY_NODES = ['vmess', 'vless', 'trojan']
 

@@ -1,33 +1,24 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { groupStateQuery } from '@/lib/groups'
-import { effectToast, untilApplied } from '@/lib/hako'
-import { TABS, type NodePatch, type NodeValues, type Tab } from '@/lib/node-draft'
-import { fieldTab, NODE_FIELDS, nodeErrors, saveNode, nodeTabs, nodeValues, switchProtocol, tabDisabled } from '@/lib/node-fields'
-import { copyName } from '@/lib/outbounds'
-import { label, type OutboundItem, type Profile } from '@/lib/policy'
+import { useSave } from '@/hooks/use-save'
+import { copyName, subscriptionTags } from '@/lib/outbounds'
+import { label } from '@/lib/policy'
 import { cn } from '@/lib/utils'
-import { ProxyNodeFields } from '@/pages/policy/proxy-node-fields'
+import { nodeErrors, saveNode, nodeValues, switchProtocol } from '@/pages/policy/nodes/config'
+import { TABS, type NodePatch, type NodeValues, type Tab } from '@/pages/policy/nodes/draft'
+import { fieldTab, NODE_FIELDS, nodeTabs, tabDisabled } from '@/pages/policy/nodes/fields'
+import type { OutboundEditorProps } from '@/pages/policy/dialogs'
+import { NodeTabFields } from '@/pages/policy/nodes/tab-fields'
 
-export function NodeDialog({ profile: initialProfile, section, copy = false, onOpenChange }: {
-  profile: Profile
-  section: OutboundItem | null
-  copy?: boolean
-  onOpenChange: (open: boolean) => void
-}) {
+export function NodeDialog({ profile: initialProfile, state, section, copy, onOpenChange }: OutboundEditorProps) {
   const [profile] = useState(initialProfile)
-  const client = useQueryClient()
   const editing = copy ? null : section
   const taken = profile.outbounds.filter((other) => other.id !== editing?.id).map(label)
-  const sources = useQuery(groupStateQuery(profile.name))
-  // Use final tags, including prefixes, before any group member filtering.
-  const subscribed = useMemo(() => new Set(Object.values(sources.data?.nodes ?? {}).flatMap((nodes) => nodes.map((node) => node.tag))), [sources.data])
+  const subscribed = useMemo(() => subscriptionTags(state), [state])
   const [values, setValues] = useState(() => {
     const initial = nodeValues(section)
     if (copy && section) initial.tag = copyName(profile, label(section), subscribed)
@@ -42,18 +33,12 @@ export function NodeDialog({ profile: initialProfile, section, copy = false, onO
   const current = tabs.includes(tab) && !tabDisabled(tab, values) ? tab : 'general'
   const invalid = submitted ? nodeErrors(values, taken, subscribed) : {}
 
-  const save = useMutation({
-    mutationFn: (draft: NodeValues) => untilApplied(() => saveNode(profile, section, copy, draft)),
-    onSuccess: ({ effect }, draft) => {
-      effectToast(`${editing ? '已保存' : '已添加'} ${String(draft.tag).trim()}`, effect)
-      client.invalidateQueries({ queryKey: ['hako'] })
-      onOpenChange(false)
-    },
-    onError: (error: Error) => {
-      toast.error(`保存失败：${error.message}`)
-      sources.refetch()
-    },
-  })
+  const save = useSave(
+    (draft: NodeValues) => saveNode(profile, section, copy, draft),
+    (draft) => (editing ? '已保存 ' : '已添加 ') + draft.tag.trim(),
+    () => onOpenChange(false),
+    { outbounds: true },
+  )
 
   function change(patch: NodePatch) {
     if (patch.server_port != null) explicitPort.current = patch.server_port
@@ -79,7 +64,7 @@ export function NodeDialog({ profile: initialProfile, section, copy = false, onO
   }
 
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={(open) => !save.isPending && onOpenChange(open)}>
       <DialogContent className={cn('flex h-[min(39rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1080px,calc(100%-2rem))]',
         type === 'ssh' && 'h-[min(34rem,calc(100dvh-2rem))]',
         type === 'hysteria2' && 'h-[min(46rem,calc(100dvh-2rem))]',
@@ -99,10 +84,10 @@ export function NodeDialog({ profile: initialProfile, section, copy = false, onO
             </Tabs>
           </DialogHeader>
           <div key={current} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6">
-            <ProxyNodeFields tab={current} profile={profile} editing={editing} values={values} invalid={invalid} onChange={change} />
+            <NodeTabFields tab={current} profile={profile} editing={editing} values={values} invalid={invalid} onChange={change} />
           </div>
           <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
-            <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
+            <DialogClose render={<Button disabled={save.isPending} type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Spinner />}
               保存

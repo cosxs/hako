@@ -16,7 +16,7 @@ import { effectToast, untilApplied } from '@/lib/hako'
 import { routerOptionsQuery, saveSettings, settingsQuery, type Settings } from '@/lib/settings'
 import { SingBoxSection } from '@/pages/settings/sing-box'
 
-const URL_PATTERN = /^https?:\/\/\S+$/
+const URL_PATTERN = /^https:\/\/[^/\s?#]+\S*$/
 
 // Hako settings shared by all profiles.
 export function SettingsPage() {
@@ -111,7 +111,7 @@ function SettingsForm({ settings: { routerExcluded, ...settings } }: { settings:
     bypassUsers: z.array(z.string()),
     bypassGroups: z.array(z.string()),
     bypassServices: z.array(z.string()),
-    testUrl: z.string().refine((value) => !value.trim() || URL_PATTERN.test(value.trim())),
+    testUrl: z.string().refine((value) => !value.trim() || (URL_PATTERN.test(value.trim()) && URL.canParse(value.trim()))),
     testTimeout: z.string().refine((value) => /^(\d*|(\d+(ms|s|m))+)$/.test(value.trim())),
   })
 
@@ -167,6 +167,7 @@ function SettingsForm({ settings: { routerExcluded, ...settings } }: { settings:
             <FieldRow label="测速地址" htmlFor="settings-test-url" wide>
               <Input
                 id="settings-test-url"
+                title="测速地址必须使用 HTTPS"
                 value={field.state.value}
                 aria-invalid={invalid(field.state.meta)}
                 className="bg-background font-mono text-[13px]"

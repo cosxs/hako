@@ -2,8 +2,8 @@
 // loaded apart from the page: when the page is idle, or on opening one
 
 export const loaders = {
-  node: () => import('@/pages/policy/node-dialog'),
-  group: () => import('@/pages/policy/group-dialog'),
+  node: () => import('@/pages/policy/nodes/dialog'),
+  group: () => import('@/pages/policy/groups/dialog'),
 }
 
 // fetches them ahead, so a dialog opens at once

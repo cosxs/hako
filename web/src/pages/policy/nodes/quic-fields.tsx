@@ -1,11 +1,9 @@
-import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
+import { FieldSection, SingBoxDocs } from '@/components/fields'
 import { itemsOf } from '@/lib/config'
-import { nodeInput, nodePatch } from '@/lib/node-draft'
 import { label, type Profile } from '@/lib/policy'
-import { QUIC_NODE_FIELDS, usesRealm } from '@/lib/quic-nodes'
-import { NodeSecret, type NodeFieldProps } from '@/pages/policy/node-controls'
+import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
+import { usesRealm } from '@/pages/policy/nodes/quic'
 
-const fields = Object.fromEntries(QUIC_NODE_FIELDS.map((field) => [field.key, field]))
 export const quicWidth = 'w-full @min-[20rem]:w-[calc(100%-10.5rem)]'
 const layout = 'grid grid-cols-1 items-start gap-5 md:grid-cols-2'
 
@@ -14,22 +12,8 @@ export function QuicNodeField({ name, choices, width = quicWidth, ...props }: No
   choices?: Record<string, string>
   width?: string
 }) {
-  const { values, invalid, onChange } = props
-  const field = fields[name]
-  if (!field.show(values)) return null
-  if (field.kind === 'password') return <NodeSecret {...props} name={name} title={field.label} width={width} />
-  const input = (
-    <OptionField id={'node-' + name} label={field.label} width={width}
-      value={nodeInput(values, field)}
-      inputType={field.unit ? 'number' : undefined} unit={field.unit}
-      itemLabel={name === 'realm_stun_servers' ? 'STUN 服务器' : '端口范围'}
-      choices={choices ?? (field.choices && Object.fromEntries(field.choices))}
-      invalid={name in invalid} error={invalid[name]}
-      onChange={(next) => onChange(nodePatch(values, field, next))} />
-  )
-  return field.disabled
-    ? <fieldset className="min-w-0 disabled:opacity-50" disabled={field.disabled(values)}>{input}</fieldset>
-    : input
+  return <NodeOption {...props} name={name} width={width} choices={choices}
+    itemLabel={name === 'realm_stun_servers' ? 'STUN 服务器' : '端口范围'} />
 }
 
 export function ObfsFields(props: NodeFieldProps) {
