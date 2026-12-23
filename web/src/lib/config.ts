@@ -1,4 +1,4 @@
-import { call } from '@/lib/ubus'
+import { request, save } from '@/lib/backend'
 import type { ConfigValues, NativeObject } from '@/sing-box/config'
 
 type Extra = {
@@ -59,31 +59,22 @@ export function first<K extends Kind>(source: Pick<Source, 'items'>, kind: K): I
   return itemsOf(source, kind)[0] ?? null
 }
 
-async function read<T>(config: string) {
-  const reply = await call<T & { error?: string }>('luci.hako', 'config_read', { config })
-  if (reply.error) throw new Error(reply.error)
-  return reply
-}
-
-export async function readNative<K extends string, T>(kind: K) {
-  const reply = await read<NativeSnapshot<ConfigItem<K, T>>>(`native:${kind}`)
+export async function readNative<K extends string, T>(scope: K) {
+  const reply = await request<NativeSnapshot<ConfigItem<K, T>>>('config_read', { scope })
   if (!Array.isArray(reply.items) || !reply.revision) throw new Error('无法读取原生配置')
   return reply
 }
 
 export async function readDnsUpstreams() {
-  const { addresses } = await read<{ addresses: string[] }>('upstream-dns')
-  return addresses
+  return (await request<{ addresses: string[] }>('upstream_dns')).addresses
 }
 
 export async function readInboundUsers(id: string) {
-  const { users } = await read<{ users: string[] }>('native:inbound-users:' + id)
-  if (!Array.isArray(users)) throw new Error('无法读取入站引用')
-  return users
+  return (await request<{ users: string[] }>('config_references', { inbound_id: id })).users
 }
 
-export async function readSource(name?: string) {
-  const source = await read<Source>(name ? `native:profile:${name}` : 'native:profile')
+export async function readSource(profile?: string) {
+  const source = await request<Source>('config_read', { scope: 'profile', profile })
   if (!source.name || !source.revision || !Array.isArray(source.items)) throw new Error('无法读取当前配置')
   return source
 }
@@ -91,13 +82,13 @@ export async function readSource(name?: string) {
 type Settings = Partial<Record<'logs' | 'router' | 'latency', Record<string, string | string[]>>>
 
 export async function readSettings() {
-  const { settings } = await read<{ settings: Settings }>('settings')
-  if (!settings) throw new Error('无法读取设备设置')
-  return settings
+  const { settings, revision } = await request<{ settings: Settings; revision: string }>('config_read', { scope: 'settings' })
+  if (!settings || !revision) throw new Error('无法读取设备设置')
+  return { ...settings, revision }
 }
 
-export function writeSettings(changes: Settings) {
-  return submit('settings', '', { changes })
+export async function writeSettings(changes: Settings, revision: string) {
+  await save('config_save', { scope: 'settings', revision, changes })
 }
 
 let sequence = 0
@@ -179,21 +170,5 @@ export function applyEdits(source: Source, edits: Edit | Edit[]) {
 export async function applyNativeEdits<K extends string, T>(revision: string, ops: NativeEdit<K, T>[], name = '') {
   if (!ops.length) return
   if (!revision) throw new Error('缺少版本信息，请刷新后重新打开')
-  await submit('native', name, { ops, revision })
-}
-
-// Guard only the RPC. Every editor keeps its own draft and base revision.
-let saving = false
-
-async function submit(action: 'native' | 'settings', name: string, data: object) {
-  if (saving) throw new Error('正在保存另一项修改，请稍后重试')
-  saving = true
-  try {
-    const reply = await call<{ result: boolean; error?: string }>('luci.hako', 'config_write', {
-      action, name, data: JSON.stringify(data),
-    })
-    if (!reply.result) throw new Error(reply.error || '保存配置失败')
-  } finally {
-    saving = false
-  }
+  await save('config_save', { scope: ops[0].kind === 'inbound' ? 'inbound' : 'profile', profile: name, revision, ops })
 }

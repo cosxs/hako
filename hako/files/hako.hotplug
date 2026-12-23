@@ -1,9 +1,0 @@
-#!/bin/sh
-# Re-evaluate the selected devices after netifd changes an interface.
-
-case "$ACTION" in
-  ifup|ifupdate|ifdown) ;;
-  *) exit 0 ;;
-esac
-
-/etc/init.d/hako refresh_firewall "$INTERFACE"

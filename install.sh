@@ -16,6 +16,11 @@ case "$DISTRIB_RELEASE" in
   ;;
 esac
 
+if [ ! -e /etc/hako/state.json ] && { [ -e /etc/config/hako ] || [ -e /etc/hako/sing-box.json ]; }; then
+  echo "Unmanaged Hako data found. Back up the old installation and use a clean configuration directory." >&2
+  exit 1
+fi
+umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -32,13 +37,19 @@ if ! (cd "$tmp" && sha256sum -c -s "$TAR.sha256"); then
 fi
 tar -xzf "$tmp/$TAR" -C "$tmp"
 
-pkgs="$tmp/hako-[0-9]*.apk $tmp/luci-app-hako-[0-9]*.apk"
+set -- "$tmp"/hako-[0-9]*.apk "$tmp"/luci-app-hako-[0-9]*.apk
+[ -f "$1" ] && [ -f "$2" ] || { echo "Incomplete release" >&2; exit 1; }
 for lang in $(apk info 2> /dev/null | sed -n 's/^luci-i18n-base-//p'); do
-  pkgs="$pkgs $tmp/luci-i18n-hako-$lang-[0-9]*.apk"
+  for file in "$tmp"/luci-i18n-hako-"$lang"-[0-9]*.apk; do
+    [ ! -f "$file" ] || set -- "$@" "$file"
+  done
 done
 
 apk update
-# shellcheck disable=SC2046,SC2086
-apk add --allow-untrusted $(ls $pkgs 2> /dev/null)
-
+apk add --allow-untrusted "$@"
+/etc/init.d/rpcd reload
+/etc/init.d/hako enable
+/etc/init.d/hako running || /etc/init.d/hako start
+ubus -t 15 wait_for luci.hako
+ubus -t 12 call luci.hako config_read '{"scope":"settings"}' | jsonfilter -e '@.revision' | grep -q .
 echo "Hako installed. Open Services > Hako in LuCI and install sing-box under Settings."

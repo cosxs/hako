@@ -8,7 +8,9 @@ tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/.uci" "$tmp/lib"
 ln -s "$src" "$tmp/lib/hako"
-cp "$root/hako/files/hako.conf" "$tmp/hako"
+cp "$root/tests/cases/default/hako" "$tmp/hako"
+cp "$root/hako/files/template/sing-box.json" "$tmp/sing-box.json"
+cp "$root/hako/files/template/default.json" "$tmp/profile.json"
 cat > "$tmp/network" <<'EOF'
 config interface 'lan'
   option device 'br-lan'
@@ -21,10 +23,9 @@ config zone
   list network 'lan'
   list network 'vpn'
 EOF
-export HAKO_ROOT="$tmp/data" HAKO_TEMPLATE_DIR="$root/hako/files/template"
+export HAKO_ROOT="$tmp" HAKO_TEMPLATE_DIR="$root/hako/files/template"
 export HAKO_CONFDIR="$tmp" HAKO_SAVEDIR="$tmp/.uci" HAKO_PASSWD="$root/tests/passwd" HAKO_GROUP="$tmp/group"
 echo 'test:x:751:' > "$tmp/group"
-ucode -L "$tmp/lib/*.uc" "$src/native-migrate.uc"
 config() { uci -c "$tmp" -P "$tmp/.uci" "$@"; }
 tun() {
   ucode -e '
@@ -43,8 +44,12 @@ tun() {
 }
 render() {
   config commit hako
-  ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > "$tmp/config.json"
-  ucode -L "$tmp/lib/*.uc" "$src/firewall.uc" "$tmp/config.json" > "$tmp/rules"
+  ucode -L "$tmp/lib/*.uc" "$root/tests/render.uc" "$tmp" > "$tmp/config.json"
+  ucode -L "$tmp/lib/*.uc" -e '
+    import { candidate } from "hako.system.network";
+    const db = require("uci").cursor(getenv("HAKO_ROOT"), getenv("HAKO_SAVEDIR"));
+    print(candidate(json(require("fs").readfile(ARGV[0])), db.get_all("hako", "router")).script);
+  ' "$tmp/config.json" > "$tmp/rules"
   { echo 'add table inet hako'; echo 'delete table inet hako'; cat "$tmp/rules"; } | nft -c -f -
 }
 require_rule() { grep -Fq "$1" "$tmp/rules" || { echo "missing: $1"; exit 1; }; }
@@ -78,25 +83,12 @@ for traffic in 0 1; do
     else
       reject_rule 'ipv6-icmp } counter meta mark set 0x2024'
     fi
-    test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" tun_exclude_uids | xargs)" = "453 1234"
-    test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" firewall_listeners)" = "tcp:1053 udp:1053"
+    test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]' | xargs)" = "453 1234"
+    test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[@.tag="dns-in"].listen_port')" = 1053
     echo "ok tun proxy=$traffic dns=$dns"
   done
 done
 
-# Legacy firewall settings are backed up once, never imported into TUN.
-config set hako.main.config_version=9
-config set hako.firewall=hako
-config set hako.firewall.mark=0x6f62
-config add_list hako.firewall.bypass_address=192.0.2.0/24
-config commit hako
-cp "$tmp/hako" "$tmp/legacy"
-cp "$HAKO_ROOT/sing-box.json" "$tmp/device-before.json"
-ucode -L "$tmp/lib/*.uc" "$src/native-migrate.uc"
-cmp "$tmp/legacy" "$HAKO_ROOT/backup-v9/hako"
-cmp "$tmp/device-before.json" "$HAKO_ROOT/sing-box.json"
-test -z "$(config -q get hako.firewall || :)"
-echo 'ok retired TProxy settings'
 config delete hako.router.bypass_user
 config delete hako.router.bypass_group
 config -q delete hako.router.bypass_service || :
@@ -107,7 +99,7 @@ reject_rule 'socket cgroupv2'
 reject_rule 'chain output_ipv6'
 tun add exclude_uid "321"
 render
-test "$(ucode -L "$tmp/lib/*.uc" "$src/inspect.uc" "$tmp/config.json" tun_exclude_uids)" = 321
+test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]')" = 321
 echo "ok empty bypass lists and explicit TUN exclusion"
 
 # Use synthetic netifd names so the guest's real network stays untouched.
@@ -165,7 +157,7 @@ require_rule 'chain output_ipv6'
 
 tun add exclude_interface "lo"
 config commit hako
-if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
+if ucode -L "$tmp/lib/*.uc" "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
   echo 'accepted both TUN interface lists' >&2
   exit 1
 fi
@@ -204,7 +196,7 @@ check_mac() {
 check_mac 'ether saddr != @tun_macs return'
 tun add exclude_mac_address "0211223344cc"
 config commit hako
-if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
+if ucode -L "$tmp/lib/*.uc" "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
   echo 'accepted both TUN MAC lists' >&2
   exit 1
 fi
@@ -215,7 +207,7 @@ require_rule 'elements = { 02:11:22:33:44:cc }'
 check_mac 'ether saddr @tun_macs return'
 tun add exclude_mac_address "invalid"
 config commit hako
-if ucode -L "$tmp/lib/*.uc" "$src/generate.uc" > /dev/null 2>"$tmp/conflict"; then
+if ucode -L "$tmp/lib/*.uc" "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
   echo 'accepted an invalid source MAC' >&2
   exit 1
 fi

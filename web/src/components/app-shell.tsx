@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
+import { ApplyStatus } from '@/components/apply-status'
 import { Badge } from '@/components/reui/badge'
 import {
   Sidebar,
@@ -74,7 +75,10 @@ export function AppShell() {
           <SidebarTrigger />
         </header>
         <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-6 p-4 md:p-6">
-          {page && <h1 className="text-2xl font-semibold">{page.label}</h1>}
+          <div className="flex flex-wrap items-center gap-3">
+            {page && <h1 className="text-2xl font-semibold">{page.label}</h1>}
+            <ApplyStatus />
+          </div>
           <Outlet />
         </main>
       </SidebarInset>

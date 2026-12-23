@@ -1,20 +1,17 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { effectToast, untilApplied } from '@/lib/hako'
-
 // Profile edits can also rewrite references in the device document. Avoid
 // re-fetching static templates, OS device lists and subscription reports.
-const affected = new Set(['profile', 'profiles', 'device', 'status', 'outbounds', 'latency', 'external-ip'])
+const affected = new Set(['profile', 'profiles', 'device', 'settings', 'log-settings', 'apply', 'status', 'outbounds', 'latency', 'external-ip'])
 
 type SaveOptions = { failure?: string; outbounds?: boolean; inbounds?: boolean; dns?: boolean }
 
-export function invalidateProfile(client: QueryClient, { outbounds, inbounds }: SaveOptions = {}) {
+export function invalidateProfile(client: QueryClient, { outbounds }: SaveOptions = {}) {
   return client.invalidateQueries({
     queryKey: ['hako'],
     predicate: ({ queryKey }) => affected.has(String(queryKey[1]))
-      || (!!outbounds && queryKey[1] === 'group-state')
-      || (!!inbounds && queryKey[1] === 'settings'),
+      || (!!outbounds && queryKey[1] === 'group-state'),
   })
 }
 
@@ -31,10 +28,10 @@ export function useSave<T = void>(
   const failure = scope.failure ?? '保存失败'
   return useMutation({
     mutationKey: saveKey,
-    mutationFn: (values: T) => untilApplied(() => save(values)),
-    onSuccess: async ({ effect }, values) => {
-      if (done) effectToast(typeof done === 'function' ? done(values) : done, effect)
-      await invalidateProfile(queryClient, scope)
+    mutationFn: save,
+    onSuccess: (_, values) => {
+      if (done) toast.success(typeof done === 'function' ? done(values) : done)
+      void invalidateProfile(queryClient, scope)
       onSaved?.(values)
     },
     onError: async (error: Error) => {

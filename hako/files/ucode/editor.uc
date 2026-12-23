@@ -1,9 +1,8 @@
 // Native editor. Every edit identifies an item in a versioned snapshot.
-// manage.uc holds the write lock and commits all affected documents together.
+// The store verifies an editor revision under its single commit lock.
 'use strict';
-import { lsdir } from 'fs';
-import { PROFILES, profile_file, read_items, save_extras, assemble, array, fingerprint, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
-  template_items, load_document, TEMPLATES, has_api_listener, tailscale_directory, cached_endpoints, match_endpoints } from 'hako.native';
+import { read_items, save_extras, assemble, array, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
+  template_items, load_document, TEMPLATES, has_api_listener, tailscale_directory } from './native.uc';
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
 const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set' ];
@@ -103,27 +102,9 @@ function item_view(item) {
   return { kind: item.kind, id: item.id, value, extra };
 }
 
-function snapshot(name, source, local) {
-  const items = map([ ...source, ...filter(local, (i) => i.kind in DEVICE) ], item_view);
-  // The last successful check is display state, not part of an edit.
-  const editable = map(items, (item) => {
-    if (item.extra.last_update == null) return item;
-    const extra = { ...item.extra };
-    delete extra.last_update;
-    return { ...item, extra };
-  });
-  return { name, items, revision: fingerprint(sprintf('%J', [ name, editable ])) };
-}
-
-function inbound_snapshot(name, local) {
-  const items = map(filter(local, (i) => i.kind == 'inbound'), item_view);
-  return { items, revision: fingerprint(sprintf('%J', [ name, items ])) };
-}
-
 function template_rules(kind, current) {
   const doc = load_document(TEMPLATES + '/default.json');
   // Resolve by protected ID, never by a case-insensitive tag comparison.
-  // A profile can have both the old built-in Direct and an unrelated DIRECT.
   if (kind == 'route_rule') {
     const direct = filter(current, (item) => item.kind == 'outbound' && item.id == 'direct' && item.value.type == 'direct')[0];
     if (direct?.value.tag && direct.value.tag != 'DIRECT')
@@ -226,51 +207,6 @@ function reorder(items, ids, selected) {
   return map(items, (item) => selected(item) ? byId[ids[n++]] : item);
 }
 
-function referenced_inbound(rule, tags) {
-  for (let tag in array(rule.inbound))
-    if (tag in tags) return tag;
-  for (let child in rule.rules ?? []) {
-    const found = referenced_inbound(child, tags);
-    if (found) return found;
-  }
-}
-
-// Both the delete dialog and the commit path use the same reference scan.
-// Only listener detours refer to inbounds. Dial detours name outbounds.
-function inbound_users(uci, site, tags, added) {
-  const users = [];
-  if (!length(tags) && !length(added)) return users;
-  for (let listener in [ ...(site.inbounds ?? []), ...(site.services ?? []) ]) {
-    if (!(listener.detour in tags)) continue;
-    const title = listener.type == 'api' ? 'sing-box API' : '入站 ' + (listener.tag || listener.type);
-    push(users, title + ' 的 detour 引用了 ' + listener.detour);
-  }
-  const files = lsdir(PROFILES);
-  if (!files) die('无法读取配置列表');
-  for (let file in sort(files)) {
-    const owner = match(file, /^([a-z0-9_]{1,32})\.json$/)?.[1];
-    if (!owner) continue;
-    const doc = load_document(profile_file(owner));
-    const title = uci.get('hako', 'profile_' + owner, 'title') || owner;
-    if (length(added)) {
-      const cached = cached_endpoints(owner, read_items(uci, owner, doc));
-      for (let ep in [ ...(doc.endpoints ?? []), ...cached ])
-        if (ep.tag in added) push(users, '配置「' + title + '」的端点已使用入站标签 ' + ep.tag);
-    }
-    if (!length(tags)) continue;
-    for (let kind in [ 'dns', 'route' ]) {
-      let index = 0;
-      for (let rule in doc[kind]?.rules ?? []) {
-        index++;
-        const tag = referenced_inbound(rule, tags);
-        if (tag) push(users, '配置「' + title + '」的' + (kind == 'dns' ? ' DNS 规则' : '路由规则') +
-          ' #' + index + ' 引用了 ' + tag);
-      }
-    }
-  }
-  return users;
-}
-
 function custom_inbound(item) {
   return item?.kind == 'inbound' && item.value.type in [ 'mixed', 'tproxy' ] &&
     item.extra.hidden != '1' && !item.extra.builtin;
@@ -311,9 +247,9 @@ function validate_inbound(item, next, patch, unset) {
       die('无效的 UDP NAT 行为');
 }
 
-function change_inbounds(uci, name, site, data) {
+function change_inbounds(uci, name, site, data, revision) {
   let local = read_items(uci, '@device', site);
-  if (data.revision !== inbound_snapshot(name, local).revision) die('入站配置已发生变化，请刷新后重新打开');
+  if (data.revision !== revision) die('入站配置已发生变化，请刷新后重新打开');
   if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
   for (let op in data.ops) {
     if (op.kind != 'inbound' || exists(op, 'values')) die('无效的原生入站请求');
@@ -358,10 +294,10 @@ function change_inbounds(uci, name, site, data) {
 
 // Resolve each namespace independently, against the final result of the batch.
 // Only known references are rewritten. Transport headers and user maps are data.
-function update_references(previous, source, local) {
-  const changes = { outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
+function update_references(previous, source, local, visit) {
+  const changes = { inbound: {}, outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
   const current = {};
-  for (let item in source)
+  for (let item in [ ...source, ...local ])
     if (changes[item.kind]) current[item.kind + '/' + item.id] = item.value.tag;
   let changed = false;
   for (let item in previous) {
@@ -375,15 +311,18 @@ function update_references(previous, source, local) {
     if (item.kind == 'endpoint') changes.outbound[tag] = next ?? null;
     changed = true;
   }
-  if (!changed) return;
+  if (!changed && !visit) return;
 
+  let owner, field;
   function ref(kind, value) {
+    if (visit && type(value) == 'string' && length(value)) visit(owner, field, kind, value);
     const table = changes[kind];
     if (type(value) != 'string' || !exists(table, value)) return value;
     if (!table[value]) die(`仍有配置引用 ${value}，请先修改引用`);
     return table[value];
   }
   function rewrite(obj, key, kind) {
+    field = key;
     const v = obj?.[key];
     if (type(v) == 'string') obj[key] = ref(kind, v);
     else if (type(v) == 'array') obj[key] = map(v, (s) => ref(kind, s));
@@ -399,10 +338,18 @@ function update_references(previous, source, local) {
     for (let tag in array(rule.inbound))
       if (exists(changes.endpoint, tag) && length(filter(local, (i) => i.kind == 'inbound' && i.value.tag === tag)))
         die('入站与端点共用标签 ' + tag + '，请先消除规则引用歧义');
-    rewrite(rule, 'inbound', 'endpoint');
+    // A rule can name an inbound or an endpoint. Apply exactly one rename.
+    function from(tag) {
+      if (visit) visit(owner, 'inbound', 'origin', tag);
+      const kind = exists(changes.inbound, tag) ? 'inbound' : 'endpoint';
+      return exists(changes[kind], tag) ? ref(kind, tag) : tag;
+    }
+    if (type(rule.inbound) == 'array') rule.inbound = map(rule.inbound, from);
+    else if (type(rule.inbound) == 'string') rule.inbound = from(rule.inbound);
     rewrite(rule, 'preferred_by', dns ? 'dns_server' : 'endpoint');
     for (let key in [ 'dns_server_address', 'dns_search_domain' ]) {
-      if (type(rule[key]) != 'object' || !length(keys(changes.dns_server))) continue;
+      if (type(rule[key]) != 'object' || (!visit && !length(keys(changes.dns_server)))) continue;
+      field = key;
       const renamed = {};
       for (let tag, value in rule[key]) {
         const name = ref('dns_server', tag);
@@ -417,7 +364,7 @@ function update_references(previous, source, local) {
     if (type(obj) == 'array') {
       for (let v in obj) dial(v);
     } else if (type(obj) == 'object') {
-      if (!listener) rewrite(obj, 'detour', 'outbound');
+      rewrite(obj, 'detour', listener ? 'inbound' : 'outbound');
       resolver(obj, 'domain_resolver');
       rewrite(obj, 'http_client', 'http_client');
       for (let key, v in obj)
@@ -430,10 +377,12 @@ function update_references(previous, source, local) {
   function members(obj, key) {
     if (obj[key] == null) return;
     const tags = array(obj[key]);
+    if (visit) for (let name in tags) visit(owner, key, key == 'include_other_group' ? 'group' : 'outbound', name);
     if (!length(filter(tags, (tag) => exists(changes.outbound, tag)))) return;
     obj[key] = map(filter(tags, (s) => !removed(s)), (s) => ref('outbound', s));
   }
   for (let item in [ ...source, ...local ]) {
+    owner = item;
     const v = item.value, k = item.kind;
     if (k == 'dns') rewrite(v, 'final', 'dns_server');
     else if (k == 'route') {
@@ -457,11 +406,6 @@ function update_references(previous, source, local) {
       dial(v, k in [ 'inbound', 'service' ]);
     }
   }
-}
-
-function reconcile_endpoints(previous, next, local) {
-  const renamed = match_endpoints(previous, next);
-  if (length(renamed)) update_references(renamed, next, local);
 }
 
 // Both device JSON and visual edits must keep Hako's control endpoint usable.
@@ -545,15 +489,14 @@ function check_value(kind, item, old) {
     die('逻辑规则至少需要一条子规则');
 }
 
-function change_profile(uci, name, doc, site, data) {
+function change_profile(uci, name, doc, site, data, revision) {
   const previous = read_items(uci, name, doc);
   const device = read_items(uci, '@device', site);
-  if (data.revision !== snapshot(name, previous, device).revision) die('配置已发生变化，请刷新后重新打开');
+  if (data.revision !== revision) die('配置已发生变化，请刷新后重新打开');
   if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
   const originalSite = sprintf('%J', site);
   let items = [ ...previous, ...device ];
   let profileChanged = false, deviceChanged = false;
-  const subscriptions = [];
   for (let op in data.ops) {
     if (type(op) != 'object' || exists(op, 'values')) die('无效的原生配置请求');
     const kind = op.kind;
@@ -615,8 +558,7 @@ function change_profile(uci, name, doc, site, data) {
     if (group) {
       const sub = next.extra.subscription;
       const saved = old?.extra.subscription;
-      if (sub.enabled) push(subscriptions, id);
-      else if (saved?.policy_path && !sub.policy_path) {
+      if (!sub.enabled && saved?.policy_path && !sub.policy_path) {
         // Hidden controls do not detach a subscription.
         next.extra.subscription = { ...saved, enabled: false };
       } else if (saved?.policy_path && (sub.policy_path != saved.policy_path || sub.user_agent != saved.user_agent)) {
@@ -659,7 +601,7 @@ function change_profile(uci, name, doc, site, data) {
     assemble(site, local, true);
     save_extras(uci, '@device', local);
   }
-  return { profileChanged, deviceChanged, previous, subscriptions, source };
+  return { profileChanged, deviceChanged, previous, source };
 }
 
-export { referenced_inbound, reconcile_endpoints, check_dns_servers, inbound_users, inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { update_references, check_dns_servers, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

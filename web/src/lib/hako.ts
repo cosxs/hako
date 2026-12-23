@@ -1,10 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { toast } from 'sonner'
-
-import { call } from '@/lib/ubus'
-
-// the rpcd plugin of Hako, luci.hako
+import { request, save } from '@/lib/backend'
+import { call, upload } from '@/lib/ubus'
 
 type CoreInfo = {
   installed: boolean
@@ -36,7 +33,7 @@ type Status = {
 
 export const statusQuery = queryOptions({
   queryKey: ['hako', 'status'],
-  queryFn: () => call<Status>('luci.hako', 'status'),
+  queryFn: () => request<Status>('status'),
   refetchInterval: 5000,
 })
 
@@ -68,48 +65,18 @@ export function modeName(mode: string) {
   return MODE_NAMES[mode.toLowerCase()] ?? mode
 }
 
-// switches the outbound mode: kept in main.mode, and a running service is
-// reloaded, which sets it on sing-box
 export async function setMode(mode: string) {
-  const result = await call<{ result: boolean; error?: string }>('luci.hako', 'mode_set', { mode })
-  if (!result.result) throw new Error(result.error === 'no_clash_api' ? '没有启用 Clash API，无法切换出站模式' : `无法切换到 ${modeName(mode)}`)
+  const { revision } = await request<{ revision: string }>('profile_list')
+  await save('mode_set', { mode, revision })
 }
 
-// whether sing-box runs what the settings give, as luci.hako reports it
-type Applied = { running: boolean; current?: boolean; restarting?: boolean; api?: boolean }
-
-// how a change took effect: sing-box runs it, nothing runs to take it, or
-// it did not run it in time
-type Effect = 'applied' | 'stopped' | 'timeout'
-
-const APPLY_TIMEOUT = 20_000
-
-// makes a change of the settings, then waits for sing-box to run it: the
-// reload it triggers generates the config, and a new one restarts sing-box
-export async function untilApplied<T>(change: () => Promise<T>): Promise<{ result: T; effect: Effect }> {
-  const result = await change()
-
-  for (const deadline = Date.now() + APPLY_TIMEOUT; Date.now() < deadline;) {
-    const now = await call<Applied>('luci.hako', 'applied').catch(() => null)
-    if (now && !now.running) return { result, effect: 'stopped' }
-    if (now?.current && !now.restarting && now.api) return { result, effect: 'applied' }
-    await new Promise((resolve) => setTimeout(resolve, 150))
-  }
-  return { result, effect: 'timeout' }
-}
-
-// the toast of a change by how it took effect
-export function effectToast(done: string, effect: Effect) {
-  if (effect === 'applied') toast.success(`${done}，已生效`)
-  else if (effect === 'stopped') toast.success(`${done}，服务未运行，启动后生效`)
-  else toast.warning(`${done}，但 sing-box 还没有运行新的配置，请查看日志`)
-}
-
-// starts, stops, restarts or reloads the service; enable turns it on first,
-// and takeover stops and disables the service of the sing-box package too
 export async function control(action: 'start' | 'stop' | 'restart' | 'reload' | 'enable' | 'takeover') {
-  const result = await call<{ result: boolean; error?: string }>('luci.hako', 'control', { action })
-  if (!result.result) throw new Error(result.error ?? '操作失败，请查看日志')
+  if (action === 'takeover') await request('core_takeover')
+  const { desired_generation } = await request<{ desired_generation: number }>('apply_status')
+  await save('service_control', {
+    action: action === 'enable' || action === 'takeover' ? 'start' : action,
+    desired_generation,
+  })
 }
 
 // the sing-box release tested with Hako for this router
@@ -119,19 +86,21 @@ export function coreLatest() {
   return call<CoreLatest>('luci.hako', 'core_latest')
 }
 
-// where an uploaded package goes, which the ACL lets the app write
-export const CORE_UPLOAD = '/tmp/hako-core-upload.apk'
-
 // installs sing-box in the background from GitHub or the uploaded package
-export async function coreInstall(source: 'github' | 'upload') {
-  const result = await call<{ result: boolean; error?: string }>('luci.hako', 'core_install', { source })
-  if (!result.result) throw new Error(result.error === 'busy' ? '正在安装，请稍候' : (result.error ?? '无法开始安装'))
+export async function coreInstall(file?: File) {
+  const source = file ? 'upload' : 'github'
+  let upload_id: string | undefined
+  if (file) {
+    upload_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
+    await upload('/tmp/run/hako/uploads/' + upload_id + '.apk', file)
+  }
+  const { task_id } = await request<{ task_id: string }>('core_install', { source, upload_id })
+  return task_id
 }
 
-type CoreInstallStatus = { running: boolean; success: boolean | null; log: string }
-
-export function coreInstallStatus() {
-  return call<CoreInstallStatus>('luci.hako', 'core_install_status')
+export async function coreInstallStatus(task_id: string) {
+  const { state, log } = await request<{ state: string; log: string }>('task_status', { task_id })
+  return { running: state === 'running', success: state === 'succeeded', log }
 }
 
 // the WAN, the connections of sing-box and the bytes it moved since it

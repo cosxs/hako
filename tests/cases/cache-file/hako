@@ -1,11 +1,11 @@
 config hako 'main'
   option profile 'default'
 
-config experimental 'cache_file'
-  option enabled '1'
-  option path 'cache.db'
-  option cache_id 'test'
-  option store_fakeip '1'
-  option store_dns '1'
-  option buffer_size '2MB'
-  option flush_interval '5m'
+config profile 'profile_default'
+  option title 'default'
+  option type 'local'
+
+config extension
+  option owner 'default'
+  option key 'outbound_9af13988'
+  option id 'direct'

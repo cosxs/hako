@@ -1,9 +1,4 @@
-// Reads the inbounds of a sing-box config that Hako sets up around
-// sing-box, shared by inspect.uc (for the shell scripts) and the rpcd plugin
-// of LuCI.
-//
-// import { dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services, bypass_ids } from 'hako.config';
-
+// Shared TUN, listener and bypass settings for rendering and network checks.
 'use strict';
 
 import { readfile, lsdir, stat } from 'fs';

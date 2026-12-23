@@ -1,12 +1,11 @@
 // Native profile storage. The device fragment and the profile are independent
 // documents. Only UI state, identities and provider settings belong in UCI.
 'use strict';
-import { readfile, writefile, rename, unlink, stat, mkdir, chmod, realpath } from 'fs';
-import { valid_name, subscription_enabled, subscription_file, subscription_node, subscription_prefix } from 'hako.profile';
+import { readfile, realpath } from 'fs';
+import { valid_name, subscription_enabled } from './profile.uc';
 
 const ROOT = getenv('HAKO_ROOT') || '/etc/hako';
 const TEMPLATES = getenv('HAKO_TEMPLATE_DIR') || '/usr/share/hako/template';
-const DEVICE_FILE = ROOT + '/sing-box.json';
 const PROFILES = ROOT + '/profiles';
 const MEMBER_KEYS = [ 'include_other_group', 'include_all_proxies', 'policy_regex_filter' ];
 const SUBSCRIPTION_KEYS = [ 'policy_path', 'update_interval', 'external_policy_name_prefix', 'user_agent' ];
@@ -47,7 +46,7 @@ function state_path(path) {
 
 function tailscale_base(profile) {
   if (!valid_name(profile)) die('配置标识无效');
-  return '/etc/hako/tailscale/' + profile + '/';
+  return (getenv('HAKO_TAILSCALE_ROOT') || '/etc/hako/tailscale') + '/' + profile + '/';
 }
 
 // Never use a mutable display tag as the Tailscale identity directory.
@@ -66,18 +65,6 @@ function load_document(path) {
   try { data = json(readfile(path)); } catch (e) {}
   if (type(data) != 'object') die(`无法读取 JSON 对象 ${path}`);
   return data;
-}
-
-function ensure_dir(path) {
-  if (!stat(path) && !mkdir(path, 0700)) die(`无法创建 ${path}`);
-}
-
-function replace_file(path, data) {
-  const tmp = path + '.new';
-  if (writefile(tmp, data) == length(data) && chmod(tmp, 0600) && rename(tmp, path))
-    return;
-  unlink(tmp);
-  die(`无法写入 ${path}`);
 }
 
 // A compact local identity, never used for authentication. Duplicate rules
@@ -134,7 +121,6 @@ function group_extra(extra) {
 }
 
 function storage_extra(extra) {
-  // Legacy imports are already in UCI form.
   if (!extra?.subscription) return extra ?? {};
   const sub = extra.subscription;
   const fields = { ...extra, ...extra.members };
@@ -177,11 +163,6 @@ function read_items(uci, owner, doc) {
       while (used[id] || reserved[id]) id = key + '_' + (++n);
     }
     used[id] = true;
-    // Local resolvers used to be protected. Ignore the old marker on read
-    // and let the next ordinary profile write drop it from UCI.
-    if (kind == 'dns_server' && extra.builtin == 'local') delete extra.builtin;
-    if (kind == 'route_rule' && extra.builtin in [ 'cn_site', 'cn_ip', 'private', 'reject_dot', 'reject_quic' ])
-      delete extra.builtin;
     push(items, { kind, value, id, extra });
   }
   if (owner == '@device') {
@@ -202,25 +183,6 @@ function read_items(uci, owner, doc) {
     for (let v in doc.route?.rules ?? []) add('route_rule', v);
   }
   return items;
-}
-
-// Only final tags and protocols leave the subscription cache. Endpoint
-// credentials must not be copied into a profile snapshot or a choice list.
-function cached_endpoints(name, items) {
-  const result = [];
-  for (let item in items) {
-    const sub = item.extra.subscription;
-    if (!sub?.enabled || item.extra.enabled == '0') continue;
-    const path = subscription_file(name, item.id);
-    let doc;
-    try { doc = json(readfile(path)); } catch (e) { continue; }
-    if (type(doc?.endpoints) != 'array') continue;
-    const prefix = subscription_prefix(sub);
-    for (let ep in doc.endpoints)
-      if (type(ep?.tag) == 'string' && length(ep.tag) && type(ep.type) == 'string')
-        push(result, { tag: subscription_node(prefix, ep.tag), type: ep.type, source: item.id });
-  }
-  return result;
 }
 
 // Store only non-native properties. An item's id survives tag edits, so
@@ -378,9 +340,9 @@ function seed(uci, owner, doc) {
   return items;
 }
 
-export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_api_listener, tailscale_directory, tailscale_base, state_path,
-  match_endpoints, cached_endpoints,
-  ensure_dir, replace_file, array, fingerprint, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
+export { ROOT, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_api_listener, tailscale_directory, tailscale_base, state_path,
+  match_endpoints, without_tag,
+  array, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new
 // core features, stay on the original object. Preserve absent sections.

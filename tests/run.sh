@@ -1,20 +1,6 @@
 #!/bin/sh
-# Regression tests of the config generator and the migration.
-#
+# Render native documents, compare to the expected JSON and check with sing-box.
 # Usage: tests/run.sh [--update] [case...]
-#
-# Each directory in tests/cases holds the UCI files of a router: hako, the
-# settings of the device, and hako_<name>, the profiles; subscriptions/
-# holds the downloaded subscriptions, subscriptions/<profile>/<subscription>.json.
-# A case named migrate-* runs migrate.uc on them and compares hako with
-# "expected", and a profile with "expected_<package>" when there is one; any
-# other runs generate.uc. Either way the generated config is compared with
-# "expected.json", when there is one for a migration, and has to pass
-# "sing-box check".
-# --update writes the expected files from the current output instead.
-#
-# UCODE and SING_BOX override the commands, which default to the ones in PATH.
-
 UCODE=${UCODE:-ucode}
 SING_BOX=${SING_BOX:-sing-box}
 
@@ -68,28 +54,11 @@ show_diff() {
   fi
 }
 
-# run a script of Hako on the UCI files in a directory, with its own
-# directory for uncommitted changes, on a router whose dnsmasq runs as uid 453
-hako() {
-  HAKO_CONFDIR="$1" HAKO_SAVEDIR="$1/.uci" HAKO_SUBSCRIPTION_DIR="$1/subscriptions" \
-    HAKO_ROOT="$1/data" HAKO_TEMPLATE_DIR="$ROOT/hako/files/template" HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" -L "$TMP/lib/*.uc" "$SCRIPTS/$2"
-}
-
-# generate the config of a UCI directory into a file and check it
 generate() {
   localconf=$(mktemp -d "$TMP/stage.XXXXXX") || return 1
   cp -R "$1/." "$localconf/"
   mkdir -p "$localconf/.uci"
-  hako "$localconf" native-migrate.uc || return 1
-  if ! hako "$localconf" generate.uc > "$2" 2> "$2.err"; then
-    cat "$2.err" >&2
-    return 1
-  fi
-
-  # warnings are not failures, but worth seeing
-  if [ -s "$2.err" ]; then
-    sed 's/^/  /' "$2.err" >&2
-  fi
+  HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" -L "$TMP/lib/*.uc" "$ROOT/tests/render.uc" "$localconf" > "$2" || return 1
 
   # sing-box reads the local rule sets, which may not be installed
   rm -rf "$TMP/sing-box"
@@ -122,41 +91,10 @@ check_json() {
     { show_diff "$TMP/expected.norm" "$TMP/actual.norm" >&2; return 1; }
 }
 
-run_migrate() {
-  dir="$CASES/$1"
-  conf="$TMP/$1"
-
-  rm -rf "$conf"
-  mkdir -p "$conf/.uci"
-  cp "$dir"/hako* "$conf/"
-  [ ! -d "$dir/subscriptions" ] || cp -R "$dir/subscriptions" "$conf/"
-  hako "$conf" migrate.uc || return 1
-
-  # the device settings, and the profiles a case expects something of
-  for file in "$conf"/hako*; do
-    expected="$dir/expected"
-    [ "${file##*/}" = hako ] || expected="$dir/expected_${file##*/}"
-
-    if [ "$update" = 1 ]; then
-      [ "${file##*/}" = hako ] || [ -f "$expected" ] || continue
-      cp "$file" "$expected"
-    elif [ -f "$expected" ]; then
-      cmp -s "$expected" "$file" || { show_diff "$expected" "$file" >&2; return 1; }
-    elif [ "${file##*/}" = hako ]; then
-      echo "  no expected" >&2
-      return 1
-    fi
-  done
-
-  # the migrated config still makes a valid sing-box config
-  generate "$conf" "$TMP/$1.json" || return 1
-  [ ! -f "$dir/expected.json" ] || check_json "$dir" "$TMP/$1.json"
-}
-
 if [ $# = 0 ]; then
   # The native editor also runs on the host with ucode and an isolated UCI directory.
   mkdir -p "$TMP/editor/.uci" || exit 1
-  cp "$ROOT/hako/files/hako.conf" "$TMP/editor/hako" || exit 1
+  cp "$CASES/default/hako" "$TMP/editor/hako" || exit 1
   HAKO_CONFDIR="$TMP/editor" HAKO_SAVEDIR="$TMP/editor/.uci" HAKO_TEMPLATE_DIR="$ROOT/hako/files/template" \
     "$UCODE" -L "$TMP/lib/*.uc" "$ROOT/tests/native-editor.uc" || exit 1
   for dir in "$CASES"/*/; do
@@ -173,12 +111,7 @@ for name in "$@"; do
     continue
   fi
 
-  case "$name" in
-    migrate-*) test=run_migrate ;;
-    *) test=run_generate ;;
-  esac
-
-  if "$test" "$name"; then
+  if run_generate "$name"; then
     echo "ok   $name"
   else
     echo "FAIL $name"

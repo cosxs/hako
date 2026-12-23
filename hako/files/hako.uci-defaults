@@ -1,4 +1,0 @@
-#!/bin/sh
-umask 077
-ucode /usr/share/hako/ucode/migrate.uc &&
-  ucode /usr/share/hako/ucode/native-migrate.uc

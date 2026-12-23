@@ -8,7 +8,7 @@
 . /etc/openwrt_release
 
 REPO="SagerNet/sing-box"
-DOWNLOAD="/tmp/hako-core.apk"
+DOWNLOAD="$RUN_DIR/core-download.apk"
 
 fail() {
   echo "Error: $*"
@@ -58,14 +58,9 @@ install_apk() {
     apk del sing-box-tiny || fail "unable to remove sing-box-tiny"
   fi
 
-  apk add --allow-untrusted "$file" || fail "apk add failed"
+  apk add --no-network --allow-untrusted "$file" || fail "apk add failed"
 
-  core_service_off
-
-  if /etc/init.d/hako running; then
-    echo "Restarting Hako"
-    /etc/init.d/hako restart
-  fi
+  core_service_off || fail "unable to stop the standalone service"
 
   echo "sing-box $(core_version) installed"
 }

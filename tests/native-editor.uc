@@ -4,7 +4,7 @@
 import { readfile } from 'fs';
 import { cursor } from 'uci';
 import { read_items, load_document, seed, TEMPLATES } from 'hako.native';
-import { change_profile, change_settings, settings, snapshot, template_rules } from 'hako.editor';
+import { change_profile, change_settings, settings, item_view, template_rules } from 'hako.editor';
 
 const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
 const name = 'editor_test';
@@ -13,8 +13,9 @@ const site = load_document(TEMPLATES + '/sing-box.json');
 seed(db, name, doc);
 seed(db, '@device', site);
 
+let revision = 0;
 function view() {
-  return snapshot(name, read_items(db, name, doc), read_items(db, '@device', site));
+  return { revision, items: map([ ...read_items(db, name, doc), ...filter(read_items(db, '@device', site), i => i.kind != 'inbound') ], item_view) };
 }
 
 function items(kind) {
@@ -22,7 +23,9 @@ function items(kind) {
 }
 
 function edit(ops, rev) {
-  return change_profile(db, name, doc, site, { revision: rev ?? view().revision, ops });
+  const result = change_profile(db, name, doc, site, { revision: rev ?? revision, ops }, revision);
+  revision++;
+  return result;
 }
 
 function rejected(op, revision) {
@@ -133,26 +136,6 @@ if (doc.route.rules[2].clash_mode != 'Direct' || doc.route.rules[2].outbound != 
     doc.route.rules[4].outbound != 'DIRECT' || doc.route.rules[5].outbound != 'DIRECT')
   die('restored rules must keep the Direct mode and reference the DIRECT outbound');
 
-// Older Hako templates used Direct. Preview and restore must refer to the
-// original protected outbound even if the user also has a group named DIRECT.
-const legacy = load_document(TEMPLATES + '/default.json');
-legacy.outbounds[0].tag = 'Direct';
-legacy.outbounds[1].outbounds = [ 'Direct' ];
-legacy.route.final = 'Direct';
-legacy.route.rules = [];
-seed(db, 'legacy', legacy);
-push(legacy.outbounds, { type: 'selector', tag: 'DIRECT', outbounds: [ 'Direct' ] });
-const legacyRows = read_items(db, 'legacy', legacy);
-const preview = template_rules('route_rule', legacyRows);
-const legacySnapshot = snapshot('legacy', legacyRows, read_items(db, '@device', site));
-change_profile(db, 'legacy', legacy, site, { revision: legacySnapshot.revision,
-  ops: [ { action: 'restore', kind: 'route_rule' } ] });
-if (sprintf('%J', map(preview, (r) => r.value)) != sprintf('%J', legacy.route.rules) ||
-    legacy.route.rules[2].outbound != 'Direct' || legacy.route.rules[4].outbound != 'Direct' ||
-    legacy.route.rules[5].outbound != 'Direct' || legacy.outbounds[2].tag != 'DIRECT')
-  die('legacy direct resolution changed the target or user group');
-
-// Restoring rules must resolve the current FakeIP type, not a reused tag.
 const systemDns = items('dns_server')[0], pool = items('dns_server')[1];
 if (systemDns.value.tag != '系统 DNS' || systemDns.extra.builtin || pool.value.tag != 'Fake IP' ||
     doc.dns.rules[1].server != pool.value.tag || doc.dns.final != systemDns.value.tag ||

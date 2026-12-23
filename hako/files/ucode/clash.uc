@@ -1,8 +1,4 @@
-// A minimal client for the clash API of sing-box, shared by mode.uc and the
-// rpcd plugin of LuCI.
-//
-// import { clash_api, clash_request, config_modes } from 'hako.clash';
-
+// Local Clash API client for core readiness, mode changes and policy queries.
 'use strict';
 
 import * as socket from 'socket';
@@ -19,8 +15,7 @@ function clash_api(config) {
   return {
     host: host,
     port: +substr(controller, rindex(controller, ':') + 1),
-    secret: api.secret,
-    default_mode: api.default_mode ?? 'Rule'
+    secret: api.secret
   };
 }
 
@@ -61,16 +56,4 @@ function clash_request(api, method, path, body) {
   return { status: status, data: data };
 }
 
-// the outbound modes a config offers: its default mode and those of the
-// rules, which sing-box matches regardless of case
-function config_modes(config, api) {
-  const modes = [ api.default_mode ];
-
-  for (let rule in [ ...(config?.route?.rules ?? []), ...(config?.dns?.rules ?? []) ])
-    if (type(rule.clash_mode) == 'string' && !length(filter(modes, (m) => lc(m) == lc(rule.clash_mode))))
-      push(modes, rule.clash_mode);
-
-  return modes;
-}
-
-export { clash_api, clash_request, config_modes };
+export { clash_api, clash_request };

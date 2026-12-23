@@ -47,6 +47,12 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
+      - name: check manager packaging and RPC permissions
+        run: |
+          sh -n install.sh
+          sh -n uninstall.sh
+          python3 tests/check-package.py
+
       - name: build frontend
         working-directory: web
         run: |

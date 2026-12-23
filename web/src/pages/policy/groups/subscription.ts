@@ -1,11 +1,7 @@
-import { call } from '@/lib/ubus'
+import { download } from '@/lib/backend'
 
-export async function updateGroup(profile: string, name: string) {
-  const response = await call<{ result: boolean; changed: boolean; error?: string }>(
-    'luci.hako', 'group_update', { profile, name },
-  )
-  if (!response.result) throw new Error(response.error || '策略组更新失败')
-  return response
+export function updateGroup(profile: string, id: string) {
+  return download('group_update', { profile, id })
 }
 
 // when a subscription was last updated, as a time ago

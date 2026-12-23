@@ -1,5 +1,4 @@
 config hako 'main'
-  option config_version '1'
   option enabled '0'
   option profile 'default'
 
@@ -7,78 +6,109 @@ config hako 'logs'
   option auto_clean '1'
   option retention_days '7'
 
-config experimental 'clash_api'
-  option external_controller '127.0.0.1:9090'
-  option secret ''
-  option default_mode 'Rule'
-
-config experimental 'cache_file'
-  option enabled '1'
-  option path '/etc/hako/cache.db'
-  option store_fakeip '1'
-  option store_dns '1'
-
-config inbound 'tun'
-  option enabled '1'
-  option type 'tun'
-  option tag 'tun-in'
-  option interface_name 'hako-tun'
-  list address '172.19.0.1/30'
-  option auto_route '1'
-  option auto_redirect '1'
-  list route_exclude_address '10.0.0.0/8'
-  list route_exclude_address '100.64.0.0/10'
-  list route_exclude_address '127.0.0.0/8'
-  list route_exclude_address '169.254.0.0/16'
-  list route_exclude_address '172.16.0.0/12'
-  list route_exclude_address '192.168.0.0/16'
-  list route_exclude_address '224.0.0.0/4'
-  list route_exclude_address '::1/128'
-  list route_exclude_address 'fd00::/8'
-  list route_exclude_address 'fe80::/10'
-  list route_exclude_address 'ff00::/8'
-
-config inbound 'tproxy'
-  option enabled '0'
-  option type 'tproxy'
-  option tag 'tproxy-in'
-  option listen '::'
-  option listen_port '7893'
-
-config inbound 'dns_in'
-  option enabled '1'
-  option type 'direct'
-  option tag 'dns-in'
-  option listen '::'
-  option listen_port '1053'
-
-config inbound 'mixed'
-  option enabled '0'
-  option type 'mixed'
-  option tag 'mixed-in'
-  option listen '::'
-  option listen_port '7890'
-
-config hako 'firewall'
-  option ipv6 '0'
-  list interface 'lan'
-  list bypass_address '10.0.0.0/8'
-  list bypass_address '100.64.0.0/10'
-  list bypass_address '127.0.0.0/8'
-  list bypass_address '169.254.0.0/16'
-  list bypass_address '172.16.0.0/12'
-  list bypass_address '192.168.0.0/16'
-  list bypass_address '224.0.0.0/4'
-  list bypass_address6 '::1/128'
-  list bypass_address6 'fd00::/8'
-  list bypass_address6 'fe80::/10'
-  list bypass_address6 'ff00::/8'
-  option mark '0x6f62'
-  option output_mark '0x6f63'
-  option route_table '233'
-  option rule_priority '1100'
-
 config hako 'router'
   option proxy '1'
   option dns '1'
   list bypass_user 'dnsmasq'
+
+config profile 'profile_default'
+  option title 'default'
+  option type 'local'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_f50ac653'
+  option id 'cfg10f44b'
+  option builtin 'sniff'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_57b7a20e'
+  option id 'cfg11f44b'
+  option builtin 'hijack_dns'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_0a539848'
+  option id 'local'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_5044d255'
+  option id 'fakeip'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_e29791b7'
+  option id 'cfg056841'
+  option builtin 'service_binding'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_96705830'
+  option id 'cfg066841'
+  option builtin 'fakeip'
+
+config extension
+  option owner 'default'
+  option key 'http_client_b9510ee4'
+  option id 'http_client'
+
+config extension
+  option owner 'default'
+  option key 'rule_set_572aadb1'
+  option id 'cn_ip'
+
+config extension
+  option owner 'default'
+  option key 'rule_set_958072a3'
+  option id 'cn_site'
+
+config extension
+  option owner 'default'
+  option key 'outbound_9af13988'
+  option id 'direct'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_33a9951a'
+  option id 'cfg12f44b'
+  option builtin 'mode_direct'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_b847089a'
+  option id 'cfg13f44b'
+  option builtin 'mode_global'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_747ad6cd'
+  option id 'cfg14f44b'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_23dbb59f'
+  option id 'cfg15f44b'
+
+config extension
+  option owner 'default'
+  option key 'outbound_0dd320a9'
+  option id 'proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_0c5194e9'
+  option id 'final'
+
+config extension
+  option owner 'default'
+  option key 'outbound_9975090e'
+  option id 'global'
+  option hidden '1'
+
+config extension
+  option owner '@device'
+  option key 'inbound_6704dfa0'
+  option id 'tun'

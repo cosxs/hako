@@ -2,7 +2,7 @@
 
 在 OpenWrt 上运行 sing-box 的简约客户端。
 
-> 开发中，尚未可用。规划见 [docs/product-plan.md](docs/product-plan.md)。
+> 开发版本。当前由 [ucode 常驻管理器](docs/openwrt-backend.md) 直接注册 `luci.hako`，面向全新安装。参阅[产品规划](docs/product-plan.md)和[实现进度](IMPLEMENTATION.md)。
 
 ## 环境要求
 
@@ -60,16 +60,26 @@
 | `/etc/config/hako` | 插件设置、接管权限、配置索引、订阅关系、隐藏和启停状态 |
 | `/etc/hako/sing-box.json` | 全部配置共用的入站、日志、Clash API、sing-box API 和缓存 |
 | `/etc/hako/profiles/<id>.json` | sing-box 原生配置，包含各自的出口接口设置，保留导入文件中的本机同名字段 |
-| `/etc/hako/subscriptions/<id>/<group-id>.json` | 各策略组的订阅缓存 |
-| `/var/run/hako/config.json` | 合并并通过检查的运行副本，重载时重建 |
+| `/etc/hako/subscriptions/<id>.<source>.json` | 各策略组或远程配置的活动缓存及待验证内容 |
+| `/etc/hako/state.json` | 提交标记、配置版本、目标代次和文件摘要 |
+| `/etc/hako/recovery.json` | 最近可用的运行配置及应用结果，用于故障恢复 |
+| `/var/run/hako/run/<id>/config.json` | 单次检查和启动共用的候选文件，当前实例由 procd 标识 |
 
 切换配置时本机设置优先。远程完整配置和策略组订阅用途不同，后者只提供节点。只应使用可信来源。原始配置不含运行时展开的订阅节点，依赖订阅的组可能不能单独运行。导出运行配置可获得展开后的快照，引用的本地规则集和证书仍需在目标机器上提供。
 
-升级到存储版本 9 时，Hako 先在 `/etc/hako/backup-v8/` 备份旧 UCI，再迁移各份配置。以升级时当前配置的日志和 API 设置为本机设置。首次安装使用 [默认配置](hako/files/template/default.json) 和 [本机模板](hako/files/template/sing-box.json)。
+## 后台管理
 
-存储版本 10 移除 TProxy 自动接管和旧防火墙设置。版本 9 的 UCI 和本机 JSON 备份在 `/etc/hako/backup-v9/`。已启用或改过参数的旧 TProxy、Mixed 保留为自定义入站。**之前使用 TProxy 自动接管的设备，升级前请先切换到 TUN，或准备好自己的转发规则。**
+procd 启动 [ucode 管理器](hako/files/ucode/manager.uc)，由其独占 `luci.hako`。LuCI 继续提供登录和授权。关闭代理后仍可编辑配置、查看日志和安装内核。首次安装使用[默认配置](hako/files/template/default.json)和[本机模板](hako/files/template/sing-box.json)，代理默认关闭。
 
-存储版本 11 将 `route.auto_detect_interface` 移到各份配置。升级时只为缺少此字段的本地配置补上原本机设置，保留显式值和远程原文。版本 10 的 UCI 和受影响的 JSON 备份在 `/etc/hako/backup-v10/`。新建配置默认开启自动检测，导入配置沿用原文。
+保存成功表示修改已写入设备。管理器合并连续修改，在后台完成预检、切换和就绪确认。页面标题旁显示应用进度。失败时保留已保存的编辑内容，尝试恢复上一次可运行的配置。可修改后再次保存，或点击「重试」。
+
+```sh
+ubus call luci.hako status
+ubus call luci.hako apply_status
+ubus call luci.hako config_read '{"scope":"settings"}'
+```
+
+**旧版需要全新安装。** 先备份原安装包、`/etc/config/hako` 和整个 `/etc/hako/`，停止并卸载旧服务，移走旧配置后再安装同一版本的前后端。管理器不会转换旧存储。恢复新版备份前先停管理服务，将 UCI 和整个数据目录作为一组恢复后再启动。备份含节点、订阅凭据和端点身份，请妥善保管。
 
 ## 安装
 
@@ -79,7 +89,7 @@ wget -O - https://github.com/cosxs/hako/raw/main/install.sh | sh
 
 ## 卸载
 
-会同时删除配置、配置文件和日志。
+默认保留配置、订阅和端点身份。需要彻底删除 Hako 数据时，下载脚本后执行 `sh uninstall.sh --purge`。两种方式都保留独立安装的 sing-box。
 
 ```shell
 wget -O - https://github.com/cosxs/hako/raw/main/uninstall.sh | sh
@@ -104,19 +114,24 @@ make package/luci-app-hako/compile
 | 位置 | 职责 |
 | --- | --- |
 | [web](web/README.md) | React 页面、共享组件和表单编辑操作 |
-| [luci-app-hako](luci-app-hako/) | LuCI 登录入口、权限、rpcd 接口与前端打包 |
+| [luci-app-hako](luci-app-hako/) | LuCI 登录入口、RPC 权限与前端打包 |
 | [hako/files](hako/files/) | OpenWrt 服务、内核安装、订阅、配置与防火墙 |
-| [tests](tests/) | 旧配置迁移、原生 JSON 编辑、策略和防火墙回归测试 |
+| [tests](tests/) | 原生 JSON、事务、应用、订阅和防火墙回归测试 |
 
-在 `hako/files/ucode/` 中，`native.uc` 关联 JSON 配置项与 UCI 扩展信息，`editor.uc` 提供原生快照、批量编辑和标签引用更新。`manage.uc` 调用 `generate.uc` 生成运行副本，检查通过后写入，应用失败时回滚。`legacy.uc` 只供旧版 UCI 导入使用。
+配置读写集中在 [store](hako/files/ucode/store/)，[manager](hako/files/ucode/manager/) 维护队列、快照和后台任务。[jobs/apply.uc](hako/files/ucode/jobs/apply.uc) 使用同一份 [render.uc](hako/files/ucode/render.uc) 输出做检查和切换。[system](hako/files/ucode/system/) 封装内核、网络、日志、安装和运行状态。详见[后端设计](docs/openwrt-backend.md)。
 
 ## 测试
 
-在 `web/` 中执行 `pnpm test`，检查表单产生的原生 JSON 操作、节点协议、嵌套规则、扩展信息和未编辑字段保留。使用 Node.js 24 或更高版本，无需连接路由器。
+| 命令 | 验证内容 |
+| --- | --- |
+| `cd web && pnpm test && pnpm lint && pnpm build` | 表单读写、扩展和未编辑字段保留、类型与生产构建 |
+| `tests/run.sh` | 在临时 UCI 目录中执行原生编辑测试、渲染样例、比对 JSON 并运行 sing-box check。可用 `UCODE` 和 `SING_BOX` 指定程序 |
+| `sh tests/router-manager.sh` | 在私有 ubusd 测试并发、故障恢复、订阅、跨配置引用和任务生命周期 |
+| `sh tests/router-firewall.sh` | 用临时配置和 nft 检查 TUN、DNS、接口、MAC 与用户范围 |
 
-`tests/run.sh` 不带参数时先在临时 UCI 目录里验证原生编辑事务、冲突检测和引用更新，再用 `tests/cases` 下的旧 UCI 样例在临时目录迁移到原生 JSON，运行 `generate.uc`，与各用例的预期结果比对，并用 `sing-box check` 检查生成的配置。在装有 Hako 依赖的设备上，或装有 ucode（含 uci 模块）和 sing-box 的 Linux 上，于仓库根目录运行 `tests/run.sh` 即可；命令路径可用 `UCODE`、`SING_BOX` 环境变量指定。修改生成逻辑后，用 `tests/run.sh --update` 重新生成预期结果，再核对差异。
+**以下两项会修改运行配置，只在使用默认配置的专用 OpenWrt 虚拟机上分别执行。** `ucode tests/router-apply.uc --disposable` 验证合并、端口冲突、失败回退、重试与停机。使用独立的 192.168.72.0/24 测试 LAN、网关 192.168.72.1、已启用双栈 TUN 和 kmod-veth 时，运行 `sh tests/router-network.sh --disposable` 验证 DNS、网络事件、自愈和规则清理。
 
-在 OpenWrt 测试机执行 `sh tests/router-endpoints.sh` 验证端点改名与复制、订阅引用、目录冲突和认证超时。执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名、更新版本、成员筛选和定时间隔。`sh tests/router-firewall.sh`，可单独检查 TUN 的本机流量、DNS 开关、接口和 MAC 范围及绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
+同一测试环境中，`ucode tests/router-load.uc --disposable` 临时关闭代理并在配置副本中测量 100、500、1,000 个节点的读取延迟。`sh tests/router-soak.sh --disposable` 默认运行 24 小时，反复检查提交、缓存、DNS、应用回退和管理器重启。两项测试都需要专用虚拟机，不要并发执行。
 
 ## License
 

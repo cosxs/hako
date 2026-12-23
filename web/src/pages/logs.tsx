@@ -49,7 +49,7 @@ function LogSettingsFields({ values }: { values: LogSettings }) {
   const invalid = autoClean && !validDays(days)
 
   const save = useMutation({
-    mutationFn: () => saveLogSettings({ autoClean, retentionDays: autoClean ? days : values.retentionDays }),
+    mutationFn: () => saveLogSettings({ revision: values.revision, autoClean, retentionDays: autoClean ? days : values.retentionDays }),
     onSuccess: () => {
       toast.success('已保存日志设置')
       queryClient.invalidateQueries({ queryKey: ['hako', 'log-settings'] })

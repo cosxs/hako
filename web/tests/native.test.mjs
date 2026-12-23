@@ -58,12 +58,12 @@ globalThis.fetch = async (url, options) => {
   assert.equal(url, '/ubus')
   assert.equal(session, 'test-session')
   assert.equal(object, 'luci.hako')
-  assert.equal(method, 'config_write')
-  assert.equal(payload.action, 'native')
-  const data = JSON.parse(payload.data)
+  assert.equal(method, 'config_save')
+  assert.ok(['profile', 'inbound'].includes(payload.scope))
+  const data = payload
   assert.equal(data.revision, 'test-revision')
   writes.push(data.ops)
-  return Response.json({ result: [0, { result: true }] })
+  return Response.json({ result: [0, { saved: true }] })
 }
 async function submitted(write) {
   const before = writes.length
@@ -1041,15 +1041,16 @@ test('a DNS protocol switch uses only the new fields', async () => {
   assert.deepEqual(newServer.value, { type: 'local' })
 })
 
-test('failed writes release the queue and never leak operations into a later save', async () => {
+test('concurrent writes report server revision conflicts without leaking operations into later saves', async () => {
   const fetch = globalThis.fetch
   const profile = source(item('log', 'log', { level: 'warn' }))
   const write = () => logConfig.saveLog(profile, { ...logConfig.logValues(profile), level: 'info' })
   try {
-    globalThis.fetch = async () => Response.json({ result: [0, { result: false, error: 'conflict' }] })
-    const pending = write()
-    await assert.rejects(write(), /正在保存/)
-    await assert.rejects(pending, /conflict/)
+    let attempts = 0
+    globalThis.fetch = async () => Response.json({ result: [0, ++attempts === 1
+      ? { saved: true } : { error: 'revision_conflict' }] })
+    await Promise.all([write(), assert.rejects(write(), /草稿仍然保留/)])
+    assert.equal(attempts, 2)
   } finally {
     globalThis.fetch = fetch
   }

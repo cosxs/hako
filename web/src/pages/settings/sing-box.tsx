@@ -8,8 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { control, CORE_UPLOAD, coreInstall, coreInstallStatus, coreLatest, statusQuery } from '@/lib/hako'
-import { upload } from '@/lib/ubus'
+import { control, coreInstall, coreInstallStatus, coreLatest, statusQuery } from '@/lib/hako'
 
 // sing-box in the settings: its version and build tags, installing or
 // updating it, and the service of its own package taken over by Hako
@@ -20,7 +19,7 @@ export function SingBoxSection() {
 
   const takeover = useMutation({
     mutationFn: () => control('takeover'),
-    onSuccess: () => toast.success('已接管 sing-box 服务并启动'),
+    onSuccess: () => toast.success('已接管 sing-box 服务，正在启动'),
     onError: (error: Error) => toast.error(error.message),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['hako'] }),
   })
@@ -70,27 +69,25 @@ export function SingBoxSection() {
 function CoreInstallDialog({ minVersion, onOpenChange }: { minVersion: string; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
   const latest = useQuery({ queryKey: ['hako', 'core-latest'], queryFn: coreLatest, retry: false, staleTime: 60_000 })
-  const [started, setStarted] = useState(false)
+  const [taskId, setTaskId] = useState('')
+  const started = !!taskId
   const file = useRef<HTMLInputElement>(null)
 
   const start = useMutation({
     mutationFn: async (source: { github: true } | { upload: File }) => {
-      if ('upload' in source) {
-        await upload(CORE_UPLOAD, source.upload)
-        await coreInstall('upload')
-      } else await coreInstall('github')
+      return coreInstall('upload' in source ? source.upload : undefined)
     },
-    onSuccess: () => setStarted(true),
+    onSuccess: (id) => setTaskId(id),
     onError: (error: Error) => toast.error(`无法开始安装：${error.message}`),
   })
 
   const status = useQuery({
-    queryKey: ['hako', 'core-install-status'],
-    queryFn: coreInstallStatus,
+    queryKey: ['hako', 'core-install-status', taskId],
+    queryFn: () => coreInstallStatus(taskId),
     enabled: started,
     refetchInterval: (query) => (query.state.data && !query.state.data.running ? false : 1000),
   })
-  const done = started && status.data && !status.data.running && status.data.success != null
+  const done = started && (status.isError || status.data?.running === false)
   const output = useRef<HTMLPreElement>(null)
 
   useEffect(() => {
@@ -165,7 +162,7 @@ function CoreInstallDialog({ minVersion, onOpenChange }: { minVersion: string; o
             ref={output}
             className="max-h-72 min-h-32 overflow-auto rounded-lg border bg-muted/30 px-3.5 py-2.5 font-mono text-xs leading-5 whitespace-pre-wrap"
           >
-            {status.data?.log || '正在开始…'}
+            {status.error?.message || status.data?.log || '正在开始…'}
           </pre>
         )}
 

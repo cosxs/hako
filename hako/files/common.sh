@@ -1,26 +1,11 @@
 #!/bin/sh
-# shellcheck disable=SC2034
-
 CORE="/usr/bin/sing-box"
 # The GitHub installer and CI use the same release as the runtime minimum.
 CORE_MIN_VERSION="1.15.0-beta.3"
-GENERATOR="/usr/share/hako/ucode/generate.uc"
-FIREWALL="/usr/share/hako/ucode/firewall.uc"
-MODE_SCRIPT="/usr/share/hako/ucode/mode.uc"
-INSPECT="/usr/share/hako/ucode/inspect.uc"
-SUBSCRIPTION_DIR="/etc/hako/subscriptions"
 RUN_DIR="/var/run/hako"
-RUN_CONFIG="$RUN_DIR/config.json"
 LOG_DIR="/var/log/hako"
 APP_LOG="$LOG_DIR/app.log"
 CORE_LOG="$LOG_DIR/core.log"
-FIREWALL_STATE="$RUN_DIR/firewall.state"
-# left by earlier versions, which sent the queries of dnsmasq to sing-box
-DNSMASQ_STATE="$RUN_DIR/dnsmasq.state"
-RESOLVER_RULE_STATE="$RUN_DIR/resolver-rule.state"
-# left by a reload that restarts sing-box with a new config, for the runner
-# that stops to leave what a tun set up to the next one
-RELOADING="$RUN_DIR/reloading"
 
 log() {
   mkdir -p "$LOG_DIR"
@@ -143,45 +128,6 @@ core_service_off() {
   return 0
 }
 
-# set the outbound mode chosen in Hako on the running sing-box; $1 is how
-# often to try, half a second apart, while sing-box is still starting
-apply_mode() {
-  ucode "$MODE_SCRIPT" "$RUN_CONFIG" "${1:-1}" >/dev/null 2>> "$APP_LOG"
-}
-
-# inspect <what>: what the shell needs from the config sing-box runs, read by
-# inspect.uc for the functions below named the same
-inspect() {
-  ucode "$INSPECT" "$RUN_CONFIG" "$1" 2> /dev/null
-}
-
-# Check all required protocol:port pairs in a single netstat snapshot.
-# tcp6/udp6 and IPv4 listeners share the same protocol names here.
-listeners_ready() {
-  netstat -lntu 2>/dev/null | awk -v expected="$1" '
-    BEGIN { n = split(expected, want, " ") }
-    $1 ~ /^(tcp|udp)6?$/ {
-      sub(/^.*:/, "", $4)
-      listening[substr($1, 1, 3) ":" $4] = 1
-    }
-    END {
-      for (i = 1; i <= n; i++)
-        if (!(want[i] in listening)) exit 1
-    }'
-}
-
-# wait_for_listen <protocol:port list> <pid>
-wait_for_listen() {
-  local i=0
-  while [ "$i" -lt 100 ]; do
-    kill -0 "$2" 2>/dev/null || return 1
-    listeners_ready "$1" && return 0
-    ucode -e 'sleep(100)'
-    i=$((i + 1))
-  done
-  return 2
-}
-
 # core_localtime: sing-box (Go) takes no POSIX TZ string such as CST-8, only
 # a zoneinfo name or a TZif file, and OpenWrt has no zoneinfo by default.
 # Write a TZif file holding just one UTC type and the zone of /etc/TZ as its
@@ -199,124 +145,4 @@ core_localtime() {
   # shellcheck disable=SC2059
   printf "$h$h\n%s\n" "$tz" > "$file" || return 1
   echo "$file"
-}
-
-# dnsmasq_down: dnsmasq is the router's resolver, which the local DNS server
-# of sing-box asks, so it keeps its upstream servers; earlier versions sent
-# its queries to sing-box while it ran, and what they left is removed here
-dnsmasq_down() {
-  local file
-
-  [ -f "$DNSMASQ_STATE" ] || return 0
-
-  while read -r file; do
-    rm -f "$file"
-  done < "$DNSMASQ_STATE"
-  rm -f "$DNSMASQ_STATE"
-
-  /etc/init.d/dnsmasq restart > /dev/null 2>&1
-  log "dnsmasq uses its upstream servers again"
-}
-
-# uses_tun_route: whether the config sing-box runs has a tun inbound that
-# sets up routes and nftables rules (auto_route)
-uses_tun_route() {
-  inspect uses_tun_route
-}
-
-# tun_route_params: the route table, rule priority, input and output marks
-# and fallback rule priority of that tun inbound, for core_cleanup
-tun_route_params() {
-  inspect tun_route_params
-}
-
-# core_cleanup <table> <priority> <input mark> <output mark> <fallback>: remove
-# what a tun inbound with auto_route sets up, as given by tun_route_params.
-# sing-box removes it itself when it stops, but not when it crashes or is
-# killed, and its nftables table then sends traffic nowhere. Only the rules
-# that look like its own are removed, one by one: at priorities <priority> to
-# <priority>+3 those with its marks, table, goto or nop; at <fallback> those
-# looking up its table; and at priority 1 the one auto_redirect adds for its
-# redirect routes, whose table number is random and in no config.
-core_cleanup() {
-  local table="$1" start="$2" input="$3" output="$4" fallback="$5"
-  local family pref rest
-
-  nft delete table inet sing-box 2> /dev/null
-
-  for family in -4 -6; do
-    ip "$family" rule 2> /dev/null | awk -v table="$table" -v start="$start" \
-      -v input="$input" -v output="$output" -v fallback="$fallback" '
-      {
-        pref = $1; sub(/:$/, "", pref); pref += 0
-        rest = $0; sub(/^[^:]*:[ \t]*/, "", rest)
-        line = " " rest " "
-        if (pref >= start && pref <= start + 3 &&
-            (line ~ " fwmark (" input "|" output ")[ /]" ||
-             line ~ " lookup " table " " || line ~ / goto / || line ~ / nop /) ||
-            pref == fallback && line ~ " lookup " table " " ||
-            pref == 1 && rest ~ /^from all lookup [0-9]+$/ && $NF !~ /^(0|253|254|255)$/)
-          print pref, rest
-      }' | while read -r pref rest; do
-      # shellcheck disable=SC2086
-      ip "$family" rule del pref "$pref" $rest 2> /dev/null
-      # the table of the redirect routes is left with them
-      case "$pref $rest" in
-      "1 from all lookup "*) ip "$family" route flush table "${rest##* }" 2> /dev/null ;;
-      esac
-    done
-    ip "$family" route flush table "$table" 2> /dev/null
-  done
-
-  return 0
-}
-
-# The auto_redirect fallback lookup runs even for UIDs excluded by nft.
-# Stop it catching those sockets while the kernel selects an IPv6 source.
-resolver_rule_up() {
-  local pref="$(($1 - 1))" uid
-  resolver_rule_down
-  for uid in $(inspect tun_exclude_uids); do
-    if ! ip -4 rule add pref "$pref" uidrange "$uid-$uid" unreachable 2>> "$APP_LOG"; then
-      log "failed to keep UID $uid out of the tun fallback"
-      continue
-    fi
-    ip -6 rule add pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
-    echo "$pref $uid" >> "$RESOLVER_RULE_STATE"
-  done
-}
-
-resolver_rule_down() {
-  local pref uid
-  [ -f "$RESOLVER_RULE_STATE" ] || return 0
-  while read -r pref uid; do
-    ip -4 rule del pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
-    ip -6 rule del pref "$pref" uidrange "$uid-$uid" unreachable 2> /dev/null
-  done < "$RESOLVER_RULE_STATE"
-  rm -f "$RESOLVER_RULE_STATE"
-}
-
-# Only manage Hako's own TUN companion table, never the rules or policy
-# routes that forward packets to a user-created transparent listener.
-firewall_up() {
-  local rules="$RUN_DIR/firewall.nft.$$"
-
-  # Replace our table in a single transaction. A failed service lookup or
-  # invalid rule must not remove the previous LAN and router protections.
-  if ! ucode "$FIREWALL" "$RUN_CONFIG" > "$rules" 2>> "$APP_LOG" ||
-     ! { echo "add table inet hako"; echo "delete table inet hako"; cat "$rules"; } | nft -f - 2>> "$APP_LOG"; then
-    log "failed to set up the firewall"
-    rm -f "$rules"
-    return 1
-  fi
-  mv "$rules" "$RUN_DIR/firewall.nft"
-  : > "$FIREWALL_STATE"
-  log "firewall set up"
-}
-
-firewall_down() {
-  [ -f "$FIREWALL_STATE" ] || return 0
-  nft delete table inet hako 2> /dev/null
-  rm -f "$RUN_DIR/firewall.nft" "$FIREWALL_STATE"
-  log "firewall removed"
 }

@@ -12,7 +12,7 @@ export const groupStateQuery = (profile: string) => queryOptions({
   queryKey: ['hako', 'group-state', profile],
   enabled: !!profile,
   queryFn: async () => {
-    const state = await call<GroupState & { error?: string }>('luci.hako', 'group_state')
+    const state = await call<GroupState & { error?: string }>('luci.hako', 'config_read', { scope: 'groups', profile })
     if (state.error) throw new Error(state.error)
     return state
   },

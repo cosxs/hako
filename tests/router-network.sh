@@ -1,0 +1,132 @@
+#!/bin/sh
+# Only in a disposable OpenWrt VM with an isolated 192.168.72.0/24 LAN.
+# Requires ip-full and kmod-veth. Restores the configuration on exit.
+set -eu
+[ "${1:-}" = --disposable ] || { echo 'requires a disposable VM' >&2; exit 2; }
+umask 077
+here=$(cd "$(dirname "$0")" && pwd)
+ip -o -4 addr show br-lan | grep -q '192.168.72.1/24'
+lan=hako-test-$$
+rpc() { ubus -t 12 -S call luci.hako "$@"; }
+status() { rpc apply_status; }
+get() { jsonfilter -s "$1" -e "@.$2"; }
+revision() { rpc config_read '{"scope":"settings"}' | jsonfilter -e '@.revision'; }
+wait_applied() {
+	for i in $(seq 1 90); do
+		s=$(status)
+		case "$(get "$s" apply_state)" in
+			applied) [ "$(get "$s" applied_generation)" != "$1" ] || return 0 ;;
+			failed) echo "$s" >&2; return 1 ;;
+		esac
+		ucode -e 'sleep(150)'
+	done
+	echo "$s" >&2
+	return 1
+}
+commit() {
+	reply=$(rpc config_save "{\"revision\":\"$(revision)\",$1}")
+	[ "$(get "$reply" saved)" = true ] || { echo "$reply" >&2; return 1; }
+	wait_applied "$(get "$reply" desired_generation)"
+}
+settings() { commit "\"scope\":\"settings\",\"changes\":{\"router\":$1}"; }
+tun() { commit "\"scope\":\"inbound\",\"ops\":[{\"kind\":\"inbound\",\"id\":\"tun\",\"action\":\"set\",$1}]"; }
+dns() { ip netns exec "$lan" nslookup -type=A "$1.hako.test" "$2"; }
+s=$(status)
+[ "$(get "$s" running_profile)" = default ] && [ "$(get "$s" network.tun)" = hako-tun ] || exit 1
+[ "$(get "$s" network.ipv6)" = true ]
+[ "$(get "$s" network.dns_port)" = 1053 ]
+[ "$(get "$s" network.redirect)" = true ]
+initial_pid=$(get "$s" core_pid)
+tmp=$(mktemp -d /tmp/hako-net.XXXXXXXX)
+restore=
+sentinel=
+cleanup() {
+	set +e
+	ip netns delete "$lan"
+	if [ -n "$restore" ]; then
+		ucode "$tmp/restore.uc" "$tmp"
+	fi
+	if [ -n "$sentinel" ]; then
+		ip -4 rule del pref 9003 from 203.0.113.29/32 lookup 17631
+	fi
+	rm -r "$tmp"
+}
+ip netns add "$lan"
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+rpc config_read '{"scope":"settings"}' >"$tmp/settings"
+rpc config_read '{"scope":"inbound"}' >"$tmp/inbounds"
+cat >"$tmp/restore.uc" <<'UC'
+import * as fs from 'fs';
+import {connect} from 'ubus';
+const bus=connect(null,12);
+const saved=json(fs.readfile(ARGV[0]+'/inbounds')).items[0];
+const router=json(fs.readfile(ARGV[0]+'/settings')).settings.router;
+function load(scope){return bus.call('luci.hako','config_read',{scope});}
+function save(scope, data) {
+  const r=bus.call('luci.hako','config_save',{scope,revision:load(scope).revision,...data});
+  if (!r?.saved) die('restore failed for '+scope);
+}
+const row=load('inbound').items[0];
+const patch={}, unset=[];
+for(let k in ['address','include_interface','exclude_interface','exclude_mac_address','include_mac_address']) {
+  if(k in saved.value) patch[k]=saved.value[k];
+  else if(k in row.value) push(unset,k);
+}
+save('inbound',{ops:[{kind:'inbound',id:'tun',action:'set',value:patch,unset,extra:{enabled:true}}]});
+save('settings',{changes:{router:{proxy:router.proxy,dns:router.dns,bypass_service:router.bypass_service??[]}}});
+UC
+ip link add "hk$$" type veth peer name eth0 netns "$lan"
+ip link set "hk$$" master br-lan up
+ip -n "$lan" link set lo up
+ip -n "$lan" link set eth0 address 02:48:41:4b:4f:02 up
+ip -n "$lan" addr add 192.168.72.233/24 dev eth0
+ip -n "$lan" route add default via 192.168.72.1
+sleep 1
+dns web 192.168.72.1 | grep -q 'Address: 198.18.'
+dns external 203.0.113.53 | grep -q 'Address: 198.18.'
+nslookup -type=A router.hako.test 127.0.0.1 | grep -q 'Address: 198.18.'
+nslookup -type=AAAA v6.hako.test ::1 | grep -q 'Address: 2001:2:'
+ip netns exec "$lan" ucode "$here/network-peer.uc" 192.168.72.1
+echo 'ok TCP/UDP DNS for LAN, external server and local machine'
+restore=1
+settings '{"proxy":"1","dns":"0"}'
+nft list table inet hako | grep -q 'th dport 53 counter .*meta mark set'
+dns client2 192.168.72.1 | grep -q 'Address: 198.18.'
+settings '{"proxy":"0","dns":"1","bypass_service":["dnsmasq"]}'
+nslookup -type=A router3.hako.test 127.0.0.1 | grep -q 'Address: 198.18.'
+nft list table inet hako | grep -q 'cgroup '
+[ "$(get "$(status)" core_pid)" = "$initial_pid" ]
+settings '{"proxy":"1","dns":"1","bypass_service":[]}'
+echo 'ok independent router traffic/DNS, cgroup bypass and stable PID'
+fw4 reload
+nft delete table inet hako
+ip -4 rule del pref 32767 uidrange 453-453 unreachable
+ubus send network.interface '{"interface":"lan","action":"ifupdate"}'
+sleep 3
+ip -4 rule | grep -q 'uidrange 453-453 unreachable'
+nft list table inet hako | grep -q 'chain dstnat'
+[ "$(get "$(status)" core_pid)" = "$initial_pid" ]
+echo 'ok fw4 reload, table and UID-rule repair'
+if ip -4 rule | grep -q '^9003:'; then exit 1; fi
+ip -4 rule add pref 9003 from 203.0.113.29/32 lookup 17631
+sentinel=1
+tun '"value":{"exclude_mac_address":["02:48:41:4b:4f:02"]}'
+ip -4 rule | grep -q 'from 203.0.113.29 lookup 17631'
+nft list table inet hako | grep -qi '02:48:41:4b:4f:02'
+tun '"unset":["exclude_mac_address"],"value":{"include_interface":["br-lan"]}'
+dns included 192.168.72.1 | grep -q 'Address: 198.18.'
+echo 'ok MAC and interface scope'
+tun '"unset":["include_interface"],"value":{"address":["172.19.0.1/30"]}'
+nft list table inet hako | grep -q 'chain forward_ipv6'
+tun '"extra":{"enabled":false}'
+if nft list tables | grep -qE 'inet (sing-box|hako)$'; then exit 1; fi
+if ip rule | grep -qE 'lookup 2022|uidrange 453'; then exit 1; fi
+ip -4 rule | grep -q 'from 203.0.113.29 lookup 17631'
+ip -4 rule del pref 9003 from 203.0.113.29/32 lookup 17631
+sentinel=
+ucode "$tmp/restore.uc" "$tmp"
+wait_applied "$(get "$(status)" desired_generation)"
+dns restored 192.168.72.1 | grep -q 'Address: 198.18.'
+restore=
+echo 'ok IPv6 protection, clean TUN disable, unrelated rule and restored traffic'

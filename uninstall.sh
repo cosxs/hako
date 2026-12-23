@@ -1,10 +1,29 @@
 #!/bin/sh
-# Remove Hako together with its config, profiles and logs. The sing-box core is kept.
-#   wget -O - https://github.com/cosxs/hako/raw/main/uninstall.sh | sh
-
-# shellcheck disable=SC2046
-apk del $(apk info 2> /dev/null | grep '^luci-i18n-hako-') luci-app-hako hako
-
-rm -rf /etc/config/hako /etc/config/hako_* /etc/hako /var/run/hako /var/log/hako
-
-echo "Hako removed."
+# Preserve configuration and endpoint identities unless --purge is explicit.
+set -eu
+purge=0
+case "${1:-}" in
+  --purge) purge=1 ;;
+  '') ;;
+  *) echo 'Usage: uninstall.sh [--purge]' >&2; exit 2 ;;
+esac
+if [ -x /etc/init.d/hako ]; then
+  /etc/init.d/hako disable
+  /etc/init.d/hako stop
+  [ ! -e /var/run/hako/network.json ] || { echo 'Network cleanup failed' >&2; exit 1; }
+fi
+set --
+for pkg in $(apk info 2>/dev/null | grep -E '^(hako|luci-app-hako|luci-i18n-hako-[a-z0-9-]+)$'); do
+  set -- "$@" "$pkg"
+done
+if [ "$#" -gt 0 ]; then
+  apk del "$@"
+  /etc/init.d/rpcd reload
+fi
+rm -rf /var/run/hako /var/log/hako
+if [ "$purge" = 1 ]; then
+  rm -rf /etc/config/hako /etc/hako
+  echo "Hako and its data removed."
+else
+  echo "Hako removed. Settings and profiles retained."
+fi

@@ -22,7 +22,10 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import {
+  addRemote,
+  copyProfile,
   createProfile,
+  refreshProfile,
   deleteProfile,
   editProfile,
   sourceProfile,
@@ -44,7 +47,7 @@ function describe(summary?: ProfileSummary) {
 }
 
 // a title asked for: a new profile's, another one, or an imported one's
-type DocumentType = 'raw' | 'site' | 'runtime'
+type DocumentType = 'raw' | 'site' | 'runtime' | 'actual'
 type Naming = { kind: 'remote' } | { kind: 'copy'; profile: ProfileEntry } | { kind: 'create' } | { kind: 'rename'; profile: ProfileEntry } | { kind: 'import'; content: string; title: string }
 
 // the profiles as Surge lists them: the one in use checked, a click selects
@@ -68,16 +71,16 @@ export function ProfilesPage() {
   const chosen = data?.profiles.find((profile) => profile.name === (selected ?? current)) ?? null
 
   const use = useMutation({
-    mutationFn: (profile: ProfileEntry) => switchProfile(profile.name),
-    onSuccess: (reloaded, profile) => {
-      toast.success(reloaded ? `已切换到 ${profile.title}，已生效` : `已切换到 ${profile.title}，服务未运行，启动后生效`)
+    mutationFn: (profile: ProfileEntry) => switchProfile(profile.name, data!.revision),
+    onSuccess: (_, profile) => {
+      toast.success('已选择 ' + profile.title)
       queryClient.invalidateQueries({ queryKey: ['hako'] })
     },
     onError: (error: Error, profile) => toast.error(`无法切换到 ${profile.title}：${error.message}`),
   })
 
   const remove = useMutation({
-    mutationFn: (profile: ProfileEntry) => deleteProfile(profile.name),
+    mutationFn: (profile: ProfileEntry) => deleteProfile(profile.name, data!.revision),
     onSuccess: (_, profile) => {
       toast.success(`已删除 ${profile.title}`)
       setDeleting(null)
@@ -88,7 +91,7 @@ export function ProfilesPage() {
   })
 
   const refresh = useMutation({
-    mutationFn: (profile: ProfileEntry) => editProfile('refresh', profile.name, {}),
+    mutationFn: (profile: ProfileEntry) => refreshProfile(profile.name),
     onSuccess: () => {
       toast.success('远程配置已更新')
       queryClient.invalidateQueries({ queryKey: ['hako'] })
@@ -165,7 +168,11 @@ export function ProfilesPage() {
             {chosen?.type === 'remote' ? '查看原始配置…' : '编辑配置…'}
           </Button>
           <Button variant="outline" size="sm" disabled={!chosen}
-            onClick={() => chosen && setViewing({ profile: chosen, kind: 'runtime' })}>运行配置…</Button>
+            onClick={() => chosen && setViewing({ profile: chosen, kind: 'runtime' })}>配置预览…</Button>
+          {(
+            <Button variant="outline" size="sm" disabled={!chosen}
+              onClick={() => chosen && setViewing({ profile: chosen, kind: 'actual' })}>实际运行…</Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger disabled={!chosen || busy} render={<Button variant="outline" size="sm" />}>
               更多<ChevronDownIcon />
@@ -202,6 +209,7 @@ export function ProfilesPage() {
       {naming && (
         <NameDialog
           naming={naming}
+          revision={data.revision}
           titles={data.profiles.filter((profile) => naming.kind !== 'rename' || profile.name !== naming.profile.name).map((profile) => profile.title)}
           onDone={(name) => {
             if (name) setSelected(name)
@@ -239,7 +247,7 @@ const NAMING = {
 
 // the title of a new profile, another title of one, or the title of one
 // imported; done with the name of the profile, or none when cancelled
-function NameDialog({ naming, titles, onDone }: { naming: Naming; titles: string[]; onDone: (name?: string) => void }) {
+function NameDialog({ revision, naming, titles, onDone }: { revision: string; naming: Naming; titles: string[]; onDone: (name?: string) => void }) {
   const queryClient = useQueryClient()
   const [url, setUrl] = useState('')
   const [hours, setHours] = useState('24')
@@ -250,11 +258,11 @@ function NameDialog({ naming, titles, onDone }: { naming: Naming; titles: string
 
   const save = useMutation({
     mutationFn: async () => {
-      if (naming.kind === 'copy') return editProfile('copy', '', { source: naming.profile.name, title })
-      if (naming.kind === 'remote') return editProfile('remote', '', { title, url: url.trim(), interval: hours + 'h' })
-      if (naming.kind === 'create') return createProfile(title)
-      if (naming.kind === 'import') return importProfile(naming.content, title)
-      await renameProfile(naming.profile.name, title)
+      if (naming.kind === 'copy') return (await copyProfile(naming.profile.name, title, revision)).name
+      if (naming.kind === 'remote') return (await addRemote(title, url.trim(), hours + 'h')).name
+      if (naming.kind === 'create') return (await createProfile(title, revision)).name
+      if (naming.kind === 'import') return (await importProfile(naming.content, title, revision)).name
+      await renameProfile(naming.profile.name, title, revision)
       return naming.profile.name
     },
     onSuccess: (name) => {
@@ -309,13 +317,13 @@ function NameDialog({ naming, titles, onDone }: { naming: Naming; titles: string
 function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEntry; kind: DocumentType; onOpenChange: (open: boolean) => void }) {
   const [local, setLocal] = useState<{ content: string; revision: string; name: string } | null>(null)
   const client = useQueryClient()
-  const runtime = kind === 'runtime'
+  const runtime = kind === 'runtime' || kind === 'actual'
   const device = kind === 'site' || !!local
   const readOnly = runtime || (!device && profile.type === 'remote')
   const [draft, setDraft] = useState<string | null>(null)
   const { data, error, isPending } = useQuery({
     queryKey: ['hako', 'profile-view', profile.name, kind],
-    queryFn: () => runtime ? viewProfile(profile.name) : sourceProfile(profile.name, kind === 'site'),
+    queryFn: () => runtime ? viewProfile(profile.name, kind === 'actual') : sourceProfile(profile.name, kind === 'site'),
     retry: false,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -354,10 +362,10 @@ function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEntry; ki
   const save = useMutation({
     mutationFn: async () => {
       importedTitle(content, '')
-      return editProfile(device ? 'site' : 'raw', local?.name ?? profile.name, { content, revision: local?.revision ?? data?.revision })
+      return editProfile(device ? 'device' : 'raw', local?.name ?? profile.name, content, local?.revision ?? data?.revision)
     },
     onSuccess: () => {
-      toast.success('已检查并保存配置')
+      toast.success('已保存配置')
       client.invalidateQueries({ queryKey: ['hako'] })
       onOpenChange(false)
     },
@@ -366,9 +374,10 @@ function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEntry; ki
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(44rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
         <DialogHeader className="border-b px-6 pt-5 pb-3.5">
-          <DialogTitle>{device ? '本机配置 · sing-box.json' : profile.title + (runtime ? ' · 运行配置' : ' · 原始配置')}</DialogTitle>
+          <DialogTitle>{device ? '本机配置 · sing-box.json' : profile.title + (runtime ? (kind === 'actual' ? ' · 实际运行' : ' · 配置预览') : ' · 原始配置')}</DialogTitle>
           <DialogDescription>
             {device ? '所有配置共享。入站和 API 的启用状态在对应页面管理。' :
+              kind === 'actual' ? '运行实例当前使用的配置。导出可能含节点凭据和 API 密钥。' :
               runtime ? '按当前本机设置和订阅生成，只读。导出文件可能包含节点凭据和 API 密钥。' :
               readOnly ? '远程配置只读。需要编辑时请先复制为本地配置。' :
               '保存时检查合并结果。入站、日志、API 和缓存使用本机设置，订阅节点在运行时展开。'}

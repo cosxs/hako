@@ -1,0 +1,19 @@
+{
+  "$schema": "https://sing-box.sagernet.org/schema.json",
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "Direct"
+    }
+  ],
+  "http_clients": [],
+  "dns": {
+    "servers": [],
+    "rules": []
+  },
+  "route": {
+    "rules": [],
+    "rule_set": [],
+    "auto_detect_interface": true
+  }
+}

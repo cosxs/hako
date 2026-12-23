@@ -1,0 +1,352 @@
+{
+  "$schema": "https://sing-box.sagernet.org/schema.json",
+  "dns": {
+    "final": "remote",
+    "strategy": "ipv4_only",
+    "optimistic": true,
+    "servers": [
+      {
+        "type": "local",
+        "tag": "local"
+      },
+      {
+        "type": "udp",
+        "tag": "alidns",
+        "server": "223.5.5.5"
+      },
+      {
+        "type": "fakeip",
+        "tag": "fakeip",
+        "inet4_range": "198.18.0.0/15",
+        "inet6_range": "2001:2::/48"
+      },
+      {
+        "type": "https",
+        "tag": "remote",
+        "detour": "Proxy",
+        "server": "1.1.1.1"
+      }
+    ],
+    "rules": [
+      {
+        "domain_suffix": [
+          "lan",
+          "10.in-addr.arpa",
+          "168.192.in-addr.arpa"
+        ],
+        "domain_regex": [
+          "\\.(1[6-9]|2[0-9]|3[01])\\.172\\.in-addr\\.arpa$"
+        ],
+        "server": "local"
+      },
+      {
+        "action": "evaluate",
+        "server": "alidns",
+        "timeout": "2s"
+      },
+      {
+        "match_response": true,
+        "rule_set": [
+          "geoip-cn"
+        ],
+        "action": "respond"
+      },
+      {
+        "match_response": true,
+        "response_rcode": "NOERROR",
+        "ip_accept_any": true,
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "fakeip",
+        "rewrite_ttl": 1
+      },
+      {
+        "match_response": true,
+        "response_rcode": "NOERROR",
+        "action": "respond"
+      },
+      {
+        "match_response": true,
+        "response_rcode": "NXDOMAIN",
+        "action": "respond"
+      },
+      {
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "fakeip",
+        "rewrite_ttl": 1
+      }
+    ]
+  },
+  "route": {
+    "final": "Proxy",
+    "default_domain_resolver": "alidns",
+    "find_neighbor": true,
+    "rule_set": [
+      {
+        "tag": "geoip-cn",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+        "update_interval": "24h",
+        "initial_path": "/usr/share/hako/rule-set/geoip-cn.srs"
+      },
+      {
+        "tag": "geosite-cn",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://example.com/geosite-cn.srs"
+      }
+    ],
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": [
+          "dns"
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "Direct"
+      },
+      {
+        "clash_mode": "Direct",
+        "outbound": "Direct"
+      },
+      {
+        "clash_mode": "Global",
+        "outbound": "Global"
+      },
+      {
+        "port": [
+          853
+        ],
+        "action": "reject"
+      },
+      {
+        "protocol": [
+          "quic"
+        ],
+        "action": "reject"
+      },
+      {
+        "rule_set": [
+          "geoip-cn"
+        ],
+        "outbound": "Direct"
+      },
+      {
+        "type": "logical",
+        "mode": "and",
+        "outbound": "Auto",
+        "rules": [
+          {
+            "source_ip_cidr": [
+              "192.168.1.50/32"
+            ],
+            "network": [
+              "tcp"
+            ],
+            "port": [
+              443
+            ]
+          },
+          {
+            "type": "logical",
+            "mode": "or",
+            "rules": [
+              {
+                "domain_suffix": [
+                  "netflix.com"
+                ]
+              },
+              {
+                "type": "logical",
+                "mode": "and",
+                "rules": [
+                  {
+                    "domain_keyword": [
+                      "nflx"
+                    ],
+                    "ip_version": 4
+                  },
+                  {
+                    "rule_set": [
+                      "geosite-cn"
+                    ],
+                    "invert": true
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "rule_set": [
+              "geoip-cn"
+            ],
+            "invert": true
+          }
+        ]
+      },
+      {
+        "network": [
+          "tcp"
+        ],
+        "action": "sniff",
+        "sniffer": [
+          "http",
+          "tls"
+        ],
+        "timeout": "600ms"
+      },
+      {
+        "type": "logical",
+        "mode": "or",
+        "action": "resolve",
+        "server": "local",
+        "strategy": "prefer_ipv4",
+        "timeout": "3s",
+        "disable_cache": true,
+        "disable_optimistic_cache": true,
+        "rewrite_ttl": 0,
+        "client_subnet": "192.0.2.0/24",
+        "rules": [
+          {
+            "domain_suffix": [
+              "example.org"
+            ]
+          }
+        ]
+      },
+      {
+        "network": [
+          "icmp"
+        ],
+        "action": "reject",
+        "method": "reply",
+        "no_drop": true
+      },
+      {
+        "domain": [
+          "example.net"
+        ],
+        "action": "route-options",
+        "override_address": "192.0.2.1",
+        "override_port": 8443,
+        "network_strategy": "default",
+        "fallback_delay": "250ms",
+        "udp_disable_domain_unmapping": true,
+        "udp_connect": true,
+        "udp_timeout": "45s",
+        "tls_fragment": "segment",
+        "tls_fragment_fallback_delay": "300ms",
+        "tls_spoof": "example.org",
+        "tls_spoof_method": "wrong-sequence"
+      },
+      {
+        "ip_cidr": [
+          "192.0.2.0/24"
+        ],
+        "action": "bypass"
+      },
+      {
+        "port": [
+          123
+        ],
+        "action": "bypass",
+        "outbound": "Direct",
+        "udp_timeout": "15s"
+      },
+      {
+        "domain": [
+          "example.com"
+        ],
+        "outbound": "Direct",
+        "override_port": 8000
+      }
+    ],
+    "auto_detect_interface": true
+  },
+  "ntp": {
+    "enabled": false,
+    "server": "ntp.aliyun.com",
+    "server_port": 123,
+    "interval": "30m"
+  },
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "Direct"
+    },
+    {
+      "type": "shadowsocks",
+      "tag": "HK 01",
+      "server": "192.0.2.1",
+      "server_port": 8388,
+      "method": "aes-128-gcm",
+      "password": "placeholder-password",
+      "udp_over_tcp": {
+        "enabled": true,
+        "version": 1
+      }
+    },
+    {
+      "type": "vmess",
+      "tag": "US 01",
+      "server": "node.example.com",
+      "server_port": 443,
+      "uuid": "00000000-0000-0000-0000-000000000000",
+      "security": "auto",
+      "tls": {
+        "enabled": true,
+        "server_name": "node.example.com"
+      },
+      "transport": {
+        "type": "ws",
+        "path": "/placeholder",
+        "headers": {
+          "Host": "node.example.com"
+        }
+      }
+    },
+    {
+      "type": "selector",
+      "tag": "Proxy",
+      "outbounds": [
+        "Auto",
+        "HK 01",
+        "US 01",
+        "Direct"
+      ]
+    },
+    {
+      "type": "selector",
+      "tag": "Global",
+      "outbounds": []
+    },
+    {
+      "type": "urltest",
+      "tag": "Auto",
+      "outbounds": [
+        "HK 01"
+      ],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "3m",
+      "tolerance": 50,
+      "idle_timeout": "30m"
+    },
+    {
+      "type": "urltest",
+      "tag": "Auto US",
+      "outbounds": []
+    }
+  ],
+  "http_clients": []
+}

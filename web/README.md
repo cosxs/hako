@@ -1,6 +1,6 @@
 # Hako 前端
 
-Hako 的独立全屏界面，由路由器在 `/hako/` 提供，经 `/ubus` 调用 rpcd。
+Hako 的独立全屏界面，由路由器在 `/hako/` 提供，经 `/ubus` 调用常驻管理器 `luci.hako`。
 
 - 技术栈：Vite、React、TypeScript、TanStack Router（hash 路由）、TanStack Query、Tailwind v4、shadcn/ui（Base UI，vega 风格）、ReUI。
 - 组件用 shadcn 和 ReUI 的默认组件，加进项目后不改源码；颜色来自设计系统，写在 `src/index.css`。
@@ -95,16 +95,16 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读
 
 ## 读取与保存
 
-入站配置、出站策略、端点配置、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它负责等待配置生效、提示结果和刷新相关缓存。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
+入站配置、出站策略、端点配置、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它在保存完成后提示并刷新相关缓存，应用进度由全局 `ApplyStatus` 展示。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
 
-`lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，调用 `config_write` 提交修改。
+`lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，通过 `lib/backend.ts` 调用 `config_save` 提交带版本的修改。
 
 | 读取范围 | 内容 |
 | --- | --- |
-| `native:profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、端点、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
-| `native:profile:<name>` | 指定配置的同类数据，用于跨配置引用检查 |
-| `native:inbound` | 全部入站，供入站配置页、运行状态页、规则集引用检查和本机接管设置共用 |
-| `native:inbound-users:<id>` | 指定入站被其他入站、API 监听、各配置的 DNS 和路由规则引用的位置 |
+| `profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、端点、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
+| `groups` | 当前策略组和订阅成员 |
+| `inbound` | 全部入站，供入站配置页、运行状态页、规则集引用检查和本机接管设置共用 |
+| `config_references` 携带 `inbound_id` | 指定入站被其他入站、API 监听、各配置的 DNS 和路由规则引用的位置 |
 | `settings` | Hako 自身的日志清理、测速和路由器接管设置，只接受白名单中的 UCI 选项 |
 
 原生快照包含 `items` 和 `revision`。每项的 `kind` 和 `id` 用于定位，`value` 是内核对象，`extra` 是 Hako 扩展。引用使用原生标签。DNS 服务器、DNS 规则、路由规则、规则集分别管理，不重复出现在基础设置对象中。逻辑规则的 `rules` 保留为嵌套数组。
@@ -123,4 +123,4 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读
 
 - `add` 创建条目。`set` 仅写入变化的顶层字段，嵌套对象和列表按字段替换。用 `unset` 显式移除可选字段。数值零、布尔值 false 和空字符串有各自的含义。
 - `delete` 删除指定项。`order` 排列同类项，保留受保护条目的顺序。`restore` 从设备自带模板恢复指定类别的规则。
-- `editor.uc` 在写锁内检查快照、更新引用和扩展信息。`manage.uc` 暂存修改和订阅结果，检查后应用，失败时回滚。原始文档与运行副本的区别见[配置文件](../README.md#配置文件)。
+- `editor.uc` 在写锁内检查快照、更新引用和扩展信息。`store/` 持久化修改和订阅结果，`jobs/apply.uc` 负责应用与运行状态回退。原始文档与运行副本的区别见[配置文件](../README.md#配置文件)。

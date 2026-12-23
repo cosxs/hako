@@ -40,7 +40,7 @@ const PROTOCOLS: Record<string, string> = { pppoe: 'PPPoE', dhcp: 'DHCP', dhcpv6
 
 type Action = 'start' | 'stop' | 'reload' | 'enable'
 
-const DONE: Record<Action, string> = { start: '已启动', stop: '已停止', reload: '已重载', enable: '已启用并启动' }
+const DONE: Record<Action, string> = { start: '正在启动', stop: '正在停止', reload: '正在重载', enable: '已启用，正在启动' }
 
 function Rows({ rows }: { rows: { label: string; value: ReactNode }[] }) {
   return (

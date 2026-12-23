@@ -1,5 +1,4 @@
 config hako 'main'
-  option config_version '1'
   option enabled '0'
   option profile 'default'
 
@@ -7,85 +6,283 @@ config hako 'logs'
   option auto_clean '1'
   option retention_days '7'
 
-config experimental 'clash_api'
-  option external_controller '127.0.0.1:9090'
-  option secret ''
-  option default_mode 'Rule'
-  option external_ui '/etc/hako/ui'
-  option external_ui_download_url 'https://github.com/MetaCubeX/Yacd-meta/archive/gh-pages.zip'
-  option external_ui_download_detour 'proxy'
-  list access_control_allow_origin 'http://127.0.0.1'
-  list access_control_allow_origin 'https://yacd.metacubex.one'
-  option access_control_allow_private_network '1'
-
-config experimental 'cache_file'
-  option enabled '1'
-  option path '/etc/hako/cache.db'
-  option cache_id 'node-options'
-  option store_fakeip '1'
-  option store_dns '1'
-
-config inbound 'tun'
-  option enabled '1'
-  option type 'tun'
-  option tag 'tun-in'
-  option interface_name 'hako-tun'
-  list address '172.19.0.1/30'
-  option auto_route '1'
-  option auto_redirect '1'
-  list route_exclude_address '10.0.0.0/8'
-  list route_exclude_address '100.64.0.0/10'
-  list route_exclude_address '127.0.0.0/8'
-  list route_exclude_address '169.254.0.0/16'
-  list route_exclude_address '172.16.0.0/12'
-  list route_exclude_address '192.168.0.0/16'
-  list route_exclude_address '224.0.0.0/4'
-  list route_exclude_address '::1/128'
-  list route_exclude_address 'fd00::/8'
-  list route_exclude_address 'fe80::/10'
-  list route_exclude_address 'ff00::/8'
-
-config inbound 'tproxy'
-  option enabled '0'
-  option type 'tproxy'
-  option tag 'tproxy-in'
-  option listen '::'
-  option listen_port '7893'
-
-config inbound 'dns_in'
-  option enabled '1'
-  option type 'direct'
-  option tag 'dns-in'
-  option listen '::'
-  option listen_port '1053'
-
-config inbound 'mixed'
-  option enabled '0'
-  option type 'mixed'
-  option tag 'mixed-in'
-  option listen '::'
-  option listen_port '7890'
-
-config hako 'firewall'
-  option ipv6 '0'
-  list interface 'lan'
-  list bypass_address '10.0.0.0/8'
-  list bypass_address '100.64.0.0/10'
-  list bypass_address '127.0.0.0/8'
-  list bypass_address '169.254.0.0/16'
-  list bypass_address '172.16.0.0/12'
-  list bypass_address '192.168.0.0/16'
-  list bypass_address '224.0.0.0/4'
-  list bypass_address6 '::1/128'
-  list bypass_address6 'fd00::/8'
-  list bypass_address6 'fe80::/10'
-  list bypass_address6 'ff00::/8'
-  option mark '0x6f62'
-  option output_mark '0x6f63'
-  option route_table '233'
-  option rule_priority '1100'
-
 config hako 'router'
   option proxy '1'
   option dns '1'
   list bypass_user 'dnsmasq'
+
+config profile 'profile_default'
+  option title 'default'
+  option type 'local'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_f50ac653'
+  option id 'cfg18f44b'
+  option builtin 'sniff'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_57b7a20e'
+  option id 'cfg19f44b'
+  option builtin 'hijack_dns'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_0a539848'
+  option id 'local'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_4e407558'
+  option id 'alidns'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_791e14fb'
+  option id 'tcp_dns'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_0b87c07a'
+  option id 'dot_dns'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_0b87c07f'
+  option id 'doq_dns'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_5044d255'
+  option id 'fakeip'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_7ea489a1'
+  option id 'remote'
+
+config extension
+  option owner 'default'
+  option key 'dns_server_7c7fcd15'
+  option id 'doh3'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_14081999'
+  option id 'cfg0b6841'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_e2ae69de'
+  option id 'cfg0c6841'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_5c601eae'
+  option id 'cfg0d6841'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_098fc18e'
+  option id 'foreign'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_6ae70e55'
+  option id 'cfg0f6841'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_62361bda'
+  option id 'cfg106841'
+
+config extension
+  option owner 'default'
+  option key 'dns_rule_7c52e182'
+  option id 'fallback'
+
+config extension
+  option owner 'default'
+  option key 'rule_set_572aadb1'
+  option id 'cn_ip'
+
+config extension
+  option owner 'default'
+  option key 'outbound_9af13988'
+  option id 'direct'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_7c0a6f86'
+  option id 'cfg1af44b'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_33a9951a'
+  option id 'cfg1bf44b'
+  option builtin 'mode_direct'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_b847089a'
+  option id 'cfg1cf44b'
+  option builtin 'mode_global'
+  option hidden '1'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_c7c15cdf'
+  option id 'cfg1df44b'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_bab36b60'
+  option id 'cfg1ef44b'
+
+config extension
+  option owner 'default'
+  option key 'route_rule_23dbb59f'
+  option id 'cfg1ff44b'
+
+config extension
+  option owner 'default'
+  option key 'outbound_2e26e45e'
+  option id 'vless_ws'
+
+config extension
+  option owner 'default'
+  option key 'outbound_3d0acd71'
+  option id 'trojan_http'
+
+config extension
+  option owner 'default'
+  option key 'outbound_ed7f9433'
+  option id 'vmess_hu'
+
+config extension
+  option owner 'default'
+  option key 'outbound_536613fc'
+  option id 'vless_grpc'
+
+config extension
+  option owner 'default'
+  option key 'outbound_aaff143b'
+  option id 'naive_tls'
+
+config extension
+  option owner 'default'
+  option key 'outbound_cec1fa5d'
+  option id 'ss_obfs'
+
+config extension
+  option owner 'default'
+  option key 'outbound_2bddff7b'
+  option id 'hy2_gecko'
+
+config extension
+  option owner 'default'
+  option key 'http_client_511b66eb'
+  option id 'realm_client'
+
+config extension
+  option owner 'default'
+  option key 'http_client_d7a517d6'
+  option id 'h2_client'
+
+config extension
+  option owner 'default'
+  option key 'outbound_2a884649'
+  option id 'hy2_realm'
+
+config extension
+  option owner 'default'
+  option key 'outbound_7c62fdd2'
+  option id 'tuic_stream'
+
+config extension
+  option owner 'default'
+  option key 'outbound_946bb018'
+  option id 'anytls_node'
+
+config extension
+  option owner 'default'
+  option key 'outbound_33a1d27f'
+  option id 'snell4'
+
+config extension
+  option owner 'default'
+  option key 'outbound_33a1d27d'
+  option id 'snell6'
+
+config extension
+  option owner 'default'
+  option key 'outbound_0b8811cd'
+  option id 'ssh_node'
+
+config extension
+  option owner 'default'
+  option key 'outbound_11718711'
+  option id 'http_proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_438abb52'
+  option id 'http_auto'
+
+config extension
+  option owner 'default'
+  option key 'outbound_a324df83'
+  option id 'http2_proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_eb97e382'
+  option id 'http3_proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_8160a2fb'
+  option id 'socks4a_proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_4084765b'
+  option id 'socks5_proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_0dd320a9'
+  option id 'proxy'
+
+config extension
+  option owner 'default'
+  option key 'outbound_9975090e'
+  option id 'global'
+  option hidden '1'
+
+config extension
+  option owner '@device'
+  option key 'inbound_6704dfa0'
+  option id 'tun'
+
+config extension
+  option owner '@device'
+  option key 'service_0b87b8fd'
+  option id 'api'
+
+config extension
+  option owner '@device'
+  option key 'service_467df1a7'
+  option id 'plain'
+
+config extension
+  option owner '@device'
+  option key 'service_0b87dcaa'
+  option id 'off'
+  option enabled '0'

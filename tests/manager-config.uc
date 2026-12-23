@@ -1,0 +1,142 @@
+'use strict';
+import * as fs from 'fs';
+import { connect } from 'ubus';
+
+const dir = ARGV[0], client = connect(dir + '/bus.sock', 15);
+function check(ok, msg) { if (!ok) die(msg); }
+function call(method, params, error) {
+  const res = client.call('luci.hako', method, params ?? {});
+  check(res && (error ? res.error : !res.error), method + ': ' + (res?.message ?? res?.error ?? client.error() ?? 'unexpected success'));
+  return res;
+}
+function view() { return call('config_read', { scope: 'profile' }); }
+function mutate(method, data, error) {
+  return call(method, { revision: view().revision, ...data }, error);
+}
+function edit(ops, error, scope) {
+  return mutate('config_save', { scope: scope || 'profile', profile: view().name, ops }, error);
+}
+function item(kind, tag) {
+  return filter(view().items, i => i.kind == kind && (!tag || i.value.tag == tag))[0];
+}
+function preview(name) { return json(call('config_preview', { profile: name || view().name }).content); }
+function wait_task(task, fail) {
+  for (let i = 0; i < 120; i++) {
+    const r = client.call('luci.hako', 'task_status', { task_id: task.task_id });
+    if (r?.state in ['failed', 'succeeded']) {
+      check((r.state == 'failed') == !!fail, 'unexpected task result ' + sprintf('%J', r));
+      return r;
+    }
+    sleep(80);
+  }
+  die('task timeout');
+}
+const original = view().name;
+const name = mutate('profile_create', { title: 'QA-Config' }).name;
+mutate('profile_use', { profile: name });
+check(view().name == name, 'wrong profile');
+const raw = json(call('profile_export', { profile:name }).content);
+raw.ntp.custom_future_field = { value: 123 };
+mutate('config_save', { scope:'raw', profile:name, content:sprintf('%J',raw) });
+const ts = { type:'tailscale', tag:'TS' };
+edit([{kind:'endpoint',action:'add',id:'tail',value:ts},
+  {kind:'dns_server',action:'add',id:'magic',value:{type:'tailscale',tag:'Magic',endpoint:'TS'}}]);
+edit([{kind:'endpoint',action:'set',id:'tail',value:{tag:'TS2'}}]);
+check(item('dns_server','Magic').value.endpoint == 'TS2','endpoint rename');
+edit([{kind:'endpoint',action:'delete',id:'tail'}],true);
+edit([{kind:'dns_server',action:'delete',id:'magic'},{kind:'endpoint',action:'delete',id:'tail'}]);
+const pair = call('wireguard_keypair');
+edit([{kind:'endpoint',action:'add',id:'wg',value:{type:'wireguard',tag:'WG',private_key:pair.private_key,
+  address:['10.44.1.1/32'],peers:[{public_key:pair.public_key,allowed_ips:['10.44.2.0/24']}]}}]);
+check(preview().endpoints[0].tag=='WG','WireGuard');
+print('catalog: raw document, WireGuard and Tailscale DNS references passed\n');
+const dns = item('dns_server', '系统 DNS');
+const clientId = item('http_client').id;
+edit([
+  { action:'set', kind:'dns_server', id:dns.id, value:{ tag:'QA-DNS' } },
+  { action:'set', kind:'http_client', id:clientId, value:{ tag:'QA-Client' } },
+  { action:'set', kind:'log', id:'log', value:{ level:'error' } },
+  { action:'set', kind:'cache_file', id:'cache_file', value:{ store_dns:false } },
+  { action:'add', kind:'service', id:'api_test', value:{ type:'api', listen:'127.0.0.1', listen_port:19092 } },
+  { action:'add', kind:'outbound', id:'proxy1', value:{ type:'socks', tag:'Node', server:'192.0.2.2', server_port:1080 } },
+  { action:'add', kind:'rule_set', id:'inline1', value:{ tag:'Example', type:'inline', rules:[{domain_suffix:'example.org'}] } },
+  { action:'add', kind:'route_rule', id:'newrule', value:{ rule_set:['Example'], outbound:'Node', action:'route' } }
+]);
+let config = preview();
+check(config.dns.final == 'QA-DNS' && config.route.default_domain_resolver == 'QA-DNS' &&
+  config.route.default_http_client == 'QA-Client' && config.log.level == 'error' &&
+  config.experimental.cache_file.store_dns === false && config.services[0].listen_port == 19092, 'merge/rename');
+edit([{ action:'delete', kind:'outbound', id:'proxy1' }], true);
+edit([{ action:'set', kind:'outbound', id:'proxy1', value:{tag:'New'} }]);
+check(length(filter(preview().route.rules, r => r.outbound == 'New')) == 1, 'rename');
+const renamed = json(call('profile_export', {profile:name}).content);
+filter(renamed.outbounds, n => n.tag == 'New')[0].tag = 'Raw';
+mutate('config_save', {scope:'raw', profile:name, content:sprintf('%J', renamed)});
+check(item('outbound','Raw').id == 'proxy1' &&
+  length(filter(preview().route.rules, r => r.outbound == 'Raw')) == 1, 'raw rename did not preserve ID or references');
+edit([{ action:'add', kind:'inbound', id:'mixed_1', value:{ type:'mixed', tag:'In', listen_port:10101 } }], false, 'inbound');
+edit([{ action:'set', kind:'inbound', id:'mixed_1', extra:{enabled:true} }], false, 'inbound');
+edit([{ action:'set', kind:'route_rule', id:'newrule', value:{inbound:['In']} }]);
+const copy = mutate('profile_copy', { source:name, title:'QA-Copy' }).name;
+edit([{ action:'set', kind:'inbound', id:'mixed_1', value:{tag:'In2'} }], false, 'inbound');
+for (let owner in [name, copy])
+  check(length(filter(preview(owner).route.rules, r => r.inbound?.[0] == 'In2')) == 1, 'cross-profile reference');
+edit([{action:'delete',kind:'inbound',id:'mixed_1'}],true,'inbound');
+mutate('profile_delete', { profile:copy });
+mutate('config_save', { scope:'settings', changes:{logs:{retention_days:'15'}} });
+check(view().settings.logs.retention_days == '15', 'settings');
+print('catalog: shared references, device, DNS, outbound, rules, settings and profile copy passed\n');
+
+const url = 'http://127.0.0.1:' + fs.readfile(dir + '/port') + '/data';
+const response = dir + '/response';
+const feed = { outbounds:[{ type:'socks', tag:'Tokyo', server:'192.0.2.1', server_port:1080 }] };
+fs.writefile(response, sprintf('%J',feed));
+fs.writefile(dir + '/slow', '1');
+edit([{action:'add',kind:'outbound',id:'provider',value:{type:'selector',tag:'Provider',outbounds:['DIRECT']},
+  extra:{subscription:{enabled:true,policy_path:url,user_agent:'HakoFixture',external_policy_name_prefix:'Lab',update_interval:'0'}}}]);
+const task = call('group_update', {profile:name,id:'provider'});
+for (let i=0; i<100 && !fs.stat(dir + '/accepted'); i++) sleep(20);
+check(fs.readfile(dir + '/accepted') == 'yes', 'download and User-Agent');
+edit([{action:'set',kind:'ntp',id:'ntp',value:{interval:'49m'}}]);
+check(!call('group_state',{profile:name}).nodes.provider?.[0], 'download blocked subsequent edit');
+wait_task(task);
+fs.unlink(dir + '/slow');
+config = preview();
+check(config.ntp.interval == '49m' && config.ntp.custom_future_field.value == 123 &&
+  length(filter(config.outbounds,o => o.tag == 'Lab · Tokyo')) == 1,'lost new edit');
+const state = call('group_state', {profile:name});
+check('Lab · Tokyo' in state.members.provider, 'membership');
+fs.writefile(response,'{');
+wait_task(call('group_update',{profile:name,id:'provider'}),true);
+check(length(filter(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'bad cache replaced good');
+edit([{action:'set',kind:'outbound',id:'provider',extra:{subscription:{enabled:false}}}]);
+check(!length(filter(preview().outbounds,o=>o.tag=='Lab · Tokyo')), 'disabled still active');
+edit([{action:'set',kind:'outbound',id:'provider',extra:{subscription:{enabled:true}}}]);
+check(length(filter(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'not reused');
+fs.writefile(response, sprintf('%J', feed));
+const endpointFeed = { endpoints:[{ type:'wireguard',tag:'Tokyo',private_key:pair.private_key,
+  address:['10.44.3.1/32'],peers:[{public_key:pair.public_key,allowed_ips:['10.44.4.0/24']}] }] };
+fs.writefile(response,sprintf('%J',endpointFeed));
+wait_task(call('group_update',{profile:name,id:'provider'}));
+edit([{kind:'route_rule',id:'origin',action:'add',value:{type:'logical',mode:'and',
+  rules:[{inbound:['Lab · Tokyo']}],action:'route',outbound:'DIRECT'}}]);
+fs.writefile(response, sprintf('%J',feed));
+wait_task(call('group_update',{profile:name,id:'provider'}),true);
+check(length(filter(preview().endpoints,x=>x.tag=='Lab · Tokyo'))==1,'same tag replaced an endpoint');
+edit([{kind:'route_rule',id:'origin',action:'delete'}]);
+fs.writefile(dir+'/slow','1');
+fs.unlink(dir+'/accepted');
+const late = call('group_update',{profile:name,id:'provider'});
+for(let i=0;i<100&&!fs.stat(dir+'/accepted');i++)sleep(20);
+edit([{kind:'outbound',id:'provider',action:'set',extra:{subscription:{enabled:false}}}]);
+wait_task(late,true);
+check(!length(filter(preview().outbounds,n=>n.tag=='Lab · Tokyo')),'late update published');
+fs.unlink(dir+'/slow');
+print('subscriptions: typed endpoint replacement and stale download rejected\n');
+const remote = wait_task(call('profile_remote',{ title:'QA-Remote',url,interval:'0h' })).name;
+mutate('config_save',{scope:'raw',profile:remote,content:'{}'},true);
+wait_task(call('profile_refresh', {profile:remote}));
+mutate('profile_delete',{profile:remote});
+mutate('profile_use',{profile:original});
+mutate('profile_delete',{profile:name});
+print('subscriptions: async update, concurrent save, bad response, disable/reuse and remote profile passed\n');

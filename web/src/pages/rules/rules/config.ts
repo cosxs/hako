@@ -109,7 +109,7 @@ export function reorderRules(profile: Profile, custom: RouteItem[], ids: string[
 type RouteDefaults = { rules: RouteItem[] }
 
 export async function loadRouteDefaults(): Promise<RouteDefaults> {
-  const { items, error } = await call<{ items?: RouteItem[]; error?: string }>('luci.hako', 'route_rule_defaults')
+  const { items, error } = await call<{ items?: RouteItem[]; error?: string }>('luci.hako', 'config_defaults', { kind: 'route_rule' })
   if (!items?.length) throw new Error(error || '无法读取 Hako 默认模板')
   return { rules: items }
 }

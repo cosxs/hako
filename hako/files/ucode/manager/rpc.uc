@@ -1,0 +1,95 @@
+'use strict';
+
+import { STATUS_INVALID_ARGUMENT, STATUS_NOT_FOUND } from 'ubus';
+
+// uhttpd adds ubus_rpc_session after checking access. The native ucode
+// binding rejects undeclared keys. Never echo the session in a response.
+export function methods(info, started, task, config, apply, maintenance, live) {
+  const session = { ubus_rpc_session: '' };
+  const scope = { ...session, scope: '', profile: '' };
+  const base = { ...session, profile: '' };
+  const write = { ...base, revision: '' };
+  function rpc(method, fn, args) {
+    return { args, call(req) { fn(req, method); } };
+  }
+  const sys = (name, args) => rpc(name, maintenance.query, { ...session, ...args });
+  return {
+    overview: sys('overview', {}),
+    latency: sys('latency', {}),
+    events: sys('events', {}),
+    external_ip: sys('external_ip', {}),
+    log_read: sys('log_read', { name: '', offset: 0 }),
+    outbounds: sys('outbounds', {}),
+    select: sys('select', { group: '', outbound: '' }),
+    delay: sys('delay', { group: '', node: '' }),
+    tailscale_status: sys('tailscale_status', { profile: '', id: '' }),
+    tailscale_auth: sys('tailscale_auth', { profile: '', id: '', action: '' }),
+    core_latest: sys('core_latest', {}),
+    core_install: { args: { ...session, source: '', upload_id: '' }, call: maintenance.install },
+    core_takeover: sys('core_takeover', {}),
+    config_read: { args: scope, call: config.read },
+    config_reload: { args: scope, call: config.reload },
+    config_save: rpc('config_save', config.save, { ...scope, revision: '', ops: [], content: '', changes: {} }),
+    config_defaults: rpc('config_defaults', config.query, { ...base, kind: '' }),
+    config_runtime: {
+      args: base,
+      call(req) {
+        const status = apply.status();
+        if (!status.running || status.running_profile !== req.args.profile)
+          return req.reply({ error: 'not_running' });
+        config.query(req, 'config_runtime');
+      }
+    },
+    config_preview: rpc('config_preview', config.query, base),
+    config_references: rpc('config_references', config.query, { ...base, kind: '', tag: '', inbound_id: '' }),
+    profile_list: rpc('profile_list', config.query, session),
+    profile_export: rpc('profile_export', config.query, { ...base, device: false }),
+    profile_create: rpc('profile_create', config.save, { ...write, title: '' }),
+    profile_copy: rpc('profile_copy', config.save, { ...write, title: '', source: '' }),
+    profile_import: rpc('profile_import', config.save, { ...write, title: '', content: '' }),
+    profile_rename: rpc('profile_rename', config.save, { ...write, title: '' }),
+    profile_delete: rpc('profile_delete', config.save, write),
+    profile_use: rpc('profile_use', config.save, write),
+    profile_remote: rpc('remote', config.fetch, { ...session, title: '', url: '', interval: '' }),
+    profile_refresh: rpc('profile_refresh', config.fetch, base),
+    group_update: rpc('group_update', config.fetch, { ...base, id: '' }),
+    group_state: rpc('group_state', config.query, { ...base, draft: '' }),
+    upstream_dns: rpc('upstream_dns', config.query, session),
+    router_options: rpc('router_options', config.query, session),
+    wireguard_keypair: rpc('wireguard_keypair', config.query, session),
+    network_refresh: {
+      args: session,
+      call(req) { req.reply({ queued: apply.refresh('manual') }); }
+    },
+    apply_status: { args: { ubus_rpc_session: '' }, call(req) { req.reply(apply.status()); } },
+    mode_set: rpc('mode_set', config.save, { ...session, revision: '', mode: '' }),
+    apply_retry: { args: { ubus_rpc_session: '', desired_generation: 0 }, call: apply.retry },
+    service_control: {
+      args: { ubus_rpc_session: '', action: '', desired_generation: 0 },
+      call: config.control
+    },
+    status: {
+      args: session,
+      call(req) {
+        function summary() {
+          return { ...info, ...apply.status(), manager_uptime: clock(true)[0] - started,
+            connected: true, task_id: task.task_id, task_state: task.state, config: config.status() };
+        }
+        if (!live) return req.reply(summary());
+        maintenance.summary(req, summary);
+      }
+    },
+    task_status: {
+      args: { ubus_rpc_session: '', task_id: '' },
+      call(req) {
+        if (!req.args.task_id)
+          return req.reply(null, STATUS_INVALID_ARGUMENT);
+        const download = maintenance.status(req.args.task_id) ?? config.task(req.args.task_id);
+        if (download) return req.reply(download);
+        if (req.args.task_id !== task.task_id)
+          return req.reply(null, STATUS_NOT_FOUND);
+        req.reply(task);
+      }
+    }
+  };
+}

@@ -12,7 +12,6 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { effectToast, untilApplied } from '@/lib/hako'
 import { routerOptionsQuery, saveSettings, settingsQuery, type Settings } from '@/lib/settings'
 import { SingBoxSection } from '@/pages/settings/sing-box'
 
@@ -90,13 +89,13 @@ function BypassPicker({ id, kind, options, value, onChange }: {
   )
 }
 
-function SettingsForm({ settings: { routerExcluded, ...settings } }: { settings: Settings & { routerExcluded: boolean } }) {
+function SettingsForm({ settings: { routerExcluded, revision, ...settings } }: { settings: Settings & { routerExcluded: boolean; revision: string } }) {
   const queryClient = useQueryClient()
 
   const save = useMutation({
-    mutationFn: (values: Settings) => untilApplied(() => saveSettings(values, settings)),
-    onSuccess: ({ effect }) => {
-      effectToast('已保存设置', effect)
+    mutationFn: (values: Settings) => saveSettings(values, settings, revision),
+    onSuccess: () => {
+      toast.success('已保存设置')
       queryClient.invalidateQueries({ queryKey: ['hako'] })
     },
     onError: (failure: Error) => toast.error(`保存失败：${failure.message}`),

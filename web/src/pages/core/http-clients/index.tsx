@@ -4,7 +4,6 @@ import { toast } from 'sonner'
 
 import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
 import { applyEdits, deleteItem, itemsOf, type Item } from '@/lib/config'
-import { effectToast, untilApplied } from '@/lib/hako'
 import { label, type Profile } from '@/lib/policy'
 import { HTTP_VERSIONS, httpClientUsers, httpClientValues } from '@/pages/core/http-clients/config'
 import { HttpClientDialog } from '@/pages/core/http-clients/dialog'
@@ -17,9 +16,9 @@ export function HttpClientsTab({ profile }: { profile: Profile }) {
   const [deleting, setDeleting] = useState<Item<'http_client'> | null>(null)
 
   const remove = useMutation({
-    mutationFn: (section: Item<'http_client'>) => untilApplied(() => applyEdits(profile, deleteItem(section))),
-    onSuccess: ({ effect }, section) => {
-      effectToast(`已删除 HTTP 客户端 ${label(section)}`, effect)
+    mutationFn: (section: Item<'http_client'>) => applyEdits(profile, deleteItem(section)),
+    onSuccess: (_, section) => {
+      toast.success(`已删除 HTTP 客户端 ${label(section)}`)
       setDeleting(null)
       return queryClient.invalidateQueries({ queryKey: ['hako'] })
     },
