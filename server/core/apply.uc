@@ -1,8 +1,8 @@
 'use strict';
 
 import * as fs from 'fs';
-import * as network from './network.uc';
-import * as core from './core.uc';
+import * as network from '../network/takeover.uc';
+import * as core from './process.uc';
 import { contents, hashes, lock_store, recover, replace, require_ok, state } from '../store/transaction.uc';
 import { settings } from '../store/profile.uc';
 import { validate } from '../config/model.uc';

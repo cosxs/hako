@@ -4,12 +4,12 @@
 import * as loop from 'uloop';
 import { connect } from 'ubus';
 import { readfile, readlink } from 'fs';
-import { methods } from './manager/rpc.uc';
-import { registry, run } from './manager/tasks.uc';
-import { configuration } from './manager/cache.uc';
-import { system_tasks } from './manager/system.uc';
-import { application } from './manager/scheduler.uc';
-import { network_events } from './manager/events.uc';
+import { methods } from './rpc.uc';
+import { registry, run } from './tasks.uc';
+import { configuration } from './config/cache.uc';
+import { system_tasks } from './system/jobs.uc';
+import { application } from './core/scheduler.uc';
+import { network_events } from './network/events.uc';
 
 // Only the private-bus tests supply a socket and a matching scratch directory.
 const socket = ARGV[0] ?? '/var/run/ubus/ubus.sock';

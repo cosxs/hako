@@ -4,7 +4,7 @@
 import * as fs from 'fs';
 import { maintenance } from './system/maintenance.uc';
 import { run_store } from './store/profile.uc';
-import { apply_job, shutdown } from './system/apply.uc';
+import { apply_job, shutdown } from './core/apply.uc';
 
 // All paths come from the manager's fixed startup arguments. The ubus
 // payload is read from a private file, never passed on the command line.

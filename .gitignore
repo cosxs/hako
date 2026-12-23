@@ -1,5 +1,5 @@
 # the frontend, built from web/ into the LuCI package
-luci-app-hako/root/www/hako/
+/package/root/www/hako/
 
 # OpenWrt release assets
 /dist/

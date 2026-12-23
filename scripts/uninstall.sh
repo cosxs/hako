@@ -1,4 +1,5 @@
 #!/bin/sh
+#   wget -O - https://github.com/cosxs/hako/raw/main/scripts/uninstall.sh | sh
 # Preserve configuration and endpoint identities unless --purge is explicit.
 set -eu
 purge=0

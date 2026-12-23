@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install the latest Hako release.
-#   wget -O - https://github.com/cosxs/hako/raw/main/install.sh | sh
+#   wget -O - https://github.com/cosxs/hako/raw/main/scripts/install.sh | sh
 
 set -e
 

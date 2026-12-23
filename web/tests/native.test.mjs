@@ -771,7 +771,7 @@ test('rule tree, maps, list types and tagged evaluate responses are real JSON, n
 })
 
 test('advanced routing keeps template defaults separate from imported and explicitly disabled values', async () => {
-  const template = JSON.parse(readFileSync(new URL('../../luci-app-hako/root/usr/share/hako/template/default.json', import.meta.url)))
+  const template = JSON.parse(readFileSync(new URL('../../package/root/usr/share/hako/template/default.json', import.meta.url)))
   const defaults = routing.routeValues(source(item('route', 'route', template.route)))
   assert.equal(defaults.httpClient, 'HTTP Client')
   assert.equal(defaults.autoDetectInterface, true)

@@ -43,7 +43,7 @@ export default defineConfig(({ mode }) => {
     },
     // Ship static files directly. luci.mk minifies htdocs a second time.
     build: {
-      outDir: '../luci-app-hako/root/www/hako',
+      outDir: '../package/root/www/hako',
       emptyOutDir: true,
       rolldownOptions: {
         output: {

@@ -4,9 +4,9 @@ import { connect } from 'ubus';
 import * as socket from 'socket';
 import { cursor } from 'uci';
 import { router_users, router_groups, router_services } from './accounts.uc';
-import { clash_api, clash_request } from './clash.uc';
-import { dns_inbound, tun_route, tun_route_params } from './tun.uc';
-import { instance, checked_plan, owns_listener } from './core.uc';
+import { clash_api, clash_request } from '../core/clash.uc';
+import { dns_inbound, tun_route, tun_route_params } from '../network/tun.uc';
+import { instance, checked_plan, owns_listener } from '../core/process.uc';
 
 const CORE = '/usr/bin/sing-box';
 const COMMON = '/usr/share/hako/common.sh';

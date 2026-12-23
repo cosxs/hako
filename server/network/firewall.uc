@@ -1,7 +1,7 @@
 // LAN discovery is supplied by the caller.
 'use strict';
 import { dns_inbound, tun_route, tun_mac_filter, tun_route_params } from './tun.uc';
-import { router_users, router_groups, router_services, bypass_ids } from './accounts.uc';
+import { router_users, router_groups, router_services, bypass_ids } from '../system/accounts.uc';
 
 function list(value) {
   if (type(value) == 'array')

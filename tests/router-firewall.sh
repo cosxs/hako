@@ -3,13 +3,13 @@
 # so none of the combinations can replace the active router configuration.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-share=$root/luci-app-hako/root/usr/share
+resources=$root/package/root/usr/share/hako
 tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/.uci"
 cp "$root/tests/cases/default/hako" "$tmp/hako"
-cp "$share/hako/template/sing-box.json" "$tmp/sing-box.json"
-cp "$share/hako/template/default.json" "$tmp/profile.json"
+cp "$resources/template/sing-box.json" "$tmp/sing-box.json"
+cp "$resources/template/default.json" "$tmp/profile.json"
 cat > "$tmp/network" <<'EOF'
 config interface 'lan'
   option device 'br-lan'
@@ -22,7 +22,7 @@ config zone
   list network 'lan'
   list network 'vpn'
 EOF
-export HAKO_ROOT="$tmp" HAKO_TEMPLATE_DIR="$share/hako/template"
+export HAKO_ROOT="$tmp" HAKO_TEMPLATE_DIR="$resources/template"
 export HAKO_CONFDIR="$tmp" HAKO_SAVEDIR="$tmp/.uci" HAKO_PASSWD="$root/tests/passwd" HAKO_GROUP="$tmp/group"
 echo 'test:x:751:' > "$tmp/group"
 config() { uci -c "$tmp" -P "$tmp/.uci" "$@"; }
@@ -43,9 +43,9 @@ tun() {
 }
 render() {
   config commit hako
-  ucode -L "$share/*.uc" "$root/tests/render.uc" "$tmp" > "$tmp/config.json"
-  ucode -L "$share/*.uc" -e '
-    import { candidate } from "hako.system.network";
+  ucode "$root/tests/render.uc" "$tmp" > "$tmp/config.json"
+  ucode -L "$root/*.uc" -e '
+    import { candidate } from "server.network.takeover";
     const db = require("uci").cursor(getenv("HAKO_ROOT"), getenv("HAKO_SAVEDIR"));
     print(candidate(json(require("fs").readfile(ARGV[0])), db.get_all("hako", "router")).script);
   ' "$tmp/config.json" > "$tmp/rules"
@@ -156,7 +156,7 @@ require_rule 'chain output_ipv6'
 
 tun add exclude_interface "lo"
 config commit hako
-if ucode -L "$share/*.uc" "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
+if ucode "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
   echo 'accepted both TUN interface lists' >&2
   exit 1
 fi
@@ -195,7 +195,7 @@ check_mac() {
 check_mac 'ether saddr != @tun_macs return'
 tun add exclude_mac_address "0211223344cc"
 config commit hako
-if ucode -L "$share/*.uc" "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
+if ucode "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
   echo 'accepted both TUN MAC lists' >&2
   exit 1
 fi
@@ -206,7 +206,7 @@ require_rule 'elements = { 02:11:22:33:44:cc }'
 check_mac 'ether saddr @tun_macs return'
 tun add exclude_mac_address "invalid"
 config commit hako
-if ucode -L "$share/*.uc" "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
+if ucode "$root/tests/render.uc" "$tmp" > /dev/null 2>"$tmp/conflict"; then
   echo 'accepted an invalid source MAC' >&2
   exit 1
 fi

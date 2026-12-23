@@ -23,8 +23,8 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 
 mkdir "$tmp/acl" "$tmp/run"
-src="$root/luci-app-hako/root/usr/share/hako"
-cp -R "$src/." "$tmp/"
+src="$root/server"
+cp -R "$src/." "$root/package/root/usr/share/hako/template" "$tmp/"
 echo test > "$tmp/version"
 ucode "$root/tests/manager-scheduler.uc"
 start_bus() {

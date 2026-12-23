@@ -1,11 +1,11 @@
 'use strict';
 
 import * as fs from 'fs';
-import { download } from '../system/download.uc';
+import { download } from './download.uc';
 import { read_items } from '../config/native.uc';
 import { cached, profiles, document, validate } from '../config/model.uc';
-import { create } from './catalog.uc';
-import { profile_key, cache_key, require_ok } from './transaction.uc';
+import { create } from '../store/catalog.uc';
+import { profile_key, cache_key, require_ok } from '../store/transaction.uc';
 
 function interval(text) {
   const parts = match(text ?? '', /^([0-9]+([.][0-9]+)?)([smhd])$/);

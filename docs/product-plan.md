@@ -20,7 +20,7 @@
 
 - `luci-app-hako` 包含 ucode 管理服务、LuCI 集成和 React 界面，跨架构发布（`LUCI_PKGARCH:=all`）。
 - GitHub Actions 使用 OpenWrt 25.12 SDK 构建。推送 `v*` 标签并通过测试后，发布 `luci-app-hako.apk` 和 SHA-256 校验文件。
-- `install.sh` 下载、校验并安装 APK，`uninstall.sh` 停止服务并卸载该包。sing-box 内核独立安装。
+- [安装脚本](../scripts/install.sh) 下载、校验并安装 APK，[卸载脚本](../scripts/uninstall.sh) 停止服务并卸载该包。sing-box 内核独立安装。
 
 **完成标准**：CI 产出的包能装到 OpenWrt 25.12 上，LuCI 菜单里出现“Hako”。
 

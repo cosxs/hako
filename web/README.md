@@ -27,7 +27,7 @@ pnpm test:browser
 
 浏览器回归使用 Playwright Core 控制 Chrome，直接读取生产构建，接口响应在本地模拟。默认使用系统 Chrome，可通过 `CHROME_BIN` 指定可执行文件。`pnpm bench:browser` 可测量 100、500、1,000 条本地节点和规则的渲染耗时。`HAKO_TEST_DIST` 可指向另一份已构建的前端作对照。
 
-产物输出到 `../luci-app-hako/root/www/hako/`，随 luci-app-hako 安装到 `/www/hako/`，经 `http://路由器/hako/` 访问。构建产物不进 git。
+产物输出到 `../package/root/www/hako/`，随 luci-app-hako 安装到 `/www/hako/`，经 `http://路由器/hako/` 访问。构建产物不进 git。
 
 不放在 `htdocs/` 下：luci.mk 会对 `htdocs/` 里的 JS、CSS 跑 jsmin 和 csstidy，jsmin 会改写模板字符串，损坏 Vite 的产物；`root/` 下的文件原样安装。
 
@@ -131,4 +131,4 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突时保留草
 
 - `add` 创建条目。`set` 仅写入变化的顶层字段，嵌套对象和列表按字段替换。用 `unset` 显式移除可选字段。数值零、布尔值 false 和空字符串有各自的含义。
 - `delete` 删除指定项。`order` 排列同类项，保留受保护条目的顺序。`restore` 从设备自带模板恢复指定类别的规则。
-- `editor.uc` 在写锁内检查快照、更新引用和扩展信息。`store/` 持久化修改和订阅结果，`system/apply.uc` 负责应用与运行状态回退。原始文档与运行副本的区别见[配置文件](../README.md#配置文件)。
+- [配置编辑器](../server/config/editor.uc) 在写锁内检查快照、更新引用和扩展信息。[存储模块](../server/store/) 持久化修改和订阅结果，[内核应用模块](../server/core/apply.uc) 负责应用与运行状态回退。原始文档与运行副本的区别见[配置文件](../README.md#配置文件)。

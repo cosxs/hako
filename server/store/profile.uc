@@ -1,7 +1,7 @@
 'use strict';
 
 import * as fs from 'fs';
-import { instance, checked_plan } from '../system/core.uc';
+import { instance, checked_plan } from '../core/process.uc';
 import { cursor } from 'uci';
 import { ROOT, seed, read_items, set_profile } from '../config/native.uc';
 import { sha256 } from 'digest';
@@ -9,7 +9,7 @@ import { settings as editor_settings } from '../config/editor.uc';
 import { commit, contents, hashes, read_settings, lock_store, recover, require_ok, state, profile_key } from './transaction.uc';
 import { compile, defaults, document, profiles, references, snapshot } from '../config/model.uc';
 import { list_profiles, modify } from './catalog.uc';
-import { sources, fetch_source, check_source, publish_source, settle_source } from './sources.uc';
+import { sources, fetch_source, check_source, publish_source, settle_source } from '../subscription/sources.uc';
 
 const initial = "config hako 'main'\n\toption enabled '0'\n\toption profile 'default'\n";
 // The shared native editor uses a UCI package named hako. Its cursor, delta

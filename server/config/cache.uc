@@ -1,8 +1,8 @@
 'use strict';
 
 import * as loop from 'uloop';
-import { run } from './tasks.uc';
-import { subscriptions } from './sources.uc';
+import { run } from '../tasks.uc';
+import { subscriptions } from '../subscription/scheduler.uc';
 
 // The active profile. The manager publishes complete snapshots only.
 // Disk reads, UCI parsing, write transactions and recovery run in children.

@@ -21,13 +21,13 @@ jobs:
       - if: startsWith(github.ref, 'refs/tags/v')
         name: check version
         run: |
-          version=$(sed -n 's/^PKG_VERSION:=//p' luci-app-hako/Makefile)
+          version=$(sed -n 's/^PKG_VERSION:=//p' package/Makefile)
           if [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
-            echo "::error file=luci-app-hako/Makefile::PKG_VERSION $version does not match the tag $GITHUB_REF_NAME"
+            echo "::error file=package/Makefile::PKG_VERSION $version does not match the tag $GITHUB_REF_NAME"
             exit 1
           fi
 
-      # the SDK has no Node, so the frontend is built here into luci-app-hako
+      # The SDK has no Node, so build the frontend into package/root first.
       - uses: pnpm/action-setup@v6
         with:
           version: 12
@@ -40,8 +40,8 @@ jobs:
 
       - name: check manager packaging and RPC permissions
         run: |
-          sh -n install.sh
-          sh -n uninstall.sh
+          sh -n scripts/install.sh
+          sh -n scripts/uninstall.sh
           python3 tests/check-package.py
 
       - name: build frontend
@@ -51,7 +51,7 @@ jobs:
           pnpm lint
           pnpm test
           pnpm build
-          test -f ../luci-app-hako/root/www/hako/index.html
+          test -f ../package/root/www/hako/index.html
           if command -v google-chrome >/dev/null; then
             export CHROME_BIN="$(command -v google-chrome)"
           else
@@ -70,7 +70,7 @@ jobs:
             if curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" \
                "https://raw.githubusercontent.com/SagerNet/sing-$kind/rule-set/$file" &&
                [ "$(head -c 3 "$RUNNER_TEMP/$file")" = SRS ]; then
-              mv "$RUNNER_TEMP/$file" "luci-app-hako/root/usr/share/hako/rule-set/$file"
+              mv "$RUNNER_TEMP/$file" "package/root/usr/share/hako/rule-set/$file"
             else
               echo "::warning::$file not updated, shipping the one in the repository"
             fi
@@ -80,7 +80,8 @@ jobs:
         env:
           ARCH: x86_64-openwrt-25.12
           FEEDNAME: hako
-          PACKAGES: luci-app-hako
+          # The SDK builds the source directory. LUCI_NAME sets the APK name.
+          PACKAGES: package
           NO_REFRESH_CHECK: true
 
       - name: prepare release
@@ -143,7 +144,7 @@ jobs:
 
       - name: install sing-box
         run: |
-          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' luci-app-hako/root/usr/share/hako/common.sh)
+          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' package/root/usr/share/hako/common.sh)
           test -n "$SING_BOX_VERSION"
           mkdir -p "$RUNNER_TEMP/sing-box"
           curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box-$SING_BOX_VERSION-linux-amd64.tar.gz" |

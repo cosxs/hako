@@ -7,7 +7,7 @@
 ## 环境要求
 
 - OpenWrt 25.12。后端依赖 `ucode-mod-uclient` 和 `ucode-mod-digest`，安装包已声明，离线安装时需一并准备。
-- sing-box ≥ 1.15.0-beta.3。进入 LuCI「服务 → Hako」后，在「设置」中安装 GitHub 推荐版本，或上传官方 OpenWrt APK。推荐版本和 CI 使用 [common.sh](luci-app-hako/root/usr/share/hako/common.sh) 中的 `CORE_MIN_VERSION`，当前为 1.15.0-beta.3。
+- sing-box ≥ 1.15.0-beta.3。进入 LuCI「服务 → Hako」后，在「设置」中安装 GitHub 推荐版本，或上传官方 OpenWrt APK。推荐版本和 CI 使用 [common.sh](package/root/usr/share/hako/common.sh) 中的 `CORE_MIN_VERSION`，当前为 1.15.0-beta.3。
 
 ## 默认分流
 
@@ -69,7 +69,7 @@
 
 ## 后台管理
 
-procd 启动 [ucode 管理器](luci-app-hako/root/usr/share/hako/manager.uc)，由其独占 `luci.hako`。LuCI 继续提供登录和授权。关闭代理后仍可编辑配置、查看日志和安装内核。首次安装使用[默认配置](luci-app-hako/root/usr/share/hako/template/default.json)和[本机模板](luci-app-hako/root/usr/share/hako/template/sing-box.json)，代理默认关闭。
+procd 启动 [ucode 管理器](server/manager.uc)，由其独占 `luci.hako`。LuCI 继续提供登录和授权。关闭代理后仍可编辑配置、查看日志和安装内核。首次安装使用[默认配置](package/root/usr/share/hako/template/default.json)和[本机模板](package/root/usr/share/hako/template/sing-box.json)，代理默认关闭。
 
 保存成功表示修改已写入设备。管理器合并连续修改，在后台完成预检、切换和就绪确认。页面标题旁显示应用进度。失败时保留已保存的编辑内容，尝试恢复上一次可运行的配置。可修改后再次保存，或点击「重试」。
 
@@ -83,49 +83,51 @@ ubus call luci.hako config_read '{"scope":"settings"}'
 
 ## 安装
 
-Hako 只发布一个 `luci-app-hako` 软件包，包含管理服务、LuCI 入口和 Web 界面。脚本从 [GitHub Releases](https://github.com/cosxs/hako/releases/latest) 下载 `luci-app-hako.apk` 和 `luci-app-hako.apk.sha256`，校验通过后安装并启动服务。sing-box 内核仍在「设置」中单独安装。
+Hako 只发布一个 `luci-app-hako` 软件包，包含管理服务、LuCI 入口和 Web 界面。[安装脚本](scripts/install.sh) 从 [GitHub Releases](https://github.com/cosxs/hako/releases/latest) 下载 `luci-app-hako.apk` 和 `luci-app-hako.apk.sha256`，校验通过后安装并启动服务。安装后访问 `http://路由器/hako/`，通过 LuCI 登录，在「设置」中单独安装 sing-box 内核。
 
 **从双包版本切换**时，先备份原安装包、`/etc/config/hako` 和整个 `/etc/hako/`，用原版本的卸载脚本移除 `luci-app-hako` 和 `hako`，保留数据。已使用常驻管理器的配置可以继续使用。更早的旧存储格式需要移走旧配置后全新安装，管理器不会自动转换。
 
 ```shell
-wget -O - https://github.com/cosxs/hako/raw/main/install.sh | sh
+wget -O - https://github.com/cosxs/hako/raw/main/scripts/install.sh | sh
 ```
 
 ## 卸载
 
-脚本停止服务并卸载 `luci-app-hako`，默认保留配置、订阅和端点身份。需要彻底删除 Hako 数据时，下载脚本后执行 `sh uninstall.sh --purge`。两种方式都保留独立安装的 sing-box。
+[卸载脚本](scripts/uninstall.sh) 停止服务并卸载 `luci-app-hako`，默认保留配置、订阅和端点身份。需要彻底删除 Hako 数据时，在仓库根目录执行 `sh scripts/uninstall.sh --purge`。两种方式都保留独立安装的 sing-box。
 
 ```shell
-wget -O - https://github.com/cosxs/hako/raw/main/uninstall.sh | sh
+wget -O - https://github.com/cosxs/hako/raw/main/scripts/uninstall.sh | sh
 ```
 
 ## 编译
 
-luci-app-hako 带有全屏界面（`http://路由器/hako/`），源码在 `web/`，用 Node 24 和 pnpm 构建，产物输出到 `luci-app-hako/root/www/hako/`，不进 git。OpenWrt SDK 里没有 Node，所以在 SDK 里打包前，要先在 feed 的源码目录里构建前端：
+将整个仓库作为 feed 引入 OpenWrt SDK，保留 `server/`、`web/` 和 `package/` 的相对位置。先用 Node 24 和 pnpm 构建 Web 界面，产物写入 `package/root/www/hako/`。下面的命令在 SDK 根目录执行。
 
 ```shell
 echo "src-git hako https://github.com/cosxs/hako.git;main" >> feeds.conf.default
 ./scripts/feeds update -a
 (cd feeds/hako/web && pnpm install --frozen-lockfile && pnpm build && rm -rf node_modules)
-./scripts/feeds install -a
-make package/luci-app-hako/compile
+./scripts/feeds install -p hako luci-app-hako
+make package/feeds/hako/package/compile
 ```
 
 用本地仓库时，feed 写成 `src-link hako /path/to/hako`，在该仓库的 `web/` 里构建即可。构建结束后删除 `node_modules` 可以避免 feed 扫描时遍历它。缺少前端产物时打包会失败。
 
-SDK 在 `bin/packages/<架构>/hako/` 下生成 `luci-app-hako-<版本>-r<修订号>.apk`。包内只有脚本、数据和静态资源，可跨架构使用。CI 将发布文件整理为 `dist/luci-app-hako.apk` 和 `dist/luci-app-hako.apk.sha256`。包内版本和管理器显示的版本都来自同一份 [Makefile](luci-app-hako/Makefile)。
+SDK 按源码目录 `package/` 构建，`LUCI_NAME` 指定软件包名。打包时将 `server/` 复制到构建目录的 `root/usr/share/hako/`，与设备脚本、模板和规则集一起安装。仅修改后端时可直接重新执行编译命令。
+
+SDK 在 `bin/packages/<架构>/hako/` 下生成 `luci-app-hako-<版本>-r<修订号>.apk`。包内只有脚本、数据和静态资源，可跨架构使用。CI 将发布文件整理为 `dist/luci-app-hako.apk` 和 `dist/luci-app-hako.apk.sha256`。包内版本和管理器显示的版本都来自同一份 [Makefile](package/Makefile)。
 
 ## 源码结构
 
 | 位置 | 职责 |
 | --- | --- |
-| [web](web/README.md) | React 页面、共享组件和表单编辑操作 |
-| [luci-app-hako](luci-app-hako/) | OpenWrt 打包、LuCI 登录入口、菜单、RPC 权限与 Web 构建产物 |
-| [root/etc/init.d/hako](luci-app-hako/root/etc/init.d/hako) | procd 服务入口 |
-| [root/usr/share/hako](luci-app-hako/root/usr/share/hako/) | ucode 管理器、内核安装、订阅、配置、防火墙、模板与规则集 |
-| [tests](tests/) | 原生 JSON、事务、应用、订阅和防火墙回归测试 |
+| [server/](server/) | ucode 常驻管理器、工作进程和业务模块 |
+| [web/](web/README.md) | React 界面、表单与前端测试 |
+| [package/](package/) | OpenWrt Makefile、LuCI 入口、菜单、权限、procd 服务、模板及规则集 |
+| [scripts/](scripts/) | 安装和卸载脚本 |
+| [tests/](tests/) | 配置生成、事务、应用、订阅和防火墙回归测试 |
 
-[config](luci-app-hako/root/usr/share/hako/config/) 处理表单、引用、策略组和运行配置。配置读写集中在 [store](luci-app-hako/root/usr/share/hako/store/)，[manager](luci-app-hako/root/usr/share/hako/manager/) 维护队列、快照和后台任务。[system/apply.uc](luci-app-hako/root/usr/share/hako/system/apply.uc) 使用同一份 [render.uc](luci-app-hako/root/usr/share/hako/config/render.uc) 输出做检查和切换。[system](luci-app-hako/root/usr/share/hako/system/) 封装内核、网络、日志、安装和运行状态。详见[后端设计](docs/openwrt-backend.md)。
+后端由 [manager.uc](server/manager.uc) 接收请求并调度任务，[worker.uc](server/worker.uc) 执行后台操作。配置、存储、订阅、内核、网络和系统管理按功能划分。各模块职责见[后端目录](docs/openwrt-backend.md#3-目标目录与职责)。
 
 ## 测试
 

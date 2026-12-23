@@ -1,7 +1,11 @@
 include $(TOPDIR)/rules.mk
 
+LUCI_NAME:=luci-app-hako
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=9
+PKG_RELEASE:=10
+
+HAKO_SERVER:=$(abspath $(CURDIR)/../server)
+PKG_FILE_DEPENDS:=$(HAKO_SERVER)
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=cosxs
@@ -17,6 +21,7 @@ LUCI_PKGARCH:=all
 
 define Build/Prepare/luci-app-hako
 	test -s $(PKG_BUILD_DIR)/root/www/hako/index.html || { echo "Build the Hako web interface first: cd web && pnpm build" >&2; exit 1; }
+	$(CP) $(HAKO_SERVER)/* $(PKG_BUILD_DIR)/root/usr/share/hako/
 	echo "$(PKG_VERSION)-r$(PKG_RELEASE)" > $(PKG_BUILD_DIR)/root/usr/share/hako/version
 endef
 

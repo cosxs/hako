@@ -1,7 +1,7 @@
 // Shared renderer. Callers supply disposable documents and a source snapshot.
 'use strict';
 import { expand_groups } from './groups.uc';
-import { dns_listener, tun_mac_filter, tun_route } from '../system/tun.uc';
+import { dns_listener, tun_mac_filter, tun_route } from '../network/tun.uc';
 import { router_users, bypass_ids } from '../system/accounts.uc';
 import { array, GROUPS, read_items, assemble, has_api_listener, state_path } from './native.uc';
 

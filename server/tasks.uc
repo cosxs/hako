@@ -2,7 +2,7 @@
 
 import * as loop from 'uloop';
 import * as fs from 'fs';
-import { uuid } from '../system/core.uc';
+import { uuid } from './core/process.uc';
 
 const deadlines = {
   snapshot: 12000, verify: 12000, fetch: 28000, system: 32000, install: 600000,

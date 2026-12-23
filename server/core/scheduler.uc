@@ -2,7 +2,7 @@
 
 import * as loop from 'uloop';
 import * as fs from 'fs';
-import { discard, uuid } from '../system/core.uc';
+import { discard, uuid } from './process.uc';
 
 function millis() {
   const t = clock(true);

@@ -4,9 +4,9 @@ import * as fs from 'fs';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { tun_route, tun_route_params, dns_inbound } from './tun.uc';
-import { firewall_plan } from './firewall-plan.uc';
+import { firewall_plan } from './firewall.uc';
 import { require_ok } from '../store/transaction.uc';
-import { base } from './core.uc';
+import { base } from '../core/process.uc';
 
 const fw4_include = '/etc/nftables.d/0-sing-box-auto-redirect.nft';
 const state_file = base + '/network.json';

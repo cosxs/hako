@@ -1,8 +1,8 @@
 'use strict';
 import * as fs from 'fs';
 import { inspect } from './runtime.uc';
-import { tailscale } from './tailscale.uc';
-import { base, switch_lock } from './core.uc';
+import { tailscale } from '../core/tailscale.uc';
+import { base, switch_lock } from '../core/process.uc';
 
 export function maintenance(kind, request, job) {
   const method = request.method, args = request.args;

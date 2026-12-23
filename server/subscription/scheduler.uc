@@ -2,7 +2,7 @@
 
 import * as loop from 'uloop';
 import * as fs from 'fs';
-import { run } from './tasks.uc';
+import { run } from '../tasks.uc';
 
 // One network worker, independent of both the commit queue and application
 // worker. Task records never include URLs, request headers or node data.

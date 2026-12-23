@@ -2,7 +2,7 @@
 
 import * as loop from 'uloop';
 import * as fs from 'fs';
-import { run } from './tasks.uc';
+import { run } from '../tasks.uc';
 
 // Status and telemetry have separate budgets from configuration and apply.
 // Never expose queued arguments or command output through task_status.

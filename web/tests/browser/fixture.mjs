@@ -7,7 +7,7 @@ import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
-export const root = resolve(process.env.HAKO_TEST_DIST || fileURLToPath(new URL('../../../luci-app-hako/root/www/hako/', import.meta.url)))
+export const root = resolve(process.env.HAKO_TEST_DIST || fileURLToPath(new URL('../../../package/root/www/hako/', import.meta.url)))
 const origin = 'http://127.0.0.1:9724'
 const html = await readFile(resolve(root, 'index.html'))
 

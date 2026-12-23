@@ -3,8 +3,8 @@
 'use strict';
 import { readfile } from 'fs';
 import { cursor } from 'uci';
-import { read_items, load_document, seed, TEMPLATES } from 'hako.config.native';
-import { change_profile, change_settings, settings, item_view, template_rules } from 'hako.config.editor';
+import { read_items, load_document, seed, TEMPLATES } from '../server/config/native.uc';
+import { change_profile, change_settings, settings, item_view, template_rules } from '../server/config/editor.uc';
 
 const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
 const name = 'editor_test';
