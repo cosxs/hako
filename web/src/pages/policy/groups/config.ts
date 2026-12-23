@@ -1,9 +1,11 @@
-import { addItem, applyEdits, editItem, list, mergeDraft, sameValue, text } from '@/lib/config'
+import { addItem, editItem, list, mergeDraft, sameValue, text } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { durationField, validHours, validMinutes } from '@/lib/duration'
 import type { GroupState } from '@/lib/groups'
 import { tagError } from '@/lib/outbounds'
-import { label, type OutboundItem, type Profile } from '@/lib/policy'
-import { DEFAULT_TEST_URL } from '@/lib/settings'
+import { label, type OutboundItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
+import { DEFAULT_TEST_URL } from '@/api/settings'
 
 const testDefaults = { interval: '3', tolerance: '50', idle_timeout: '30' }
 export const groupTypes = { selector: 'selector', urltest: 'urltest' }

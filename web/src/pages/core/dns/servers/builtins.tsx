@@ -9,7 +9,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { useSave } from '@/hooks/use-save'
 import type { Item } from '@/lib/config'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { DnsAddressTags } from '@/pages/core/dns/servers/address-tags'
 import { fakeipSchema, fakeipValues, saveFakeip, type FakeipValues } from '@/pages/core/dns/servers/config'
 import { invalid } from '@/pages/core/form'
@@ -79,7 +80,7 @@ function FakeipDialog({ profile: initial, section, onClose }: { profile: Profile
   const [profile] = useState(initial)
   const save = useSave(
     (next: FakeipValues) => saveFakeip(profile, section, next),
-    section ? '已保存 FakeIP 服务器' : '已添加 FakeIP 服务器', onClose, { dns: true },
+    section ? '已保存 FakeIP 服务器' : '已添加 FakeIP 服务器', onClose,
   )
   const form = useForm({
     defaultValues: fakeipValues(section),
@@ -93,7 +94,7 @@ function FakeipDialog({ profile: initial, section, onClose }: { profile: Profile
         <form noValidate className="flex min-w-0 flex-col gap-5" onSubmit={e => { e.preventDefault(); form.handleSubmit() }}>
           <DialogHeader>
             <DialogTitle>{section ? '编辑 FakeIP 服务器' : '添加 FakeIP 服务器'}</DialogTitle>
-            <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+            <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
           <FieldSection title="FakeIP" action={<SingBoxDocs page="dns/server/fakeip" />}>
             <OptionField id="dns-server-type" label="type" value="fakeip" choices={{ fakeip: 'fakeip' }}

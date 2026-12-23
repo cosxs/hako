@@ -1,5 +1,5 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { PlusIcon, XIcon } from 'lucide-react'
 import { useEffect } from 'react'
 import { toast } from 'sonner'
@@ -12,7 +12,10 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/
 import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { routerOptionsQuery, saveSettings, settingsQuery, type Settings } from '@/lib/settings'
+import { routerOptionsQuery, saveSettings, settingsView, type Settings, type SettingsView } from '@/api/settings'
+import { deviceQuery, settingsQuery } from '@/api/config'
+import { useDraft, type DraftEvents } from '@/hooks/use-draft'
+import { useSave } from '@/hooks/use-save'
 import { SingBoxSection } from '@/pages/settings/sing-box'
 
 const URL_PATTERN = /^https:\/\/[^/\s?#]+\S*$/
@@ -20,7 +23,9 @@ const URL_PATTERN = /^https:\/\/[^/\s?#]+\S*$/
 // Hako settings shared by all profiles.
 export function SettingsPage() {
   const settingsResult = useQuery(settingsQuery)
-  const error = settingsResult.error?.message
+  const device = useQuery(deviceQuery)
+  const draft = useDraft(settingsResult.data && device.data ? settingsView(settingsResult.data, device.data) : undefined)
+  const error = settingsResult.error?.message ?? device.error?.message
 
   useEffect(() => {
     if (error) toast.error(`读取设置失败：${error}`, { id: 'settings-error' })
@@ -30,8 +35,8 @@ export function SettingsPage() {
     <div className="flex w-full max-w-[720px] flex-col gap-6">
       <SingBoxSection />
       {/* a form of the settings read, again once they are saved */}
-      {settingsResult.data ? (
-        <SettingsForm key={JSON.stringify(settingsResult.data)} settings={settingsResult.data} />
+      {draft.source ? (
+        <SettingsForm key={draft.source.base.revision} draft={draft} settings={draft.source} />
       ) : (
         <Skeleton className="h-28 w-full rounded-lg" />
       )}
@@ -89,18 +94,8 @@ function BypassPicker({ id, kind, options, value, onChange }: {
   )
 }
 
-function SettingsForm({ settings: { routerExcluded, revision, ...settings } }: { settings: Settings & { routerExcluded: boolean; revision: string } }) {
-  const queryClient = useQueryClient()
-
-  const save = useMutation({
-    mutationFn: (values: Settings) => saveSettings(values, settings, revision),
-    onSuccess: () => {
-      toast.success('已保存设置')
-      queryClient.invalidateQueries({ queryKey: ['hako'] })
-    },
-    onError: (failure: Error) => toast.error(`保存失败：${failure.message}`),
-  })
-
+function SettingsForm({ settings: { routerExcluded, base, ...settings }, draft }: { settings: SettingsView; draft: DraftEvents }) {
+  const save = useSave((values: Settings) => saveSettings(values, settings, base), '已保存设置', undefined, { onSynced: draft.release })
   const { data: options, error: optionsError } = useQuery(routerOptionsQuery)
   const accounts = (ids: Record<string, number> = {}) =>
     Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, `${name} (${id})`]))
@@ -116,6 +111,7 @@ function SettingsForm({ settings: { routerExcluded, revision, ...settings } }: {
 
   const form = useForm({
     defaultValues: settings,
+    listeners: { onChange: draft.onChange },
     validationLogic: revalidateLogic(),
     validators: { onDynamic: schema },
     onSubmit: ({ value }) => save.mutate(value),
@@ -134,6 +130,7 @@ function SettingsForm({ settings: { routerExcluded, revision, ...settings } }: {
 
   return (
     <form
+      inert={save.isPending}
       noValidate
       className="flex flex-col gap-6"
       onSubmit={(event) => {

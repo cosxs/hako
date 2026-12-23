@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { DialFields } from '@/components/dial-fields'
@@ -10,9 +9,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSave } from '@/hooks/use-save'
 import { newId } from '@/lib/config'
 import { dialChoices } from '@/lib/dns-choices'
-import { groupStateQuery } from '@/lib/groups'
 import { subscriptionTags } from '@/lib/outbounds'
-import { ENDPOINT_TYPES, label, type EndpointItem, type EndpointType, type Profile } from '@/lib/policy'
+import { ENDPOINT_TYPES, label, type EndpointItem, type EndpointType } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { saveEndpoint, type EndpointContext } from '@/pages/endpoints/config'
 import { useTailscaleDraft } from '@/pages/endpoints/tailscale/use-draft'
 import { useWireGuardDraft } from '@/pages/endpoints/wireguard/use-draft'
@@ -26,9 +25,8 @@ export function EndpointDialog({ profile, section, onClose }: {
   const [type, setType] = useState<EndpointType>(section?.value.type === 'tailscale' ? 'tailscale' : 'wireguard')
   const [tab, setTab] = useState('general')
   const [submitted, setSubmitted] = useState(false)
-  const subscribed = profile.outbounds.some(s => s.extra.enabled && s.extra.subscription?.enabled)
-  const state = useQuery(groupStateQuery(subscribed ? profile.name : ''))
-  const context: EndpointContext = { profile, section, id, subscribed: subscriptionTags(state.data) }
+  const state = profile.groups
+  const context: EndpointContext = { profile, section, id, subscribed: subscriptionTags(state) }
   // Keep unsaved protocol fields across switches. Only the tag follows the user.
   const wg = useWireGuardDraft(context)
   const ts = useTailscaleDraft(context)

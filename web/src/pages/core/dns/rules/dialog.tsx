@@ -10,7 +10,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { list } from '@/lib/config'
 import { dnsConfigServerChoices, dnsServers } from '@/lib/dns-choices'
 import { parseRcode } from '@/lib/dns-rcode'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { DnsRow, DnsRule } from '@/pages/core/dns/rules/config'
 import {
   actionFields, actionOf, changeAction, DNS_ACTIONS, dnsMatches, dnsRowError,
@@ -126,7 +127,7 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
           <DialogTitle>
             {row.builtin ? '编辑内置 DNS 规则' : `${insert ? '新增' : '编辑'} DNS ${rule.type === 'logical' ? '逻辑规则' : '普通规则'}`}
           </DialogTitle>
-          <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+          <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
         </DialogHeader>
         <div className="grid min-h-0 items-start gap-6 overflow-y-auto px-6 py-5 md:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-5">

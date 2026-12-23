@@ -2,7 +2,8 @@ import { addressSummary, DNS_SERVER_MAPS, validAddress } from '@/lib/address-con
 import { itemsOf, list } from '@/lib/config'
 import { parseRcode } from '@/lib/dns-rcode'
 import { macList } from '@/lib/mac-addresses'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { PROTOCOLS } from '@/lib/route-actions'
 
 type Condition = {

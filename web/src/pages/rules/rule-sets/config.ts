@@ -1,12 +1,14 @@
 import { z } from 'zod'
 
 import { ruleSets } from '@/lib/conditions'
-import { addItem, applyEdits, deleteItem, editItem, itemsOf, list, type Item } from '@/lib/config'
+import { addItem, deleteItem, editItem, itemsOf, list, type Item } from '@/lib/config'
+import { applyEdits, readInbounds } from '@/api/config'
 import { durationField, hoursOption, validHours } from '@/lib/duration'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { type MatchRule, ruleText } from '@/lib/rule-matches'
 import { nativeRuleUsers, ruleTree } from '@/lib/rule-references'
-import { inboundLabel, readInbounds, type Inbound } from '@/lib/takeover'
+import { inboundLabel, type Inbound } from '@/lib/inbounds/device'
 import { headlessMatches, headlessRulesError, readHeadlessRules } from '@/pages/rules/rule-sets/headless'
 import type { RuleSet } from '@/sing-box/config'
 

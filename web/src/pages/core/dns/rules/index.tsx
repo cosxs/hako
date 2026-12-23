@@ -4,12 +4,12 @@ import { useMemo, useState } from 'react'
 
 import { SingBoxDocs } from '@/components/fields'
 import { RuleTable } from '@/components/rules/rule-table'
-import { DeleteSectionDialog } from '@/components/section-table'
+import { DeleteSectionDialog } from '@/components/tables/section-table'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { useSave } from '@/hooks/use-save'
-import { applyEdits } from '@/lib/config'
-import type { Profile } from '@/lib/policy'
+import { applyEdits } from '@/api/config'
+import type { Profile } from '@/lib/profile'
 import { loadDnsDefaults, readDnsRows, reorderCustomDnsRows, splitDnsRows, writeDnsRows, type DnsRow } from '@/pages/core/dns/rules/config'
 import { DnsRuleDefaults } from '@/pages/core/dns/rules/defaults'
 import { DnsRuleDialog, type DnsEditor } from '@/pages/core/dns/rules/dialog'
@@ -38,7 +38,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
   const defaults = useQuery({
     queryKey: ['hako', 'dns-rule-defaults', profile.name, profile.revision],
     enabled: defaultsOpen,
-    queryFn: loadDnsDefaults,
+    queryFn: ({ signal }) => loadDnsDefaults(signal),
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -62,11 +62,11 @@ export function DnsRules({ profile }: { profile: Profile }) {
       setDeleting(null)
       setSelected(null)
     },
-    { dns: true, failure: 'DNS 规则保存失败' },
+    'DNS 规则保存失败',
   )
   const apply = (next: DnsRow[], message: string) => save.mutate({ next, message })
 
-  const tableRows = custom.map((row) => {
+  const tableRows = useMemo(() => custom.map((row) => {
     const { id, enabled, rule } = row
     const target = rule.server ? String(rule.server) : '—'
     const action = actionOf(rule)
@@ -74,7 +74,7 @@ export function DnsRules({ profile }: { profile: Profile }) {
       id, enabled, item: row, searchText: JSON.stringify(rule),
       cells: [matchSummary(rule), action, rule.tag ? `${target} · ${rule.tag}` : target],
     }
-  })
+  }), [custom])
   const without = deleting ? rows.filter((row) => row.id !== deleting.id) : []
   // Check dependencies in the full execution order, including hidden defaults.
   const blocked = deleting && dnsRulesError(profile, rows.map((row) => row.id === deleting.id ? { ...row, enabled: false } : row))

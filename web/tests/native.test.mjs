@@ -13,6 +13,8 @@ registerHooks({
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => 'test-session' } })
 
 const config = await import('@/lib/config')
+const { applyEdits } = await import('@/api/config')
+const { profileFrom } = await import('@/lib/profile')
 const policy = await import('@/lib/policy')
 const logConfig = await import('@/pages/core/log/config')
 const ntpConfig = await import('@/pages/core/ntp/config')
@@ -39,18 +41,18 @@ const groups = await import('@/pages/policy/groups/config')
 const nodeFields = await import('@/pages/policy/nodes/fields')
 const nodes = await import('@/pages/policy/nodes/config')
 const { nodeInput, nodePatch } = await import('@/pages/policy/nodes/draft')
-const device = await import('@/pages/takeover/config')
+const device = await import('@/lib/inbounds/config')
 const { saveEndpoint } = await import('@/pages/endpoints/config')
 const wireguard = await import('@/pages/endpoints/wireguard/config')
 const tailscale = await import('@/pages/endpoints/tailscale/config')
 const { loginURL } = await import('@/pages/endpoints/tailscale/session')
 const { outboundUsers } = await import('@/lib/outbounds')
-const { primaryMixed } = await import('@/lib/takeover')
+const { primaryMixed } = await import('@/lib/inbounds/device')
 const fixture = JSON.parse(readFileSync(new URL('../../tests/cases/node-options/expected.json', import.meta.url)))
 const testNodes = fixture.outbounds.filter(v => Object.hasOwn(policy.NODE_PROTOCOLS, v.type))
 
 const item = (kind, id, value, extra = {}) => ({ kind, id, value, extra: { enabled: true, ...extra } })
-const source = (...items) => policy.profileFrom({ name: 'test', revision: 'test-revision', items,
+const source = (...items) => profileFrom({ name: 'test', revision: 'test-revision', items,
   tailscale_base: '/etc/hako/tailscale/test/', inbound_tags: [], subscription_endpoints: [] })
 const writes = []
 globalThis.fetch = async (url, options) => {
@@ -936,7 +938,7 @@ test('group membership uses tags and subscription settings never enter the kerne
   const [edit] = await submitted(() => groups.saveGroup(source(node, saved), saved, false, { ...v, hidden: false }))
   assert.deepEqual(edit.value, {})
   assert.deepEqual(edit.extra, { hidden: false })
-  const [toggle] = await submitted(() => config.applyEdits(profile, config.setExtra(node, { enabled: false })))
+  const [toggle] = await submitted(() => applyEdits(profile, config.setExtra(node, { enabled: false })))
   assert.deepEqual(toggle, { action: 'set', kind: 'outbound', id: 'node_1', extra: { enabled: false } })
 })
 
@@ -1573,7 +1575,7 @@ test('subscription endpoints appear in native reference pickers without becoming
     { type: 'wireguard', tag: 'Lab · WG', source: 'provider' },
     { type: 'tailscale', tag: 'Lab · TS', source: 'provider' },
   ]
-  const p = policy.profileFrom({ ...source(), subscription_endpoints: tags })
+  const p = profileFrom({ ...source(), subscription_endpoints: tags })
   assert.equal(p.endpoints.length, 0)
   assert.equal(p.items.length, 0)
   assert.deepEqual(policy.endpointChoices(p), { 'Lab · WG': 'Lab · WG', 'Lab · TS': 'Lab · TS' })

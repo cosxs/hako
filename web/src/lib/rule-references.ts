@@ -1,7 +1,8 @@
 import { DNS_SERVER_MAPS } from '@/lib/address-conditions'
 import { isObject } from '@/lib/client-fields'
 import { itemsOf, list, type Item } from '@/lib/config'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { NativeObject } from '@/sing-box/config'
 
 export function ruleTree(rule: NativeObject): NativeObject[] {

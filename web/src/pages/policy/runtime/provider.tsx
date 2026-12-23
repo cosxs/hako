@@ -1,17 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
-import { runtimeQuery, selectOutbound, testDelay, type DelayTarget } from '@/pages/policy/runtime/api'
+import { runtimeQuery, selectOutbound, testDelay, type DelayTarget } from '@/api/policy'
 import { latestDelay, recordTest, type Measurements } from '@/pages/policy/runtime/measurements'
+import { createTestQueue } from '@/pages/policy/runtime/test-queue'
 import { Context, type PolicyRuntime } from '@/pages/policy/runtime/use-runtime'
 
-export function PolicyRuntimeProvider({ children }: { children: ReactNode }) {
+export function PolicyRuntimeProvider({ enabled, children }: { enabled: boolean; children: ReactNode }) {
   const queryClient = useQueryClient()
-  const { data: runtime } = useQuery(runtimeQuery)
   const [testing, setTesting] = useState<Set<string>>(new Set())
   const [results, setResults] = useState<Measurements>(new Map())
+  const { data: runtime } = useQuery({
+    ...runtimeQuery,
+    enabled,
+    refetchInterval: testing.size ? false : runtimeQuery.refetchInterval,
+    refetchOnWindowFocus: !testing.size,
+  })
   const sequence = useRef(0)
+  const queue = useRef<ReturnType<typeof createTestQueue> | null>(null)
+  useEffect(() => () => {
+    queue.current?.close()
+    queue.current = null
+  }, [])
 
   const group = useCallback(
     (tag: string) => (runtime?.available ? runtime.groups[tag] : undefined),
@@ -24,26 +35,22 @@ export function PolicyRuntimeProvider({ children }: { children: ReactNode }) {
   const test = useCallback(
     (target: DelayTarget) => {
       const tag = 'node' in target ? target.node : target.group
-      if (testing.has(tag)) return
       const members = 'node' in target ? [tag] : group(tag)?.all ?? []
-      setTesting((current) => new Set(current).add(tag))
       const order = ++sequence.current
-      testDelay(target)
-        .then((delays) => setResults(current => recordTest(current, runtime, members, delays, order)))
-        .catch((error: Error) => toast.error(error.message))
-        .finally(() => {
-          setTesting((current) => {
-            const next = new Set(current)
-            next.delete(tag)
-            return next
-          })
-          refresh()
-        })
+      queue.current ??= createTestQueue(4)
+      queue.current.enqueue(tag, async signal => {
+        try {
+          const delays = await testDelay(target, signal)
+          if (!signal.aborted) setResults(current => recordTest(current, runtime, members, delays, order))
+        } catch (error) {
+          if (!signal.aborted) toast.error((error as Error).message)
+        }
+      }, setTesting, refresh)
     },
-    [testing, group, runtime, refresh],
+    [group, runtime, refresh],
   )
 
-  const selectMutation = useMutation({
+  const { mutate: select } = useMutation({
     mutationFn: ({ group, outbound }: { group: string; outbound: string }) => selectOutbound(group, outbound),
     onError: (error: Error) => toast.error(error.message),
     onSettled: refresh,
@@ -56,9 +63,9 @@ export function PolicyRuntimeProvider({ children }: { children: ReactNode }) {
       delay,
       testing: (tag) => testing.has(tag),
       test,
-      select: (group, outbound) => selectMutation.mutate({ group, outbound }),
+      select: (group, outbound) => select({ group, outbound }),
     }),
-    [runtime, group, delay, testing, test, selectMutation],
+    [runtime, group, delay, testing, test, select],
   )
 
   return <Context.Provider value={value}>{children}</Context.Provider>

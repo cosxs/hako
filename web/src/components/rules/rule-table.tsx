@@ -1,4 +1,4 @@
-import { ConfigTable, type ConfigTableProps } from '@/components/config-table'
+import { ConfigTable, type ConfigTableProps } from '@/components/tables/config-table'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import type { RuleKind } from '@/lib/rule-matches'
 

@@ -41,8 +41,7 @@ export default defineConfig(({ mode }) => {
         '/luci-static': { target: router, changeOrigin: true },
       },
     },
-    // Installed from root/ rather than htdocs/: luci.mk runs jsmin and csstidy
-    // on everything under htdocs/, and jsmin rewrites template literals.
+    // Ship static files directly. luci.mk minifies htdocs a second time.
     build: {
       outDir: '../luci-app-hako/root/www/hako',
       emptyOutDir: true,
@@ -54,8 +53,16 @@ export default defineConfig(({ mode }) => {
             groups: [
               {
                 name: 'vendor',
+                priority: 50,
                 test: /node_modules[\\/](react|react-dom|scheduler|@tanstack[\\/](react-router|router-core|history|store|react-store|react-query|query-core))[\\/]/,
               },
+              // Keep the dashboard and its static imports together. Large
+              // editors and their validators must stay off the launch path.
+              { name: 'shell', priority: 30, test: /[\\/]src[\\/](main|pages[\\/]activity[\\/]index)\.tsx$/ },
+              { name: 'cards', priority: 18, test: /[\\/]components[\\/]layout[\\/]tiles\.tsx$/ },
+              { name: 'controls', priority: 15, test: /[\\/]components[\\/](ui[\\/](select|dialog|alert-dialog|input)|fields)\.tsx$/ },
+              { name: 'editor', priority: 12, test: /[\\/]components[\\/](client|dial|listen|udp-nat)-fields\.tsx$/ },
+              { name: 'tables', priority: 10, test: /[\\/]components[\\/]tables[\\/]config-table\.tsx$/ },
             ],
           },
         },

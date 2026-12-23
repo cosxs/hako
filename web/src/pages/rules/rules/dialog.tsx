@@ -10,7 +10,8 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
 import { dnsConfigServerChoices } from '@/lib/dns-choices'
-import { endpointChoices, type Profile } from '@/lib/policy'
+import { endpointChoices } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeActionErrors, type RouteActionValues } from '@/lib/route-actions'
 import { routeMatches, type RouteItem, type RuleKind } from '@/lib/rule-matches'
 import { ruleValues, saveRule, type RouteRuleValues } from '@/pages/rules/rules/config'
@@ -66,7 +67,7 @@ export function RuleDialog({
         >
           <DialogHeader className="border-b px-6 pt-5 pb-3.5">
             <DialogTitle>{section ? '编辑' : '新增'}{logical ? '逻辑规则' : '普通规则'}</DialogTitle>
-            <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+            <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">

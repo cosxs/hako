@@ -1,6 +1,7 @@
 import { list } from '@/lib/config'
 import type { GroupState } from '@/lib/groups'
-import { isGroup, label, type Destination, type OutboundItem, type Profile } from '@/lib/policy'
+import { isGroup, label, type Destination, type OutboundItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeMatches } from '@/lib/rule-matches'
 import { ruleTree } from '@/lib/rule-references'
 

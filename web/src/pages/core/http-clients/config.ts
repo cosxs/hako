@@ -1,7 +1,9 @@
 import { headerOptions, headerRows, transportKeys, transportOptions, type ClientOptions } from '@/lib/client-fields'
-import { addItem, applyEdits, editItem, first, itemsOf, sameValue, type Item } from '@/lib/config'
+import { addItem, editItem, first, itemsOf, sameValue, type Item } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { dialValues } from '@/lib/dial'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { QUIC_TLS_GROUPS, tlsOptions } from '@/lib/tls'
 import type { ConfigValues } from '@/sing-box/config'
 

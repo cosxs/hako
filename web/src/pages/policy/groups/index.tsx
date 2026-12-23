@@ -1,14 +1,16 @@
+import { useWindowRows } from '@/hooks/use-window-rows'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AddTile, Section, SectionAction, Tile } from '@/components/tiles'
+import { AddTile, Section, SectionAction, Tile } from '@/components/layout/tiles'
 import { Button } from '@/components/ui/button'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
-import { invalidateProfile } from '@/hooks/use-save'
+import { invalidateProfile, refreshRuntime } from '@/api/cache'
 import type { GroupState } from '@/lib/groups'
-import { statusQuery } from '@/lib/hako'
-import { GROUP_TYPES, isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
+import { statusQuery } from '@/api/runtime'
+import { GROUP_TYPES, isGroup, label, type OutboundItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { OutboundActions, OutboundDialogs, type DialogState } from '@/pages/policy/dialogs'
 import { updateGroup } from '@/pages/policy/groups/subscription'
 import { Members, Now, TestItem } from '@/pages/policy/runtime/menu'
@@ -32,7 +34,8 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
         }
       }
     },
-    onSettled: () => invalidateProfile(client, { outbounds: true }),
+    onSettled: () => Promise.all([invalidateProfile(client), refreshRuntime(client)])
+      .catch(() => toast.warning('未能刷新策略组，请稍后重试。')),
   })
   const { group, test, testing } = usePolicyRuntime()
   const [dialog, setDialog] = useState<DialogState>(null)
@@ -47,8 +50,10 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
 
   const running = groups.map(label).filter((tag) => group(tag))
 
+  const windowed = useWindowRows<HTMLDivElement>(groups.length + 1, 'grid')
   return (
     <Section
+      grid={{ ref: windowed.ref, style: { paddingTop: windowed.before, paddingBottom: windowed.after } }}
       title="策略组"
       action={
         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -60,7 +65,7 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
         </div>
       }
     >
-      {groups.map((section) => {
+      {groups.slice(windowed.start, windowed.end).map((section) => {
         const tag = label(section)
         const builtin = section.id === 'global'
         const source = section.extra.subscription
@@ -83,7 +88,7 @@ export function GroupsSection({ profile, state, error }: { profile?: Profile; st
         )
       })}
       {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
-      <AddTile label="添加策略组" onClick={profile ? () => setDialog({ action: 'add', section: null }) : undefined} />
+      {windowed.end > groups.length && <AddTile label="添加策略组" onClick={profile ? () => setDialog({ action: 'add', section: null }) : undefined} />}
       <OutboundDialogs kind="策略组" profile={profile} dialog={dialog} state={state} close={() => setDialog(null)} />
     </Section>
   )

@@ -1,11 +1,14 @@
+import { useWindowRows } from '@/hooks/use-window-rows'
 import { useMemo, useState } from 'react'
 
-import { AddTile, Section, SectionAction, Tile } from '@/components/tiles'
+import { AddTile, Section, SectionAction, Tile } from '@/components/layout/tiles'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { useSave } from '@/hooks/use-save'
-import { applyEdits, setExtra } from '@/lib/config'
+import { setExtra } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import type { GroupState } from '@/lib/groups'
-import { isGroup, label, NODE_PROTOCOLS, NODE_TYPES, type OutboundItem, type Profile } from '@/lib/policy'
+import { isGroup, label, NODE_PROTOCOLS, NODE_TYPES, type OutboundItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { OutboundActions, OutboundDialogs, type DialogState } from '@/pages/policy/dialogs'
 import { LatencyText } from '@/pages/policy/runtime/latency'
 import { TestItem } from '@/pages/policy/runtime/menu'
@@ -29,8 +32,10 @@ export function NodesSection({ profile, state }: { profile?: Profile; state?: Gr
   const all = globalTag(profile)
   const busy = all ? testing(all) : false
 
+  const windowed = useWindowRows<HTMLDivElement>(nodes.length + 1, 'grid')
   return (
     <Section
+      grid={{ ref: windowed.ref, style: { paddingTop: windowed.before, paddingBottom: windowed.after } }}
       title="节点"
       action={
         <SectionAction busy={busy} disabled={!all || !group(all) || nodes.some((node) => testing(label(node)))} onClick={() => all && test({ group: all })}>
@@ -38,7 +43,7 @@ export function NodesSection({ profile, state }: { profile?: Profile; state?: Gr
         </SectionAction>
       }
     >
-      {nodes.map((node) => (
+      {nodes.slice(windowed.start, windowed.end).map((node) => (
         <Tile
           key={node.id}
           caption={NODE_TYPES[node.value.type] ?? String(node.value.type)}
@@ -54,7 +59,7 @@ export function NodesSection({ profile, state }: { profile?: Profile; state?: Gr
           <TestItem target={{ node: label(node) }} testingAll={busy} />
         </Tile>
       ))}
-      <AddTile label="添加节点" onClick={profile ? () => setDialog({ action: 'add', section: null }) : undefined} />
+      {windowed.end > nodes.length && <AddTile label="添加节点" onClick={profile ? () => setDialog({ action: 'add', section: null }) : undefined} />}
       <OutboundDialogs kind="节点" state={state} profile={profile} dialog={dialog} close={() => setDialog(null)} />
     </Section>
   )

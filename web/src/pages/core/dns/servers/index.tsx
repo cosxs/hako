@@ -1,12 +1,13 @@
 import { BookOpenIcon, SettingsIcon } from 'lucide-react'
 import { useState } from 'react'
 
-import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
+import { DeleteSectionDialog, SectionTable } from '@/components/tables/section-table'
 import { Button } from '@/components/ui/button'
 import { useSave } from '@/hooks/use-save'
 import type { Item } from '@/lib/config'
 import { DNS_TYPES } from '@/lib/dns-choices'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { DnsAddressTags } from '@/pages/core/dns/servers/address-tags'
 import { BuiltinDnsServers } from '@/pages/core/dns/servers/builtins'
 import { deleteDnsServer, dnsServerUsers, splitDnsServers } from '@/pages/core/dns/servers/config'
@@ -21,7 +22,7 @@ export function DnsServers({ profile, onSettings }: { profile: Profile; onSettin
     (section: Item<'dns_server'>) => deleteDnsServer(profile, section),
     section => '已删除 DNS 服务器 ' + label(section),
     () => setDeleting(null),
-    { dns: true, failure: '无法删除 DNS 服务器' },
+    '无法删除 DNS 服务器',
   )
 
   return (

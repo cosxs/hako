@@ -5,7 +5,7 @@ import { ConditionList } from '@/components/rules/condition-list'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { ConditionChoices } from '@/lib/conditions'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import {
   childrenOf, subruleError, updateMatches,
   type Matches, type MatchRule,

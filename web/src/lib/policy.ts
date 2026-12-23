@@ -1,6 +1,5 @@
-import { queryOptions } from '@tanstack/react-query'
-
-import { first, itemsOf, list, readSource, text, type Item, type Source } from '@/lib/config'
+import type { Profile } from '@/lib/profile'
+import { list, text, type Item } from '@/lib/config'
 import type { GroupState } from '@/lib/groups'
 
 export const GROUP_TYPES: Record<string, string> = {
@@ -53,33 +52,6 @@ export function label(item: Item) {
   return text(item.value.tag) || item.id
 }
 
-export type Profile = Source & {
-  outbounds: OutboundItem[]
-  endpoints: EndpointItem[]
-  endpointRefs: EndpointReference[]
-  destinations: Destination[]
-  globalGroup: string | null
-}
-
-export function profileFrom(source: Source): Profile {
-  const outbounds = itemsOf(source, 'outbound')
-  const endpoints = itemsOf(source, 'endpoint')
-  // Only local items are editable. Subscriptions supply tag-only choices
-  // for other forms, with no credentials or writable native item IDs.
-  const endpointRefs: EndpointReference[] = [...endpoints]
-  for (const { tag, type, source: subscriptionId } of source.subscription_endpoints ?? []) {
-    endpointRefs.push({ kind: 'endpoint', id: '@subscription/' + tag, subscriptionId,
-      value: { type, tag }, extra: { enabled: true } })
-  }
-  const global = itemsOf(source, 'route_rule').find(item => text(item.value.clash_mode).toLowerCase() === 'global')
-  const mode = source.mode || first(source, 'clash_api')?.value.default_mode || ''
-  return {
-    ...source, mode, outbounds, endpoints, endpointRefs,
-    destinations: [...outbounds, ...endpointRefs],
-    globalGroup: global?.value.outbound ? outbounds.find(item => item.value.tag === global.value.outbound)?.id ?? null : null,
-  }
-}
-
 // Routing preferred_by names endpoints. DNS preferred_by names resolvers.
 export function endpointChoices(profile: Profile, type?: EndpointType): Record<string, string> {
   const pairs = profile.endpointRefs.flatMap(({ value, extra }) => {
@@ -88,10 +60,3 @@ export function endpointChoices(profile: Profile, type?: EndpointType): Record<s
   })
   return Object.fromEntries(pairs)
 }
-
-export const profileQuery = queryOptions({
-  queryKey: ['hako', 'profile'],
-  queryFn: async () => profileFrom(await readSource()),
-  // Invalidate after a mutation. An unrelated focus change must not reset a draft.
-  refetchOnWindowFocus: false,
-})

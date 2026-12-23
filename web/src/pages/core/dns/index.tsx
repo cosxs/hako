@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useSave } from '@/hooks/use-save'
 import { STRATEGIES } from '@/lib/dns-choices'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { dnsFinalChoices, dnsSchema, dnsValues, saveDns, type DnsValues } from '@/pages/core/dns/config'
 import { DnsRules } from '@/pages/core/dns/rules'
 import { DnsServers } from '@/pages/core/dns/servers'
@@ -27,7 +27,7 @@ export function DnsTab({ profile }: { profile: Profile }) {
 
 function DnsSettingsDialog({ profile: initial, onClose }: { profile: Profile; onClose: () => void }) {
   const [profile] = useState(initial)
-  const save = useSave((next: DnsValues) => saveDns(profile, next), '已保存 DNS 设置', onClose, { dns: true })
+  const save = useSave((next: DnsValues) => saveDns(profile, next), '已保存 DNS 设置', onClose)
   const finals = dnsFinalChoices(profile)
   const form = useForm({
     defaultValues: dnsValues(profile),

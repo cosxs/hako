@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
+import { DeleteSectionDialog, SectionTable } from '@/components/tables/section-table'
 import { useSave } from '@/hooks/use-save'
-import { label, type Profile } from '@/lib/policy'
-import { deviceQuery } from '@/lib/takeover'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
+import { deviceQuery } from '@/api/config'
 import {
   type SetItem, deleteRuleSet, RULE_SET_TYPES, ruleSetFormat, ruleSetMatches, ruleSets,
   ruleSetSource, ruleSetType, ruleSetUsers,

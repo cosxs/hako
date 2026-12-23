@@ -1,5 +1,6 @@
-import { applyEdits, first, singletonEdit } from '@/lib/config'
-import type { Profile } from '@/lib/policy'
+import { first, singletonEdit } from '@/lib/config'
+import { applyEdits } from '@/api/config'
+import type { Profile } from '@/lib/profile'
 
 export const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic']
 

@@ -1,14 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 
 import { Badge } from '@/components/reui/badge'
-import { readDnsUpstreams } from '@/lib/config'
+import { readDnsUpstreams } from '@/api/config'
 import type { ConfigValues } from '@/sing-box/config'
 
 export function DnsAddressTags({ server }: { server: ConfigValues['dns_server'] }) {
   const local = server.type === 'local'
   const upstreams = useQuery({
     queryKey: ['hako', 'upstream-dns'],
-    queryFn: readDnsUpstreams,
+    queryFn: ({ signal }) => readDnsUpstreams(signal),
     enabled: local,
     refetchInterval: 30_000,
     retry: false,

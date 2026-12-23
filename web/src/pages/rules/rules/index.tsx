@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 
 import { BuiltinRulesDialog } from '@/components/rules/builtin-rules-dialog'
 import { RuleTable } from '@/components/rules/rule-table'
 import { useSave } from '@/hooks/use-save'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeAction } from '@/lib/route-actions'
 import { ruleText, type RouteItem, type RuleKind } from '@/lib/rule-matches'
 import {
@@ -12,7 +12,8 @@ import {
   routeDefaultsProblem, ruleKind, setRuleEnabled, splitRouteRules,
 } from '@/pages/rules/rules/config'
 import { DeleteRuleDialog } from '@/pages/rules/rules/delete-dialog'
-import { RuleDialog } from '@/pages/rules/rules/dialog'
+
+const RuleDialog = lazy(() => import('@/pages/rules/rules/dialog').then(m => ({ default: m.RuleDialog })))
 
 type Opened = { kind: RuleKind; section: RouteItem | null }
 
@@ -25,14 +26,14 @@ export function RouteRules({ profile, search, defaultsOpen, onCloseDefaults }: {
   const defaults = useQuery({
     queryKey: ['hako', 'route-rule-defaults', profile?.name, profile?.revision],
     enabled: defaultsOpen && !!profile,
-    queryFn: loadRouteDefaults,
+    queryFn: ({ signal }) => loadRouteDefaults(signal),
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   })
-  const { builtin, custom } = profile
+  const { builtin, custom } = useMemo(() => profile
     ? splitRouteRules(profile)
-    : { builtin: [], custom: [] }
+    : { builtin: [], custom: [] }, [profile])
   const [selected, setSelected] = useState<string | null>(null)
   const [opened, setOpened] = useState<Opened | null>(null)
   const [deleting, setDeleting] = useState<RouteItem | null>(null)
@@ -56,17 +57,19 @@ export function RouteRules({ profile, search, defaultsOpen, onCloseDefaults }: {
   const busy = reorder.isPending || toggle.isPending || restore.isPending
   // The mutation stays pending until the refreshed profile arrives.
   const moved = reorder.isPending && reorder.variables
-  const byName = new Map(custom.map((section) => [section.id, section]))
-  const ordered = moved ? moved.map((name) => byName.get(name)).filter((section): section is RouteItem => !!section) : custom
-
-  const rows = ordered.map((section) => {
-    const text = ruleText(section)
-    const target = routeActionTarget(section)
-    return {
-      id: section.id, item: section, enabled: section.extra.enabled,
-      cells: [text.type, text.value, routeAction(section), target || '—'],
-    }
-  })
+  const rows = useMemo(() => {
+    const byName = moved && new Map(custom.map(section => [section.id, section]))
+    const ordered = moved && byName
+      ? moved.map(name => byName.get(name)).filter((section): section is RouteItem => !!section)
+      : custom
+    return ordered.map(section => {
+      const text = ruleText(section)
+      return {
+        id: section.id, item: section, enabled: section.extra.enabled,
+        cells: [text.type, text.value, routeAction(section), routeActionTarget(section) || '—'],
+      }
+    })
+  }, [custom, moved])
 
   return (
     <>
@@ -113,8 +116,10 @@ export function RouteRules({ profile, search, defaultsOpen, onCloseDefaults }: {
         />
       )}
       {profile && opened && (
-        <RuleDialog {...opened} profile={profile}
-          onOpenChange={(open) => !open && setOpened(null)} />
+        <Suspense fallback={null}>
+          <RuleDialog {...opened} profile={profile}
+            onOpenChange={(open) => !open && setOpened(null)} />
+        </Suspense>
       )}
       {profile && (
         <DeleteRuleDialog

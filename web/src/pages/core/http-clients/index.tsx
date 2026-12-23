@@ -1,29 +1,25 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { toast } from 'sonner'
+import { useSave } from '@/hooks/use-save'
 
-import { DeleteSectionDialog, SectionTable } from '@/components/section-table'
-import { applyEdits, deleteItem, itemsOf, type Item } from '@/lib/config'
-import { label, type Profile } from '@/lib/policy'
+import { DeleteSectionDialog, SectionTable } from '@/components/tables/section-table'
+import { deleteItem, itemsOf, type Item } from '@/lib/config'
+import { applyEdits } from '@/api/config'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { HTTP_VERSIONS, httpClientUsers, httpClientValues } from '@/pages/core/http-clients/config'
 import { HttpClientDialog } from '@/pages/core/http-clients/dialog'
 
 export function HttpClientsTab({ profile }: { profile: Profile }) {
   const clients = itemsOf(profile, 'http_client')
   const canDelete = clients.length > 1
-  const queryClient = useQueryClient()
   const [opened, setOpened] = useState<{ section: Item<'http_client'> | null } | null>(null)
   const [deleting, setDeleting] = useState<Item<'http_client'> | null>(null)
 
-  const remove = useMutation({
-    mutationFn: (section: Item<'http_client'>) => applyEdits(profile, deleteItem(section)),
-    onSuccess: (_, section) => {
-      toast.success(`已删除 HTTP 客户端 ${label(section)}`)
-      setDeleting(null)
-      return queryClient.invalidateQueries({ queryKey: ['hako'] })
-    },
-    onError: (error: Error, section) => toast.error(`无法删除 HTTP 客户端 ${label(section)}：${error.message}`),
-  })
+  const remove = useSave(
+    (section: Item<'http_client'>) => applyEdits(profile, deleteItem(section)),
+    section => '已删除 HTTP 客户端 ' + label(section),
+    () => setDeleting(null), '无法删除 HTTP 客户端',
+  )
 
   return (
     <div className="flex w-full max-w-[1120px] flex-col gap-2">

@@ -6,10 +6,10 @@ import { ListInput } from '@/components/list-input'
 import { MacAddressPicker } from '@/components/mac-address-picker'
 import { MultiSelect } from '@/components/multi-select'
 import { Field, FieldLabel } from '@/components/ui/field'
-import { devicesQuery } from '@/lib/hako'
+import { devicesQuery } from '@/api/runtime'
 import { prefixErrors } from '@/lib/ip-prefix'
-import type { Profile } from '@/lib/policy'
-import { ruleSetChoices, type TunErrors, type TunValues } from '@/pages/takeover/tun/config'
+import type { Profile } from '@/lib/profile'
+import { ruleSetChoices, type TunErrors, type TunValues } from '@/lib/inbounds/tun'
 
 const ADDRESS_FIELDS = {
   tunAddress: 'address',

@@ -1,5 +1,6 @@
 import { itemsOf, type Item } from '@/lib/config'
-import { activeOutbound, label, type Profile } from '@/lib/policy'
+import { activeOutbound, label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 
 export const STRATEGIES: Record<string, string> = {
   prefer_ipv4: '优先 IPv4',

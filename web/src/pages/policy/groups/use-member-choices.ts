@@ -2,8 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 
 import type { GroupState } from '@/lib/groups'
-import type { Profile } from '@/lib/policy'
-import { call } from '@/lib/ubus'
+import type { Profile } from '@/lib/profile'
+import { request as rpc } from '@/api/client'
 import type { memberDraft } from '@/pages/policy/groups/config'
 
 type Report = { choices: string[]; cached?: GroupState['nodes'][string]; filter_error?: string; error?: string }
@@ -23,10 +23,6 @@ export function useMemberChoices(profile: Profile, value: ReturnType<typeof memb
     enabled: !!request && draft === request,
     gcTime: 0,
     retry: false,
-    queryFn: async () => {
-      const result = await call<Report>('luci.hako', 'group_state', { draft })
-      if (result.error) throw new Error(result.error)
-      return result
-    },
+    queryFn: ({ signal }) => rpc<Report>('group_state', { profile: profile.name, draft }, { signal }),
   })
 }

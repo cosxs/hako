@@ -102,7 +102,7 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
           <DialogHeader className="border-b px-6 pt-5 pb-4">
             <DialogTitle>{editing ? '编辑策略组' : '新增策略组'}</DialogTitle>
-            <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+            <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
           <div className="min-h-0 overflow-y-auto">
             <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 items-start gap-5 px-5 py-5 sm:px-6 md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] md:gap-6">

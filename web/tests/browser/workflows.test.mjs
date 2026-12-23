@@ -1,0 +1,249 @@
+import { after, before, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+import { browser, open, sample, until } from './fixture.mjs'
+
+let chrome
+before(async () => { chrome = await browser() })
+after(async () => { await chrome?.close() })
+
+async function visit(t, name, options) {
+  const app = await open(chrome, options)
+  t.after(() => app.close())
+  await app.go(name)
+  return app
+}
+
+const saveButton = page => page.getByRole('button', { name: '保存', exact: true })
+const writes = calls => calls.filter(c => c.method === 'config_save')
+const reconnect = async page => {
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')))
+  await delay(50)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await delay(250)
+}
+
+test('logs: an unrelated revision and focus do not discard an unsaved value', async t => {
+  const { page, profile } = await visit(t, 'logs')
+  const days = page.locator('#logs-days')
+  await days.fill('29')
+  profile.revision = 'v2'
+  await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+  await delay(350)
+  assert.equal(await days.inputValue(), '29')
+})
+
+test('NTP: a reconnect during an edit preserves the original base and input', async t => {
+  const { page, profile } = await visit(t, 'core')
+  await page.getByRole('tab', { name: 'NTP' }).click()
+  const field = page.locator('#ntp-interval')
+  await field.fill('39')
+  profile.revision = 'v2'
+  await reconnect(page)
+  assert.equal(await field.inputValue(), '39')
+})
+
+test('NTP: a rejected stale revision can be safely reconciled after an unrelated edit', async t => {
+  const { page, profile, calls } = await visit(t, 'core', {
+    rpc(method, args, data) {
+      if (method !== 'config_save') return
+      if (args.revision !== data.revision) return { error: 'revision_conflict', revision: data.revision }
+      data.revision = 'v3'
+      data.items.find(x => x.kind === 'ntp').value.interval = args.ops[0].value.interval
+      return { saved: true, revision: 'v3', desired_generation: 3 }
+    },
+  })
+  await page.getByRole('tab', { name: 'NTP' }).click()
+  const field = page.locator('#ntp-interval')
+  await field.fill('39')
+  profile.revision = 'v2'
+  await saveButton(page).click()
+  await until(() => writes(calls).length >= 1)
+  await delay(450)
+  if (writes(calls).length === 1) await saveButton(page).click()
+  await until(() => writes(calls).length === 2)
+  assert.deepEqual(writes(calls).map(c => c.args.revision), ['v1', 'v2'])
+  assert.equal(profile.items.find(x => x.kind === 'ntp').value.interval, '39m')
+  assert.equal(await field.inputValue(), '39')
+})
+
+test('NTP: overlapping changes are never silently replayed', async t => {
+  const { page, profile, calls } = await visit(t, 'core', {
+    rpc(method) {
+      if (method === 'config_save') return { error: 'revision_conflict', revision: 'v2' }
+    },
+  })
+  await page.getByRole('tab', { name: 'NTP' }).click()
+  const field = page.locator('#ntp-interval')
+  await field.fill('39')
+  profile.revision = 'v2'
+  profile.items.find(x => x.kind === 'ntp').value.interval = '50m'
+  await saveButton(page).click()
+  await until(() => writes(calls).length === 1)
+  await delay(450)
+  assert.equal(writes(calls).length, 1)
+  assert.equal(await field.inputValue(), '39')
+  assert.equal(profile.items.find(x => x.kind === 'ntp').value.interval, '50m')
+})
+
+test('consecutive rule toggles wait for the next writable snapshot', async t => {
+  const { page, calls } = await visit(t, 'rules', {
+    profile: sample(2),
+    async rpc(method, args, profile) {
+      if (method === 'config_read' && args.scope === 'profile' && profile.revision !== 'v1') await delay(850)
+      if (method !== 'config_save') return
+      if (args.revision !== profile.revision) return { error: 'revision_conflict' }
+      const op = args.ops[0]
+      profile.items.find(x => x.id === op.id).extra.enabled = op.extra.enabled
+      profile.revision = profile.revision === 'v1' ? 'v2' : 'v3'
+      return { saved: true, revision: profile.revision }
+    },
+  })
+  const boxes = page.locator('tbody [role=checkbox]')
+  await boxes.first().click()
+  await delay(180)
+  await boxes.nth(1).click()
+  await until(() => writes(calls).length === 2)
+  assert.deepEqual(writes(calls).map(c => c.args.revision), ['v1', 'v2'])
+  await until(async () => await boxes.nth(1).getAttribute('aria-checked') === 'false')
+})
+
+test('batch latency is limited to four workers and refreshes outbounds once', async t => {
+  const profile = sample(20, 'group')
+  const groups = Object.fromEntries(Object.keys(profile.groups.members).map(tag => [tag, { type: 'selector', now: 'DIRECT', all: ['DIRECT'] }]))
+  let active = 0, peak = 0, finished = 0
+  const { page, calls } = await visit(t, 'policy', {
+    profile,
+    async rpc(method) {
+      if (method === 'outbounds') return { available: true, groups, delays: {}, names: Object.keys(groups) }
+      if (method !== 'delay') return
+      peak = Math.max(peak, ++active)
+      await delay(100 + active * 15)
+      active--
+      finished++
+      return { result: true, delays: { DIRECT: 31 } }
+    },
+  })
+  await page.locator('[title="item-19"]').waitFor()
+  await until(() => calls.some(c => c.method === 'outbounds'))
+  assert.equal(calls.filter(c => c.method === 'outbounds').length, 1)
+  const start = calls.length
+  await page.getByRole('button', { name: '测试全部', exact: true }).last().click()
+  await until(() => finished === 20)
+  await delay(200)
+  assert.ok(peak > 0 && peak <= 4, 'peak ' + peak)
+  assert.equal(calls.slice(start).filter(c => c.method === 'outbounds').length, 1)
+  assert.equal(calls.filter(c => c.method === 'config_read' && c.args.scope === 'groups').length, 0)
+})
+
+test('speed returns to zero when cumulative traffic stays unchanged', async t => {
+  let count = 0
+  const { page } = await visit(t, 'activity', {
+    rpc(method) {
+      if (method === 'overview') return {
+        network: null, dhcp_devices: 1, connections: { count: 3, devices: 1, router: 0,
+          upload_total: ++count === 1 ? 0 : 2097152, download_total: 0 },
+      }
+    },
+  })
+  const speed = () => page.evaluate(() => document.body.innerText.split('上传').at(-1).trim().split('\n')[0])
+  await until(async () => count > 1 && /^[1-9]/.test(await speed()), 'no non-zero sample')
+  await until(async () => count > 2 && /^0/.test(await speed()), 'stale speed', 3800)
+})
+
+test('log cursor follows bytes, survives truncation, clear affects the view only', async t => {
+  let content = '起点\n'
+  const offsets = []
+  const { page } = await visit(t, 'logs', {
+    rpc(method, args) {
+      if (method !== 'log_read') return
+      offsets.push(args.offset)
+      const raw = Buffer.from(content)
+      return { size: raw.length, content: raw.subarray(args.offset > raw.length ? 0 : args.offset).toString() }
+    },
+  })
+  const log = page.locator('pre')
+  await until(async () => (await log.textContent()).includes('起点'))
+  content += '增长\n'
+  await until(async () => (await log.textContent()).includes('增长'))
+  assert.equal(offsets[1], Buffer.byteLength('起点\n'))
+  assert.equal(await log.textContent(), content)
+  await page.getByRole('button', { name: '清空', exact: true }).click()
+  assert.equal(content, '起点\n增长\n')
+  await until(async () => !(await log.textContent()).includes('起点'))
+  content = '新\n'
+  await until(async () => (await log.textContent()) === '新\n')
+  assert.equal(await log.textContent(), content)
+})
+
+test('390px wide viewport fits all nine pages', async t => {
+  const { page, go } = await visit(t, 'activity', { width: 390 })
+  for (const name of ['takeover', 'endpoints', 'policy', 'profiles', 'logs', 'settings', 'rules', 'core', 'activity']) {
+    const before = await page.locator('main h1').innerText()
+    await go(name)
+    await until(async () => await page.locator('main h1').innerText() !== before, name + ' navigation')
+    await delay(130)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, name)
+  }
+})
+
+test('one shared status observer polls only while applying', async t => {
+  let phase = 'applied'
+  const { page, calls } = await visit(t, 'core', {
+    rpc(m, args, profile) {
+      if (m === 'status' || m === 'apply_status') {
+        const apply_state = phase
+        if (m === 'apply_status') phase = 'applied'
+        return { running: true, enabled: true, profile_title: '默认配置', apply_state, desired_generation: 2 }
+      }
+      if (m !== 'config_save') return
+      phase = 'checking'
+      profile.revision = 'v2'
+      profile.items.find(item => item.kind === 'ntp').value.interval = '51m'
+      return { saved: true, revision: 'v2' }
+    },
+  })
+  await page.getByRole('tab', { name: 'NTP' }).click()
+  await page.locator('#ntp-interval').fill('51')
+  assert.equal(calls.filter(c => c.method === 'status').length, 1)
+  assert.equal(calls.filter(c => c.method === 'apply_status').length, 0)
+  await saveButton(page).click()
+  await until(() => calls.some(c => c.method === 'apply_status'))
+  await until(async () => (await page.locator('main [role=status]').first().textContent()).includes('已生效'))
+  assert.ok(!calls.some(c => ['external_ip', 'latency', 'outbounds'].includes(c.method)))
+  assert.equal(await page.locator('#ntp-interval').inputValue(), '51')
+})
+
+test('lazy HTTP and DNS tabs preserve validation and independent field edits', async t => {
+  const { page, calls } = await visit(t, 'core', {
+    rpc(m, args, data) {
+      if (m !== 'config_save') return
+      data.revision += 'x'
+      return { saved: true, revision: data.revision }
+    },
+  })
+  const dialog = page.getByRole('dialog')
+  await page.getByRole('tab', { name: 'HTTP 客户端' }).click()
+  await page.getByRole('button', { name: '添加 HTTP 客户端' }).click()
+  await saveButton(dialog).click()
+  await dialog.getByText('请填写名称', { exact: true }).waitFor()
+  await dialog.locator('#http-client-tag').fill('test-http')
+  await dialog.getByRole('tab', { name: 'TLS' }).click()
+  await dialog.getByRole('tab', { name: '基本' }).click()
+  assert.equal(await dialog.locator('#http-client-tag').inputValue(), 'test-http')
+  await saveButton(dialog).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(writes(calls)[0].args.ops[0].value.tag, 'test-http')
+  await page.getByRole('tab', { name: 'DNS', exact: true }).click()
+  await page.getByRole('button', { name: '添加 DNS 服务器' }).click()
+  await saveButton(dialog).click()
+  await dialog.getByText('请填写 DNS 服务器地址').waitFor()
+  await dialog.locator('#dns-server-tag').fill('test-dns')
+  await dialog.locator('#dns-server-server').fill('192.0.2.53')
+  await dialog.getByRole('tab', { name: '拨号字段' }).click()
+  await dialog.getByRole('tab', { name: '基础' }).click()
+  await saveButton(dialog).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(writes(calls)[1].args.ops[0].value.server, '192.0.2.53')
+  assert.equal(writes(calls)[1].args.revision, 'v1x')
+})

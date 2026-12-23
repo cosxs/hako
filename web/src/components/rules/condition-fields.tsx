@@ -6,7 +6,8 @@ import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { CONDITIONS, conditionValues, ruleSets, validValues, type ConditionChoices } from '@/lib/conditions'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 
 // Edit one field at a time. The containing list decides which types are available.
 export function ConditionFields({

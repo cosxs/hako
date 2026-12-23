@@ -1,4 +1,4 @@
-import { download } from '@/lib/backend'
+import { download } from '@/api/tasks'
 
 export function updateGroup(profile: string, id: string) {
   return download('group_update', { profile, id })

@@ -1,5 +1,5 @@
 import { DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/components/ui/dropdown-menu'
-import type { DelayTarget } from '@/pages/policy/runtime/api'
+import type { DelayTarget } from '@/api/policy'
 import { LatencyBadge } from '@/pages/policy/runtime/latency'
 import { usePolicyRuntime } from '@/pages/policy/runtime/use-runtime'
 

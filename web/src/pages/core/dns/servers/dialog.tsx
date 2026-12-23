@@ -19,7 +19,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSave } from '@/hooks/use-save'
 import type { Item } from '@/lib/config'
 import { dialChoices, DNS_TYPES } from '@/lib/dns-choices'
-import { endpointChoices, type Profile } from '@/lib/policy'
+import { endpointChoices } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { cn } from '@/lib/utils'
 import {
   defaultDnsPort,
@@ -42,21 +43,23 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
     (values: DnsServerValues) => saveDnsServer(profile, section, values),
     section ? '已保存 DNS 服务器' : '已添加 DNS 服务器',
     () => onOpenChange(false),
-    { dns: true },
   )
 
   const form = useForm({
     defaultValues: dnsServerValues(section),
     validationLogic: revalidateLogic(),
-    validators: { onDynamic: ({ value }) => dnsServerErrors(profile, section, value).first },
+    validators: {
+      onDynamic: ({ value }) => {
+        const validation = dnsServerErrors(profile, section, value)
+        return validation.first ? validation.errors : undefined
+      },
+    },
     onSubmitInvalid: ({ value }) => setTab(dnsServerErrors(profile, section, value).first ?? 'basic'),
     onSubmit: ({ value }) => mutation.mutate(value),
   })
 
-  const values = useStore(form.store, state => state.values)
-  const submitted = useStore(form.store, state => state.submissionAttempts > 0)
-  const errors = submitted ? dnsServerErrors(profile, section, values).errors : undefined
-  const { type } = values
+  const errors = useStore(form.store, state => state.submissionAttempts ? state.errorMap.onDynamic : undefined)
+  const type = useStore(form.store, state => state.values.type)
   const tabs = dnsServerTabs(type)
   const tailscale = type === 'tailscale'
   const endpoints = endpointChoices(profile, 'tailscale')
@@ -67,7 +70,7 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
   function changeType(next: string) {
     const port = form.getFieldValue('server_port')
     if (!port || port === defaultDnsPort(type)) form.setFieldValue('server_port', defaultDnsPort(next))
-    if (next === 'tailscale' && !values.endpoint && Object.keys(endpoints).length === 1)
+    if (next === 'tailscale' && !form.getFieldValue('endpoint') && Object.keys(endpoints).length === 1)
       form.setFieldValue('endpoint', Object.keys(endpoints)[0])
     form.setFieldValue('type', next)
   }
@@ -106,7 +109,7 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
         >
           <DialogHeader className="gap-3.5 border-b px-6 pt-5 pb-3.5">
             <DialogTitle>{section ? '编辑 DNS 服务器' : '新增 DNS 服务器'}</DialogTitle>
-            <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+            <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
             {tabs.length > 1 && (
               <Tabs value={tab} onValueChange={next => setTab(next as DnsServerTab)}>
                 <TabsList>
@@ -143,12 +146,16 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
               </FieldSection>
             )}
             {tab === 'tls' && (
-              <TlsFields required groups={dnsTlsGroups(type)} value={values.tls} errors={errors?.tls}
-                onChange={tls => form.setFieldValue('tls', tls)} />
+              <form.Field name="tls">
+                {field => <TlsFields required groups={dnsTlsGroups(type)} value={field.state.value} errors={errors?.tls}
+                  onChange={field.handleChange} />}
+              </form.Field>
             )}
             {tab === 'dial' && (
-              <DialFields {...dialChoices(profile, section)} value={values.dial} errors={errors?.dial}
-                onChange={dial => form.setFieldValue('dial', dial)} />
+              <form.Field name="dial">
+                {field => <DialFields {...dialChoices(profile, section)} value={field.state.value} errors={errors?.dial}
+                  onChange={field.handleChange} />}
+              </form.Field>
             )}
           </div>
           <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">

@@ -1,13 +1,15 @@
 import { dnsMapError } from '@/lib/address-conditions'
 import type { ClientOptions } from '@/lib/client-fields'
 import { conditionKeys, ruleSets, type ConditionOptions } from '@/lib/conditions'
-import { addItem, applyEdits, deleteItem, editItem, itemsOf, list, setExtra } from '@/lib/config'
+import { addItem, deleteItem, editItem, itemsOf, list, setExtra } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { dnsConfigServerChoices } from '@/lib/dns-choices'
-import { endpointChoices, label, type Profile } from '@/lib/policy'
+import { endpointChoices, label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeAction, routeActionErrors, routeActionOptions, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
 import { childrenOf, routeMatches, subruleError, type RouteItem, type RuleKind } from '@/lib/rule-matches'
 import { ruleTree } from '@/lib/rule-references'
-import { call } from '@/lib/ubus'
+import { request } from '@/api/client'
 import { initialRuleOutbound } from '@/pages/rules/choices'
 
 export function ruleKind(item: RouteItem): RuleKind {
@@ -108,9 +110,9 @@ export function reorderRules(profile: Profile, custom: RouteItem[], ids: string[
 
 type RouteDefaults = { rules: RouteItem[] }
 
-export async function loadRouteDefaults(): Promise<RouteDefaults> {
-  const { items, error } = await call<{ items?: RouteItem[]; error?: string }>('luci.hako', 'config_defaults', { kind: 'route_rule' })
-  if (!items?.length) throw new Error(error || '无法读取 Hako 默认模板')
+export async function loadRouteDefaults(signal?: AbortSignal): Promise<RouteDefaults> {
+  const { items } = await request<{ items?: RouteItem[] }>('config_defaults', { kind: 'route_rule' }, { signal })
+  if (!items?.length) throw new Error('无法读取 Hako 默认模板')
   return { rules: items }
 }
 

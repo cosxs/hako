@@ -22,7 +22,10 @@ HAKO_ROUTER=http://127.0.0.1:18081 pnpm dev
 pnpm lint
 pnpm test
 pnpm build
+pnpm test:browser
 ```
+
+浏览器回归使用 Playwright Core 控制 Chrome，直接读取生产构建，接口响应在本地模拟。默认使用系统 Chrome，可通过 `CHROME_BIN` 指定可执行文件。`pnpm bench:browser` 可测量 100、500、1,000 条本地节点和规则的渲染耗时。`HAKO_TEST_DIST` 可指向另一份已构建的前端作对照。
 
 产物输出到 `../luci-app-hako/root/www/hako/`，随 luci-app-hako 安装到 `/www/hako/`，经 `http://路由器/hako/` 访问。构建产物不进 git。
 
@@ -32,13 +35,16 @@ pnpm build
 
 | 目录 | 职责 |
 | --- | --- |
+| `src/app/` | 入口依赖、登录状态、导航和 Hash 路由。 |
+| `src/api/` | ubus 调用、查询、配置版本、后台任务和缓存失效。 |
+| `src/hooks/` | 编辑草稿、保存、入站启停和长列表可见范围。 |
 | `src/pages/` | 按路由懒加载。页面专用的弹窗和表单与所属页面放在一起。 |
 | `src/components/` | 多个页面共用的界面组件。`fields.tsx` 提供基础表单，`rules/` 提供 DNS 和路由共用的规则编辑器。 |
 | `src/components/ui/`、`src/components/reui/` | 仅保留实际使用的上游组件。 |
 | `src/sing-box/` | 原生配置的 TypeScript 类型，通用参数放在 `shared/`。 |
-| `src/lib/` | 配置读写、字段转换、验证和查询。这里的代码可以独立于页面使用。 |
+| `src/lib/` | 配置差量、快照派生、字段转换和验证。这里的代码可以独立于页面使用。 |
 
-`src/router.tsx` 注册路由，`src/components/app-shell.tsx` 提供页面框架。共享组件不导入页面，`lib` 不导入界面组件。Oxlint 检查这两项约束。
+`src/app/router.ts` 注册路由，`src/components/layout/app-shell.tsx` 提供页面框架。共享组件不导入页面，`lib` 不导入界面组件。Oxlint 检查这两项约束。
 
 ### 内核设置
 
@@ -61,7 +67,7 @@ DNS 服务器弹窗默认打开「基础」，TLS、QUIC、HTTPS 和 HTTP/3 在�
 
 在 DNS 服务器表格上方点击「DNS 设置」打开基础设置弹窗。`final` 仅列出实际可用的解析服务器，旧配置未填写时显示当前生效的名称。`optimistic.timeout` 以小时填写，默认 72 小时。`timeout` 以秒填写，默认 10 秒。
 
-DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读取快照。内置规则从当前配置读取，打开弹窗时才请求恢复模板。FakeIP 的标签和地址段独立保存，改名由后端更新引用。
+DNS 基础设置、服务器和规则共用 `useSave`，配置冲突时保留草稿。内置规则从当前配置读取，打开弹窗时才请求恢复模板。FakeIP 的标签和地址段独立保存，改名由后端更新引用。
 
 ### 路由规则
 
@@ -73,7 +79,7 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读
 
 `src/pages/policy/nodes/` 管理节点草稿、字段和协议表单。`fields.ts` 定义字段显隐、选项和校验，`controls.tsx` 负责渲染，`config.ts` 负责读写。编辑已有节点时，关闭 TLS 或多路复用会保留已配置的参数。切换协议则按新协议重建配置。
 
-`groups/` 管理策略组、成员与订阅。策略组扩展信息分为 `extra.hidden`、`extra.members` 和 `extra.subscription`。`subscription.enabled` 仅决定订阅是否参与更新及成员生成，和条目启停分开。默认成员候选通过 `group_state` 复用配置生成器的成员展开与筛选。草稿只提交成员来源、前缀和筛选条件，使用已有订阅缓存。更新成功的时间仅用于展示和调度，不计入编辑版本。
+`groups/` 管理策略组、成员与订阅。策略组扩展信息分为 `extra.hidden`、`extra.members` 和 `extra.subscription`。`subscription.enabled` 仅决定订阅是否参与更新及成员生成，和条目启停分开。编辑时的动态成员候选通过 `group_state` 复用配置生成器的成员展开与筛选。草稿只提交成员来源、前缀和筛选条件，使用已有订阅缓存。更新成功的时间仅用于展示和调度，不计入编辑版本。
 
 `runtime/` 管理 Clash API 的成员切换、测速和轮询。节点和策略组共用菜单操作及延迟展示，运行时操作独立于配置保存。
 
@@ -89,15 +95,17 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读
 
 ### 入站配置
 
-`src/pages/takeover/` 的 `index.tsx` 管理卡片和删除确认，`inbound-dialog.tsx` 管理页签。TUN 使用 `tun/`，Mixed 和 TProxy 共用 `listeners/`。各目录的 `config.ts` 负责原生字段转换、校验，`fields.tsx` 保留表单布局。入站表单按编辑前后投影生成差量，保留未修改的属性、单位、单值或数组形式。
+`src/pages/takeover/` 的 `index.tsx` 管理卡片和删除确认，`inbound-dialog.tsx` 管理页签。TUN 使用 `tun/`，Mixed 和 TProxy 共用 `listeners/`。原生字段转换和校验位于 `src/lib/inbounds/`，页面保留表单布局。入站表单按编辑前后投影生成差量，保留未修改的属性、单位、单值或数组形式。
 
-`lib/takeover.ts` 提供跨页面的入站查询、启停写入和接管范围判断。运行状态页和入站页共用 `useInboundToggle`，只有一个可编辑 Mixed 时才提供快捷开关。删除弹窗查询具体引用，后端在保存时重新检查最终配置。
+`api/config.ts` 提供入站查询，`lib/inbounds/device.ts` 提供启停写入和接管范围判断。运行状态页和入站页共用 `useInboundToggle`，只有一个可编辑 Mixed 时才提供快捷开关。删除弹窗查询具体引用，后端在保存时重新检查最终配置。
 
 ## 读取与保存
 
 入站配置、出站策略、端点配置、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它在保存完成后提示并刷新相关缓存，应用进度由全局 `ApplyStatus` 展示。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
 
-`lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，通过 `lib/backend.ts` 调用 `config_save` 提交带版本的修改。
+`api/ubus.ts` 处理 LuCI 会话、JSON-RPC、超时和取消。`api/client.ts` 区分请求错误和应用状态。`api/config.ts` 读写带版本的配置。一次明确的版本冲突后，只有原条目仍存在、配置和身份相同、目标字段均未被修改时才尝试一次新版本写入。字段冲突、删除、排序和结果不明的写入不会自动重发。
+
+正常运行时共用 `status`，切换中用 `apply_status` 跟踪。出站策略直接使用配置快照中的 `groups`，批量测速最多四个并发，结束后统一刷新。日志读游标使用路由器返回的字节数，界面清空不会删除日志。
 
 | 读取范围 | 内容 |
 | --- | --- |

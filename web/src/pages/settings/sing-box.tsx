@@ -8,21 +8,17 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { control, coreInstall, coreInstallStatus, coreLatest, statusQuery } from '@/lib/hako'
+import { useSave } from '@/hooks/use-save'
+import { pollDelay } from '@/api/tasks'
+import { control, coreInstall, coreInstallStatus, coreLatest, statusQuery } from '@/api/runtime'
 
 // sing-box in the settings: its version and build tags, installing or
 // updating it, and the service of its own package taken over by Hako
 export function SingBoxSection() {
-  const queryClient = useQueryClient()
   const { data } = useQuery(statusQuery)
   const [installing, setInstalling] = useState(false)
 
-  const takeover = useMutation({
-    mutationFn: () => control('takeover'),
-    onSuccess: () => toast.success('已接管 sing-box 服务，正在启动'),
-    onError: (error: Error) => toast.error(error.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['hako'] }),
-  })
+  const takeover = useSave(() => control('takeover'), '已接管 sing-box 服务，正在启动', undefined, '接管失败')
 
   if (!data) return <Skeleton className="h-28 w-full rounded-lg" />
   const core = data.core
@@ -68,7 +64,7 @@ export function SingBoxSection() {
 // uploaded, then the output of the installation until it ends
 function CoreInstallDialog({ minVersion, onOpenChange }: { minVersion: string; onOpenChange: (open: boolean) => void }) {
   const queryClient = useQueryClient()
-  const latest = useQuery({ queryKey: ['hako', 'core-latest'], queryFn: coreLatest, retry: false, staleTime: 60_000 })
+  const latest = useQuery({ queryKey: ['hako', 'core-latest'], queryFn: ({ signal }) => coreLatest(signal), retry: false, staleTime: 60_000 })
   const [taskId, setTaskId] = useState('')
   const started = !!taskId
   const file = useRef<HTMLInputElement>(null)
@@ -83,9 +79,9 @@ function CoreInstallDialog({ minVersion, onOpenChange }: { minVersion: string; o
 
   const status = useQuery({
     queryKey: ['hako', 'core-install-status', taskId],
-    queryFn: () => coreInstallStatus(taskId),
+    queryFn: ({ signal }) => coreInstallStatus(taskId, signal),
     enabled: started,
-    refetchInterval: (query) => (query.state.data && !query.state.data.running ? false : 1000),
+    refetchInterval: (query) => (query.state.data && !query.state.data.running ? false : pollDelay(query.state.dataUpdateCount)),
   })
   const done = started && (status.isError || status.data?.running === false)
   const output = useRef<HTMLPreElement>(null)

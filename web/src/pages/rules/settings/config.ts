@@ -1,6 +1,7 @@
 import { isObject, type ClientOptions } from '@/lib/client-fields'
-import { applyEdits, first, list, singletonEdit } from '@/lib/config'
-import type { Profile } from '@/lib/policy'
+import { first, list, singletonEdit } from '@/lib/config'
+import { applyEdits } from '@/api/config'
+import type { Profile } from '@/lib/profile'
 import { routingMarkError } from '@/lib/socket'
 import type { ConfigValues } from '@/sing-box/config'
 

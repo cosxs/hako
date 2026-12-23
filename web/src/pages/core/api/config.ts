@@ -1,8 +1,9 @@
 import { isObject } from '@/lib/client-fields'
-import { addItem, applyEdits, deleteItem, editItem, list, text, type Item } from '@/lib/config'
+import { addItem, deleteItem, editItem, list, text, type Item } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { durationField, hoursOption } from '@/lib/duration'
 import { listenErrors, listenOptions, listenValues, type ListenValues } from '@/lib/listen'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { ConfigValues } from '@/sing-box/config'
 
 export type ServiceValues = {

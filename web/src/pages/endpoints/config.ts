@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 
 import type { ClientOptions, OptionErrors } from '@/lib/client-fields'
-import { addItem, applyEdits, editItem } from '@/lib/config'
+import { addItem, editItem } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { tagError } from '@/lib/outbounds'
-import { label, type EndpointItem, type Profile } from '@/lib/policy'
+import { label, type EndpointItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { Endpoint } from '@/sing-box/config'
 
 export type EndpointContext = {

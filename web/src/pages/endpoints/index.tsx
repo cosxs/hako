@@ -1,17 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 
 import { DeleteOutboundDialog } from '@/components/delete-outbound-dialog'
 import { SingBoxDocs } from '@/components/fields'
-import { AddTile, Section, Tile, TileStatus } from '@/components/tiles'
+import { AddTile, Section, Tile, TileStatus } from '@/components/layout/tiles'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSave } from '@/hooks/use-save'
-import { applyEdits, list, setExtra } from '@/lib/config'
-import { statusQuery } from '@/lib/hako'
-import { ENDPOINT_TYPES, label, profileQuery, type EndpointItem, type EndpointType, type Profile } from '@/lib/policy'
-import { EndpointDialog } from '@/pages/endpoints/dialog'
+import { list, setExtra } from '@/lib/config'
+import { applyEdits, profileQuery } from '@/api/config'
+import { statusQuery } from '@/api/runtime'
+import { ENDPOINT_TYPES, label, type EndpointItem, type EndpointType } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { SessionDialog } from '@/pages/endpoints/tailscale/session-dialog'
+
+const EndpointDialog = lazy(() => import('@/pages/endpoints/dialog').then(m => ({ default: m.EndpointDialog })))
 
 type Target = { profile: Profile; section: EndpointItem }
 
@@ -63,7 +66,7 @@ export function EndpointsPage() {
         <AddTile label="添加端点" showLabel onClick={toggle.isPending ? undefined : () => setEditor({ profile, section: null })} />
       </Section>
       {session && <SessionDialog profile={session.profile.name} section={session.section} onClose={() => setSession(null)} />}
-      {editor && <EndpointDialog {...editor} onClose={() => setEditor(null)} />}
+      {editor && <Suspense fallback={null}><EndpointDialog {...editor} onClose={() => setEditor(null)} /></Suspense>}
       <DeleteOutboundDialog kind="端点" profile={deleting?.profile} section={deleting?.section ?? null}
         onOpenChange={open => { if (!open) setDeleting(null) }} />
     </>

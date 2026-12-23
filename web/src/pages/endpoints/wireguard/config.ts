@@ -4,8 +4,9 @@ import type { OptionErrors } from '@/lib/client-fields'
 import { list, mergeDraft, text } from '@/lib/config'
 import { dialErrors, dialValues } from '@/lib/dial'
 import { interfaceNameError, prefixErrors, prefixList } from '@/lib/ip-prefix'
-import type { EndpointItem, Profile } from '@/lib/policy'
-import { call } from '@/lib/ubus'
+import type { EndpointItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
+import { request } from '@/api/client'
 import { udpNatErrors, udpNatOptions, udpNatValues } from '@/lib/udp-nat'
 import { endpointTagError, validInteger, type TabErrors } from '@/pages/endpoints/config'
 import type { Endpoint, WireGuardPeer } from '@/sing-box/config'
@@ -15,7 +16,7 @@ const keyError = '请填写 Base64 编码的 32 字节密钥'
 const host = z.union([z.ipv4(), z.ipv6(), z.hostname()])
 
 export async function generateKeypair() {
-  const pair = await call<{ private_key: string; public_key: string; error?: string }>('luci.hako', 'wireguard_keypair')
+  const pair = await request<{ private_key: string; public_key: string; error?: string }>('wireguard_keypair')
   if (!keyPattern.test(pair.private_key) || !keyPattern.test(pair.public_key))
     throw new Error(pair.error || '无法生成 WireGuard 密钥对')
   return pair

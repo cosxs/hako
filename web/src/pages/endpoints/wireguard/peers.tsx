@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { SecretField } from '@/components/secret-field'
-import { SectionTable } from '@/components/section-table'
+import { SectionTable } from '@/components/tables/section-table'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'

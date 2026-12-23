@@ -1,6 +1,7 @@
 import { first, itemsOf } from '@/lib/config'
 import type { GroupState } from '@/lib/groups'
-import { activeOutbound, isGroup, type Profile } from '@/lib/policy'
+import { activeOutbound, isGroup } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 
 type ChoiceGroup = { title: string; items: [string, string][] }
 

@@ -8,7 +8,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
 import { headlessMatches, headlessRulesError } from '@/pages/rules/rule-sets/headless'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeHttpClientChoices } from '@/pages/rules/choices'
 import {
   RULE_SET_FORMATS,
@@ -71,7 +71,7 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
         >
           <DialogHeader className="border-b px-6 pt-5 pb-3.5">
             <DialogTitle>{section ? '编辑规则集' : '新增规则集'}</DialogTitle>
-            <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+            <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
 
           <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">

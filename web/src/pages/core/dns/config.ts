@@ -1,10 +1,11 @@
 import { z } from 'zod'
 
 import { isObject } from '@/lib/client-fields'
-import { applyEdits, first, singletonEdit, text } from '@/lib/config'
+import { first, singletonEdit, text } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { dnsServers, domainResolverChoices } from '@/lib/dns-choices'
 import { durationField, validDurationAmount } from '@/lib/duration'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { ConfigValues } from '@/sing-box/config'
 
 const subnet = z.union([z.ipv4(), z.ipv6(), z.cidrv4(), z.cidrv6()])

@@ -3,22 +3,26 @@ import { z } from 'zod'
 
 import { DialFieldsRow } from '@/components/dial-fields'
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
+import { useDraft, type DraftEvents } from '@/hooks/use-draft'
 import { useSave } from '@/hooks/use-save'
 import { dialErrors } from '@/lib/dial'
 import { dialChoices } from '@/lib/dns-choices'
 import { validMinutes } from '@/lib/duration'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { invalid } from '@/pages/core/form'
 import { ntpValues, saveNtp, type NtpValues } from '@/pages/core/ntp/config'
 
-export function NtpTab({ profile }: { profile: Profile }) {
+export function NtpTab({ profile: latest }: { profile: Profile }) {
+  const draft = useDraft(latest)
+  const profile = draft.source
   const values = ntpValues(profile)
-  return <NtpForm key={profile.revision} profile={profile} values={values} />
+  return <NtpForm key={profile.revision} draft={draft} profile={profile} values={values} />
 }
 
-function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
-  const save = useSave((next: NtpValues) => saveNtp(profile, next), '已保存 NTP 设置')
+function NtpForm({ draft, profile, values }: { draft: DraftEvents; profile: Profile; values: NtpValues }) {
+  const save = useSave((next: NtpValues) => saveNtp(profile, next), '已保存 NTP 设置', undefined, { onSynced: draft.release })
   const form = useForm({
+    listeners: { onChange: draft.onChange },
     defaultValues: values,
     validationLogic: revalidateLogic(),
     validators: {
@@ -59,6 +63,7 @@ function NtpForm({ profile, values }: { profile: Profile; values: NtpValues }) {
 
   return (
     <form
+      inert={save.isPending}
       noValidate
       className="flex w-full max-w-[1120px] flex-col gap-6"
       onSubmit={(event) => {

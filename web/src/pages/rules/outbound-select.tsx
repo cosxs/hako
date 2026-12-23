@@ -1,9 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { groupStateQuery } from '@/lib/groups'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { implicitFinalLabel, outboundChoices } from '@/pages/rules/choices'
 
 // the outbound of a rule: DIRECT first, then the nodes, then policy groups
@@ -22,8 +20,7 @@ export function OutboundSelect({
   invalid?: boolean
   onChange: (value: string) => void
 }) {
-  const subscribed = profile.outbounds.some(item => item.extra.enabled && item.extra.subscription?.policy_path)
-  const { data: state } = useQuery(groupStateQuery(subscribed ? profile.name : ''))
+  const state = profile.groups
   const { choices, items } = useMemo(() => {
     const choices = outboundChoices(profile, state, target === 'bypass')
     return { choices, items: Object.fromEntries(choices.flatMap(group => group.items)) }

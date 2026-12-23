@@ -1,47 +1,56 @@
 import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-// Profile edits can also rewrite references in the device document. Avoid
-// re-fetching static templates, OS device lists and subscription reports.
-const affected = new Set(['profile', 'profiles', 'device', 'settings', 'log-settings', 'apply', 'status', 'outbounds', 'latency', 'external-ip'])
+import { discardEdits, invalidateProfile, refreshRuntime, saveKey, writeScope } from '@/api/cache'
+import { HakoError } from '@/api/client'
+import { trackApplication } from '@/api/runtime'
 
-type SaveOptions = { failure?: string; outbounds?: boolean; inbounds?: boolean; dns?: boolean }
-
-export function invalidateProfile(client: QueryClient, { outbounds }: SaveOptions = {}) {
-  return client.invalidateQueries({
-    queryKey: ['hako'],
-    predicate: ({ queryKey }) => affected.has(String(queryKey[1]))
-      || (!!outbounds && queryKey[1] === 'group-state'),
-  })
+type SaveOptions = {
+  failure?: string
+  outbounds?: boolean
+  onDiscard?: () => void
+  background?: boolean
+  onSynced?: () => void
 }
 
-export const saveKey = ['hako', 'save'] as const
+export function reportWriteError(client: QueryClient, error: Error, message: string, discard?: () => void) {
+  const conflict = error instanceof HakoError && ['revision_conflict', 'write_unknown'].includes(error.code)
+  toast.error(message + '，' + error.message, conflict ? {
+    duration: 15000,
+    action: {
+      label: '放弃草稿并重读',
+      onClick: () => {
+        discard?.()
+        void discardEdits(client)
+      },
+    },
+  } : undefined)
+}
 
 export function useSave<T = void>(
-  save: (values: T) => Promise<void>,
+  save: (values: T) => Promise<unknown>,
   done: string | null | ((values: T) => string),
   onSaved?: (values: T) => void,
   options: string | SaveOptions = {},
 ) {
-  const queryClient = useQueryClient()
+  const client = useQueryClient()
   const scope = typeof options === 'string' ? { failure: options } : options
-  const failure = scope.failure ?? '保存失败'
   return useMutation({
     mutationKey: saveKey,
+    scope: scope.background ? undefined : writeScope,
     mutationFn: save,
-    onSuccess: (_, values) => {
+    onSuccess: async (_, values) => {
       if (done) toast.success(typeof done === 'function' ? done(values) : done)
-      void invalidateProfile(queryClient, scope)
       onSaved?.(values)
+      trackApplication(client)
+      if (scope.outbounds) void refreshRuntime(client)
+      try {
+        await invalidateProfile(client)
+        scope.onSynced?.()
+      } catch {
+        toast.warning('已保存，但未能读取最新配置，请刷新后再编辑。')
+      }
     },
-    onError: async (error: Error) => {
-      toast.error(failure + '：' + error.message)
-      // The editor retains its original draft. Reopening uses a fresh snapshot.
-      const refresh = scope.inbounds ? ['device', 'profile', 'settings', 'inbound-users']
-        : scope.outbounds ? ['profile', 'group-state'] : scope.dns ? ['profile'] : []
-      await Promise.all(refresh.map(key =>
-        queryClient.invalidateQueries({ queryKey: ['hako', key] }),
-      ))
-    },
+    onError: (error: Error) => reportWriteError(client, error, scope.failure ?? '保存失败', scope.onDiscard ?? scope.onSynced),
   })
 }

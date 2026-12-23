@@ -9,6 +9,10 @@ export const loaders = {
 // fetches them ahead, so a dialog opens at once
 export function preloadDialogs() {
   const load = () => Object.values(loaders).forEach((loader) => loader().catch(() => {}))
-  if ('requestIdleCallback' in window) window.requestIdleCallback(load)
-  else setTimeout(load, 1000)
+  if ('requestIdleCallback' in window) {
+    const idle = window.requestIdleCallback(load)
+    return () => window.cancelIdleCallback(idle)
+  }
+  const timer = setTimeout(load, 1000)
+  return () => clearTimeout(timer)
 }

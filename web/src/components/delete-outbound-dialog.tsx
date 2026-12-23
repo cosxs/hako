@@ -10,9 +10,11 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
-import { applyEdits, deleteItem } from '@/lib/config'
+import { deleteItem } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { outboundUsers } from '@/lib/outbounds'
-import { label, type Destination, type Profile } from '@/lib/policy'
+import { label, type Destination } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 
 // deleting a group or a node: the groups listing it no longer do; one still
 // used anywhere else is not deleted, and the dialog says where

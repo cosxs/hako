@@ -28,7 +28,7 @@ React useSave
   → 等待查询刷新 → 关闭编辑弹窗
 ```
 
-`预检与安装`和[服务启动](../hako/files/hako.init)各自生成候选。`ready.uc` 在第一次检查前就等待 250 ms。[前端](../web/src/lib/hako.ts)在写请求返回后仍可能每隔 150 ms 查询一次，最长约 20 秒。即使内核无需重启，`安装条件`也会让部分 `native`、`settings` 和 `site` 操作进入重载流程。
+`预检与安装`和[服务启动](../hako/files/hako.init)各自生成候选。`ready.uc` 在第一次检查前就等待 250 ms。[前端](../web/src/api/runtime.ts)在写请求返回后仍可能每隔 150 ms 查询一次，最长约 20 秒。即使内核无需重启，`安装条件`也会让部分 `native`、`settings` 和 `site` 操作进入重载流程。
 
 此前在双核 x86_64 QEMU TCG 测试机上，每项独立采样三次，生成配置约 54 ms，内核检查约 319 ms，单次 `applied` 查询约 101 ms。这些是分项均值，不能相加当成一次真实保存耗时。优先消除重复工作和前台等待，再评估性能。
 
@@ -96,7 +96,7 @@ flowchart TD
 
 ### 2.1 只有一个业务入口
 
-- `hako` 包负责在系统 ubus 上[发布对象](https://github.com/jow-/ucode/blob/b885dd0f/lib/ubus.c#L2656)。正式服务名沿用 `luci.hako`，由管理器独占。删除 Hako 自己的 rpcd 业务插件。浏览器继续使用 [现有 /ubus 客户端](../web/src/lib/ubus.ts)和 LuCI 登录，保留 [uhttpd 的会话授权检查](https://github.com/openwrt/uhttpd/blob/master/ubus.c#L296)与 rpcd 的会话、ACL。路由器本地 ubus 权限单独验证。
+- `hako` 包负责在系统 ubus 上[发布对象](https://github.com/jow-/ucode/blob/b885dd0f/lib/ubus.c#L2656)。正式服务名沿用 `luci.hako`，由管理器独占。删除 Hako 自己的 rpcd 业务插件。浏览器继续使用 [现有 /ubus 客户端](../web/src/api/ubus.ts)和 LuCI 登录，保留 [uhttpd 的会话授权检查](https://github.com/openwrt/uhttpd/blob/master/ubus.c#L296)与 rpcd 的会话、ACL。路由器本地 ubus 权限单独验证。
 - 管理器使用一个事件循环处理 RPC、版本和缓存、到期任务、系统事件、超时与子进程退出。状态直接读取内存。短写入和首次读取使用 [ubus 延迟回复](https://github.com/jow-/ucode/blob/b885dd0f/lib/ubus.c#L1753)，请求在完成、超时或取消时只结束一次。长任务立即返回任务 ID。客户端断开不能撤销已经提交的写入。
 - 管理器通过 [uloop.process](https://github.com/jow-/ucode/blob/b885dd0f/lib/uloop.c#L930)启动固定任务入口。工作进程只接收任务种类和服务端 ID，在独立私有目录读输入、写结果。管理器检查任务身份、输入版本、退出结果和完整的结果文件。只有退出码或 PID 不能证明成功。
 - 前端、定时更新、启停和手动重载都经过同一管理器。取消 Hako 的 cron 条目、订阅锁脚本和常驻服务绕过监听进程。由管理器接收接口、fw4、服务事件并合并重复通知。只在已配置服务绕过时跟踪相关服务。系统 cron 与其他服务不受影响。
@@ -140,7 +140,7 @@ flowchart TD
 | [config/](../hako/files/ucode/config/)、[editor.uc](../hako/files/ucode/config/editor.uc)、[native.uc](../hako/files/ucode/config/native.uc) | 原生字段和元数据映射、表单差量、引用检查 |
 | [render.uc](../hako/files/ucode/config/render.uc)、[firewall-plan.uc](../hako/files/ucode/system/firewall-plan.uc) | 从同一份输入生成运行配置及防火墙规则 |
 | [system/](../hako/files/ucode/system/) | procd 内核实例、网络接管、系统查询、策略、日志、安装与 Tailscale |
-| [前端请求](../web/src/lib/backend.ts)、[应用状态](../web/src/components/apply-status.tsx) | 版本冲突、异步任务、当前应用进度、失败原因和重试 |
+| [前端请求](../web/src/api/client.ts)、[应用状态](../web/src/components/layout/apply-status.tsx) | 版本冲突、异步任务、当前应用进度、失败原因和重试 |
 
 ## 4. 存储与身份
 
@@ -451,8 +451,8 @@ config extension 'group_hk'
 
 ### 7.3 前端行为
 
-- [config.ts](../web/src/lib/config.ts) 负责请求类型、字段差量和结构化错误。[use-save.ts](../web/src/hooks/use-save.ts) 在收到持久化确认后更新当前快照或标记失效，立即结束弹窗。下次编辑必须取得最新版本，不等待无关页面或外部 IP 请求。
-- [ApplyStatus](../web/src/components/apply-status.tsx) 提供一份全局应用状态查询，删除每个表单的 `untilApplied` 等待。任务进行时每 600 ms 刷新一次，完成后回到普通状态刷新，页面不可见时降低频率。按版本丢弃晚到的旧响应。管理器断开时显示状态未知，不能把它解释为代理已停止。
+- [配置差量](../web/src/lib/config.ts)与[带版本的读写接口](../web/src/api/config.ts)分别负责字段比较和提交。[use-save.ts](../web/src/hooks/use-save.ts) 在收到持久化确认后更新当前快照或标记失效，立即结束弹窗。下次编辑必须取得最新版本，不等待无关页面或外部 IP 请求。
+- [ApplyStatus](../web/src/components/layout/apply-status.tsx) 提供一份全局应用状态查询，删除每个表单的 `untilApplied` 等待。任务进行时每 600 ms 刷新一次，完成后回到普通状态刷新，页面不可见时降低频率。按版本丢弃晚到的旧响应。管理器断开时显示状态未知，不能把它解释为代理已停止。
 - 全局展示 `stopped`、`pending`、`checking`、`applying`、`applied`、`recovering`、`failed`。失败显示目标、仍运行的版本、原因和重试入口。原有页面、表单布局、字段名和默认配置保持不变。
 
 ## 8. 实施与验收

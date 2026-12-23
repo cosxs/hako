@@ -2,8 +2,8 @@ import { AuthUsers } from '@/components/auth-users'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { ListenFields } from '@/components/listen-fields'
 import { authUserErrors } from '@/lib/auth-users'
-import type { Device } from '@/lib/takeover'
-import { listenerValues, TPROXY_NETWORKS, type ListenerErrors, type ListenerValues } from '@/pages/takeover/listeners/config'
+import type { Device } from '@/lib/inbounds/device'
+import { listenerValues, TPROXY_NETWORKS, type ListenerErrors, type ListenerValues } from '@/lib/inbounds/listeners'
 
 const width = 'w-full @min-[28rem]:w-[calc(100%-13.5rem)] @min-[34rem]:w-3/5'
 const names = { mixed: 'Mixed', tproxy: 'TProxy' }

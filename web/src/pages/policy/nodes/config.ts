@@ -2,11 +2,13 @@ import {
   byteSize, headerOptions, headerRows, isObject, multiplexErrors,
   udpOverTcpErrors, type OptionErrors,
 } from '@/lib/client-fields'
-import { addItem, applyEdits, editItem, list, mergeDraft, text } from '@/lib/config'
+import { addItem, editItem, list, mergeDraft, text } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { dialErrors, dialValues } from '@/lib/dial'
 import { durationField } from '@/lib/duration'
 import { tagError } from '@/lib/outbounds'
-import { label, type OutboundItem, type Profile } from '@/lib/policy'
+import { label, type OutboundItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { tlsErrors, tlsOptions } from '@/lib/tls'
 import { nestedFields, nodeInput, nodePatch, type NodeField, type NodeValues } from '@/pages/policy/nodes/draft'
 import {

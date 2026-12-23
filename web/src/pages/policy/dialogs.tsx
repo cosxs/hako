@@ -2,7 +2,8 @@ import { lazy, Suspense, type ReactNode } from 'react'
 
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import type { GroupState } from '@/lib/groups'
-import { isGroup, type OutboundItem, type Profile } from '@/lib/policy'
+import { isGroup, type OutboundItem } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { DeleteOutboundDialog } from '@/components/delete-outbound-dialog'
 import { loaders } from '@/pages/policy/dialog-loaders'
 

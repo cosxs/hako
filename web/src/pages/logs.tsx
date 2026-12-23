@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -6,10 +6,11 @@ import { FieldRow, FieldSection, SaveButton, SwitchRow, UnitInput } from '@/comp
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { logSettingsQuery, readLog, saveLogSettings, validDays, type LogName, type LogSettings } from '@/lib/logs'
+import { useDraft, type DraftEvents } from '@/hooks/use-draft'
+import { useSave } from '@/hooks/use-save'
+import { logSettingsQuery, logQuery, saveLogSettings, validDays, type LogName, type LogSettings } from '@/api/logs'
 
 const LOGS: Record<LogName, string> = { app: '插件日志', core: '内核日志' }
-const REFRESH = 3000
 
 // the logs: how long they are kept, and today's plugin and core logs, each
 // refreshed every few seconds
@@ -37,29 +38,26 @@ export function LogsPage() {
 
 function LogSettingsForm() {
   const { data } = useQuery(logSettingsQuery)
-  if (!data) return <Skeleton className="h-28 w-full rounded-lg xl:w-[calc(50%-12px)]" />
-  return <LogSettingsFields key={JSON.stringify(data)} values={data} />
+  const draft = useDraft(data)
+  if (!draft.source) return <Skeleton className="h-28 w-full rounded-lg xl:w-[calc(50%-12px)]" />
+  return <LogSettingsFields key={draft.source.base.revision} values={draft.source} draft={draft} />
 }
 
-function LogSettingsFields({ values }: { values: LogSettings }) {
-  const queryClient = useQueryClient()
+function LogSettingsFields({ values, draft }: { values: LogSettings; draft: DraftEvents }) {
   const [autoClean, setAutoClean] = useState(values.autoClean)
   const [days, setDays] = useState(values.retentionDays)
   const [touched, setTouched] = useState(false)
   const invalid = autoClean && !validDays(days)
 
-  const save = useMutation({
-    mutationFn: () => saveLogSettings({ revision: values.revision, autoClean, retentionDays: autoClean ? days : values.retentionDays }),
-    onSuccess: () => {
-      toast.success('已保存日志设置')
-      queryClient.invalidateQueries({ queryKey: ['hako', 'log-settings'] })
-    },
-    onError: (error: Error) => toast.error(`保存失败：${error.message}`),
-  })
+  const save = useSave(
+    () => saveLogSettings({ ...values, autoClean, retentionDays: autoClean ? days : values.retentionDays }, values),
+    '已保存日志设置', undefined, { onSynced: draft.release },
+  )
 
   return (
     <form
       noValidate
+      inert={save.isPending}
       className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault()
@@ -70,10 +68,10 @@ function LogSettingsFields({ values }: { values: LogSettings }) {
       {/* one card, half the width as in the core settings */}
       <div className="grid items-start gap-6 xl:grid-cols-2">
         <FieldSection title="日志设置">
-          <SwitchRow id="logs-auto-clean" label="自动清理" checked={autoClean} onCheckedChange={setAutoClean} />
+          <SwitchRow id="logs-auto-clean" label="自动清理" checked={autoClean} onCheckedChange={next => { draft.onChange(); setAutoClean(next) }} />
           {autoClean && (
             <FieldRow label="保留天数" htmlFor="logs-days" wide>
-              <UnitInput id="logs-days" value={days} unit="天" invalid={touched && invalid} onChange={setDays} />
+              <UnitInput id="logs-days" value={days} unit="天" invalid={touched && invalid} onChange={next => { draft.onChange(); setDays(next) }} />
             </FieldRow>
           )}
         </FieldSection>
@@ -86,14 +84,14 @@ function LogSettingsFields({ values }: { values: LogSettings }) {
 // a log of today, read again from where it was cleared every few seconds;
 // clearing only empties the view, the file is kept
 function LogView({ name }: { name: LogName }) {
-  const [offset, setOffset] = useState(0)
-  const { data, error } = useQuery({
-    queryKey: ['hako', 'log', name, offset],
-    queryFn: () => readLog(name, offset),
-    refetchInterval: REFRESH,
-  })
+  const client = useQueryClient()
+  const query = logQuery(name)
+  const { data, error } = useQuery(query)
+  const clear = async () => {
+    await client.cancelQueries({ queryKey: query.queryKey })
+    client.setQueryData(query.queryKey, previous => previous && { ...previous, content: '' })
+  }
   const output = useRef<HTMLPreElement>(null)
-  const size = data?.size ?? 0
   const content = data?.content ?? ''
 
   // follows the end of the log unless scrolled up to read
@@ -103,7 +101,7 @@ function LogView({ name }: { name: LogName }) {
     if (node && following.current) node.scrollTop = node.scrollHeight
   }, [content])
 
-  const failure = error?.message ?? data?.error
+  const failure = error?.message
   useEffect(() => {
     if (failure) toast.error(`读取日志失败：${failure}`, { id: 'log-error' })
   }, [failure])
@@ -122,7 +120,7 @@ function LogView({ name }: { name: LogName }) {
       </pre>
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>只显示当天的日志，每 3 秒刷新</span>
-        <Button type="button" variant="outline" size="sm" title="只清空这里显示的内容，日志文件不删除" onClick={() => setOffset(size)}>
+        <Button type="button" variant="outline" size="sm" title="只清空这里显示的内容，日志文件不删除" onClick={clear}>
           清空
         </Button>
       </div>

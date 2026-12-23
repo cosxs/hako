@@ -5,10 +5,11 @@ import { ChoiceSelect } from '@/components/choice-select'
 import { DomainResolverDialog } from '@/components/dial-fields'
 import { FieldPair, FieldRow, FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
 import { FieldsDialogRow } from '@/components/fields-dialog'
+import { useDraft, type DraftEvents } from '@/hooks/use-draft'
 import { useSave } from '@/hooks/use-save'
 import { resolverErrors } from '@/lib/dial'
 import { domainResolverChoices } from '@/lib/dns-choices'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeHttpClientChoices } from '@/pages/rules/choices'
 import {
   routeAdvancedErrors, routeValues, saveRoute,
@@ -43,23 +44,26 @@ function AdvancedRouteFields({ value, onChange, errors }: {
   )
 }
 
-export function RouteSettings({ profile }: { profile: Profile }) {
+export function RouteSettings({ profile: latest }: { profile: Profile }) {
+  const draft = useDraft(latest)
+  const profile = draft.source
   const values = routeValues(profile)
   return (
     <div className="grid w-full max-w-[1120px] gap-6 xl:grid-cols-2">
-      <RouteForm key={profile.revision} profile={profile} values={values} />
+      <RouteForm key={profile.revision} draft={draft} profile={profile} values={values} />
     </div>
   )
 }
 
-function RouteForm({ profile, values }: { profile: Profile; values: RouteValues }) {
-  const save = useSave((next: RouteValues) => saveRoute(profile, next), '已保存路由设置')
+function RouteForm({ draft, profile, values }: { draft: DraftEvents; profile: Profile; values: RouteValues }) {
+  const save = useSave((next: RouteValues) => saveRoute(profile, next), '已保存路由设置', undefined, { onSynced: draft.release })
 
   const clients = routeHttpClientChoices(profile)
   const resolvers = domainResolverChoices(profile)
 
   const { final, httpClient, domainResolver, resolverFields, ...advanced } = values
   const form = useForm({
+    listeners: { onChange: draft.onChange },
     defaultValues: { final, httpClient, domainResolver, resolverFields, advanced },
     validationLogic: revalidateLogic(),
     validators: {
@@ -78,6 +82,7 @@ function RouteForm({ profile, values }: { profile: Profile; values: RouteValues 
 
   return (
     <form
+      inert={save.isPending}
       noValidate
       className="flex w-full min-w-0 max-w-xl flex-col gap-6"
       onSubmit={(event) => {

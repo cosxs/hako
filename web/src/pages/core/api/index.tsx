@@ -9,32 +9,37 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { useDraft, type DraftEvents } from '@/hooks/use-draft'
 import { useSave } from '@/hooks/use-save'
 import { first, itemsOf, type Item } from '@/lib/config'
 import { validHours } from '@/lib/duration'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import {
   deleteService, emptyListener, saveService, serviceListenErrors, serviceValues, type ServiceValues,
 } from '@/pages/core/api/config'
 import { API_INPUT_WIDTH, invalid, URL_PATTERN } from '@/pages/core/form'
 
 // Edit just the first API in the shared device file.
-export function ApiTab({ profile }: { profile: Profile }) {
+export function ApiTab({ profile: latest }: { profile: Profile }) {
+  const draft = useDraft(latest)
+  const profile = draft.source
   const section = first(profile, 'service')
   const values = serviceValues(section)
-  return <ApiForm key={profile.revision} profile={profile} section={section} values={values} />
+  return <ApiForm key={profile.revision} draft={draft} profile={profile} section={section} values={values} />
 }
 
-function ApiForm({ profile, section, values }: { profile: Profile; section: Item<'service'> | null; values: ServiceValues }) {
+function ApiForm({ draft, profile, section, values }: { draft: DraftEvents; profile: Profile; section: Item<'service'> | null; values: ServiceValues }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const save = useSave((next: ServiceValues) => saveService(profile, section, next), '已保存 sing-box API 设置')
-  const remove = useSave((item: Item<'service'>) => deleteService(profile, item), '已删除 sing-box API 服务', () => setConfirmDelete(false))
+  const save = useSave((next: ServiceValues) => saveService(profile, section, next), '已保存 sing-box API 设置', undefined, { onSynced: draft.release })
+  const remove = useSave((item: Item<'service'>) => deleteService(profile, item), '已删除 sing-box API 服务', () => setConfirmDelete(false), { onSynced: draft.release })
   const pending = save.isPending || remove.isPending
   const clients = Object.fromEntries([
     ['', '默认'],
     ...itemsOf(profile, 'http_client').map((client) => [label(client), label(client)]),
   ])
   const form = useForm({
+    listeners: { onChange: draft.onChange },
     defaultValues: values,
     validationLogic: revalidateLogic(),
     validators: {
@@ -84,6 +89,7 @@ function ApiForm({ profile, section, values }: { profile: Profile; section: Item
 
   return (
     <form
+      inert={pending}
       noValidate
       className="flex w-full max-w-[1120px] flex-col gap-6"
       onSubmit={(event) => {

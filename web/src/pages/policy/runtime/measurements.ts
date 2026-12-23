@@ -1,4 +1,4 @@
-import type { Runtime } from '@/pages/policy/runtime/api'
+import type { Runtime } from '@/api/policy'
 
 type Measurement = {
   order: number

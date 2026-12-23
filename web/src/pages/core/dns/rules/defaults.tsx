@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { BuiltinRulesDialog } from '@/components/rules/builtin-rules-dialog'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { BuiltinDnsRow, DnsRow } from '@/pages/core/dns/rules/config'
 import { actionOf, dnsRulesError, matchSummary } from '@/pages/core/dns/rules/editor'
 

@@ -1,8 +1,9 @@
 import { z } from 'zod'
 
 import { byteSize } from '@/lib/client-fields'
-import { applyEdits, first, list, sameValue, singletonEdit, text, type Edit } from '@/lib/config'
-import type { Profile } from '@/lib/policy'
+import { first, list, sameValue, singletonEdit, text, type Edit } from '@/lib/config'
+import { applyEdits } from '@/api/config'
+import type { Profile } from '@/lib/profile'
 
 const DEFAULT_CONTROLLER = '127.0.0.1:9090'
 const ipv4 = z.ipv4()

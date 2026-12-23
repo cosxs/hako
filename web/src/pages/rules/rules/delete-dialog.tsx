@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { routeAction } from '@/lib/route-actions'
 import { type RouteItem, ruleText } from '@/lib/rule-matches'
 import { deleteRule, routeActionTarget } from '@/pages/rules/rules/config'

@@ -27,7 +27,7 @@ export function SessionDialog({ profile, section, onClose }: {
   const [confirm, setConfirm] = useState(false)
   const status = useQuery({
     queryKey: ['hako', 'tailscale-status', profile, section.id],
-    queryFn: () => tailscaleStatus(profile, section.id),
+    queryFn: ({ signal }) => tailscaleStatus(profile, section.id, signal),
     gcTime: 0,
     retry: false,
     refetchInterval: ({ state: { data, error } }) => {

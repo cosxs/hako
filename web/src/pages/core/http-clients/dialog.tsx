@@ -22,7 +22,8 @@ import { headerError, transportErrors, type OptionErrors } from '@/lib/client-fi
 import { itemsOf, type Item } from '@/lib/config'
 import { dialErrors } from '@/lib/dial'
 import { dialChoices } from '@/lib/dns-choices'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { tlsErrors } from '@/lib/tls'
 import { HTTP_VERSIONS, httpClientTlsGroups, httpClientValues, saveHttpClient, type HttpClientValues } from '@/pages/core/http-clients/config'
 
@@ -56,18 +57,22 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
   const form = useForm({
     defaultValues: httpClientValues(section),
     validationLogic: revalidateLogic(),
-    validators: { onDynamic: ({ value }) => clientErrors(value, others).first },
+    validators: {
+      onDynamic: ({ value }) => {
+        const validation = clientErrors(value, others)
+        return validation.first ? validation.errors : undefined
+      },
+    },
     onSubmitInvalid: ({ value }) => setTab(clientErrors(value, others).first ?? 'basic'),
     onSubmit: ({ value }) => save.mutate(value),
   })
-  const values = useStore(form.store, (state) => state.values)
-  const submitted = useStore(form.store, (state) => state.submissionAttempts > 0)
-  const errors = submitted ? clientErrors(values, others).errors : undefined
-  const transport = {
-    value: values.transport,
-    errors: errors?.basic,
-    onChange: (next: HttpClientValues['transport']) => form.setFieldValue('transport', next),
-  }
+  const errors = useStore(form.store, state => state.submissionAttempts ? state.errorMap.onDynamic : undefined)
+  const version = useStore(form.store, state => state.values.version)
+  const transportFields = (Fields: typeof Http2Fields | typeof QuicSection) => (
+    <form.Subscribe selector={state => state.values.transport}>
+      {value => <Fields value={value} errors={errors?.basic} onChange={next => form.setFieldValue('transport', next)} />}
+    </form.Subscribe>
+  )
 
   const basic = (name: 'tag' | 'version' | 'noFallback' | 'headers', key: string) => (
     <form.Field name={name}>
@@ -87,16 +92,6 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
     </form.Field>
   )
 
-  const fields = (name: 'tls' | 'dial') => {
-    const value = values[name]
-    const props = {
-      value, errors: errors?.[name],
-      onChange: (next: typeof value) => form.setFieldValue(name, next),
-    }
-    if (name === 'tls') return <TlsFields {...props} groups={httpClientTlsGroups(values.version)} />
-    return <DialFields {...props} {...dialChoices(profile)} />
-  }
-
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[min(39rem,calc(100dvh-2rem))] w-[min(960px,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
@@ -110,7 +105,7 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
         >
           <DialogHeader className="gap-3.5 border-b px-6 pt-5 pb-3.5">
             <DialogTitle>{section ? '编辑 HTTP 客户端' : '新增 HTTP 客户端'}</DialogTitle>
-            <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
+            <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
             <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)}>
               <TabsList>
                 {tabs.map(([key, title]) => (
@@ -132,12 +127,23 @@ export function HttpClientDialog({ profile: initialProfile, section, onOpenChang
                     {basic('noFallback', 'disable_version_fallback')}
                     {basic('headers', 'headers')}
                   </FieldSection>
-                  {values.version === '3' && <QuicSection {...transport} />}
+                  {version === '3' && transportFields(QuicSection)}
                 </div>
-                {values.version !== '1' && <Http2Fields {...transport} />}
+                {version !== '1' && transportFields(Http2Fields)}
               </div>
             )}
-            {(tab === 'tls' || tab === 'dial') && fields(tab)}
+            {tab === 'tls' && (
+              <form.Field name="tls">
+                {field => <TlsFields groups={httpClientTlsGroups(version)} value={field.state.value}
+                  errors={errors?.tls} onChange={field.handleChange} />}
+              </form.Field>
+            )}
+            {tab === 'dial' && (
+              <form.Field name="dial">
+                {field => <DialFields {...dialChoices(profile)} value={field.state.value}
+                  errors={errors?.dial} onChange={field.handleChange} />}
+              </form.Field>
+            )}
           </div>
           <DialogFooter className="border-t px-6 py-3.5">
             <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>

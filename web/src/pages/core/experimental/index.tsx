@@ -2,24 +2,29 @@ import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { z } from 'zod'
 
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
+import { useDraft, type DraftEvents } from '@/hooks/use-draft'
 import { useSave } from '@/hooks/use-save'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { controllerError, experimentalValues, saveExperimental, type ExperimentalValues } from '@/pages/core/experimental/config'
 import { API_INPUT_WIDTH, invalid, URL_PATTERN } from '@/pages/core/form'
 
-export function ExperimentalTab({ profile }: { profile: Profile }) {
+export function ExperimentalTab({ profile: latest }: { profile: Profile }) {
+  const draft = useDraft(latest)
+  const profile = draft.source
   const values = experimentalValues(profile)
-  return <ExperimentalForm key={profile.revision} profile={profile} values={values} />
+  return <ExperimentalForm key={profile.revision} draft={draft} profile={profile} values={values} />
 }
 
-function ExperimentalForm({ profile, values }: { profile: Profile; values: ExperimentalValues }) {
-  const save = useSave((next: ExperimentalValues) => saveExperimental(profile, next), '已保存实验性设置')
+function ExperimentalForm({ draft, profile, values }: { draft: DraftEvents; profile: Profile; values: ExperimentalValues }) {
+  const save = useSave((next: ExperimentalValues) => saveExperimental(profile, next), '已保存实验性设置', undefined, { onSynced: draft.release })
   const outbounds = Object.fromEntries(
     profile.destinations
       .filter((section) => section.kind === 'endpoint' ? section.extra.enabled : !section.extra.hidden || section.value.type === 'direct')
       .map((section) => [label(section), label(section)]),
   )
   const form = useForm({
+    listeners: { onChange: draft.onChange },
     defaultValues: values,
     validationLogic: revalidateLogic(),
     validators: {
@@ -82,6 +87,7 @@ function ExperimentalForm({ profile, values }: { profile: Profile; values: Exper
 
   return (
     <form
+      inert={save.isPending}
       noValidate
       className="flex w-full max-w-[1120px] flex-col gap-6"
       onSubmit={(event) => {

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { availableConditionGroups, CONDITION_GROUPS, conditionKeys, conditionText, MATCH_SOURCE, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { cn } from '@/lib/utils'
 
 // Each row is a field on a flat rule or a complete child of a logical rule.

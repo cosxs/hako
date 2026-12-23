@@ -15,9 +15,9 @@ import {
 } from '@/lib/address-conditions'
 import { CONDITIONS, conditionKeys, conditionValue, conditionRows, conditionValues, inboundChoices, initialValue, MATCH_SOURCE, validCondition, type ConditionChoices, type ConditionOptions } from '@/lib/conditions'
 import { RCODE_ERROR } from '@/lib/dns-rcode'
-import { devicesQuery, statusQuery } from '@/lib/hako'
-import type { Profile } from '@/lib/policy'
-import { deviceQuery } from '@/lib/takeover'
+import { devicesQuery, statusQuery } from '@/api/runtime'
+import type { Profile } from '@/lib/profile'
+import { deviceQuery } from '@/api/config'
 
 // One condition in the current rule draft. Inversion belongs to the whole rule.
 export function ConditionDialog({

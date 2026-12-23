@@ -1,6 +1,6 @@
 import { queryOptions } from '@tanstack/react-query'
 
-import { call } from '@/lib/ubus'
+import { call } from '@/api/ubus'
 
 export function normalizeMac(input: string): string | undefined {
   const mac = input.trim().toLowerCase()
@@ -22,11 +22,11 @@ export const macDevicesQuery = queryOptions({
   queryKey: ['hako', 'mac-devices'],
   staleTime: 15_000,
   retry: false,
-  queryFn: async (): Promise<MacDevice[]> => {
+  queryFn: async ({ signal }): Promise<MacDevice[]> => {
     const [hints, local, network] = await Promise.all([
-      call<Record<string, HostHint>>('luci-rpc', 'getHostHints'),
-      call<Record<string, { mac?: string }>>('luci-rpc', 'getNetworkDevices').catch(() => ({})),
-      call<{ interface?: { route?: { mask: number; nexthop?: string }[] }[] }>('network.interface', 'dump').catch(() => ({ interface: [] })),
+      call<Record<string, HostHint>>('luci-rpc', 'getHostHints', {}, { signal }),
+      call<Record<string, { mac?: string }>>('luci-rpc', 'getNetworkDevices', {}, { signal }).catch(() => ({})),
+      call<{ interface?: { route?: { mask: number; nexthop?: string }[] }[] }>('network.interface', 'dump', {}, { signal }).catch(() => ({ interface: [] })),
     ])
     const own = new Set(Object.values(local).map((device) => normalizeMac(device.mac ?? '')))
     const gateways = new Set(network.interface?.flatMap((item) =>

@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { toast } from 'sonner'
+import { useQuery } from '@tanstack/react-query'
+import { useSave } from '@/hooks/use-save'
 
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { modeName, setMode, statusQuery } from '@/lib/hako'
+import { modeName, setMode, statusQuery } from '@/api/runtime'
 
 // the default modes first, in this order, then those the rules name
 const ORDER = ['direct', 'global', 'rule']
@@ -10,13 +10,8 @@ const ORDER = ['direct', 'global', 'rule']
 // the outbound mode, switched at once; centered unless told otherwise, and
 // compact in a row of a card
 export function ModeSwitch({ className = 'flex justify-center', compact = false }: { className?: string; compact?: boolean }) {
-  const queryClient = useQueryClient()
   const { data: status } = useQuery(statusQuery)
-  const mutation = useMutation({
-    mutationFn: setMode,
-    onError: (error: Error) => toast.error(error.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['hako'] }),
-  })
+  const mutation = useSave(setMode, null, undefined, '切换模式失败')
 
   // until the status is in, the default modes hold the place of the switch,
   // none chosen, so the page below does not move once it is

@@ -5,7 +5,8 @@ import { Sortable, SortableItem, SortableItemHandle } from '@/components/reui/so
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { findOutbound } from '@/lib/outbounds'
-import { isGroup, label, type Destination, type Profile } from '@/lib/policy'
+import { isGroup, label, type Destination } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 
 export function MemberList({ profile, name, items, available, error, onChange }: {
   profile: Profile

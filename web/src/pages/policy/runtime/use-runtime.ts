@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-import type { DelayTarget, Runtime } from '@/pages/policy/runtime/api'
+import type { DelayTarget, Runtime } from '@/api/policy'
 
 // the running sing-box as the policy page shows it: the groups with their
 // current outbound, the latest delays, and the latency tests under way

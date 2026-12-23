@@ -1,8 +1,9 @@
 import type { ClientOptions } from '@/lib/client-fields'
-import { applyEdits, first, singletonEdit, text } from '@/lib/config'
+import { first, singletonEdit, text } from '@/lib/config'
+import { applyEdits } from '@/api/config'
 import { dialValues } from '@/lib/dial'
 import { durationField } from '@/lib/duration'
-import type { Profile } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import type { ConfigValues } from '@/sing-box/config'
 
 export type NtpValues = {

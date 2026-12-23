@@ -1,6 +1,7 @@
-import { addItem, applyEdits, deleteItem, itemsOf, newId, patchItem, type Edit, type Item } from '@/lib/config'
-import type { Profile } from '@/lib/policy'
-import { call } from '@/lib/ubus'
+import { addItem, deleteItem, itemsOf, newId, patchItem, type Edit, type Item } from '@/lib/config'
+import { applyEdits } from '@/api/config'
+import type { Profile } from '@/lib/profile'
+import { request } from '@/api/client'
 import type { NativeObject } from '@/sing-box/config'
 
 export type DnsRule = NativeObject
@@ -20,9 +21,8 @@ export function readDnsRows(profile: Profile) {
   return itemsOf(profile, 'dns_rule').map(dnsRow)
 }
 
-export async function loadDnsDefaults() {
-  const { items, error } = await call<{ items?: Item<'dns_rule'>[]; error?: string }>('luci.hako', 'config_defaults', { kind: 'dns_rule' })
-  if (error) throw new Error(error)
+export async function loadDnsDefaults(signal?: AbortSignal) {
+  const { items } = await request<{ items?: Item<'dns_rule'>[] }>('config_defaults', { kind: 'dns_rule' }, { signal })
   if (!items?.length) throw new Error('默认模板中没有 DNS 规则')
   return items.map(dnsRow)
 }

@@ -1,6 +1,7 @@
 import { FieldSection, SingBoxDocs } from '@/components/fields'
 import { itemsOf } from '@/lib/config'
-import { label, type Profile } from '@/lib/policy'
+import { label } from '@/lib/policy'
+import type { Profile } from '@/lib/profile'
 import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
 import { usesRealm } from '@/pages/policy/nodes/quic'
 
