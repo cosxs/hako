@@ -1,16 +1,16 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 
-import { finished, taskStatus } from '@/api/tasks'
 import { request, save } from '@/api/client'
-import { call, upload } from '@/api/ubus'
+import { call } from '@/api/ubus'
 
 type CoreInfo = {
   installed: boolean
   version?: string
   min_version: string
   supported?: boolean
-  tags?: string[]
-  service_active?: boolean
+  arch: string
+  installing?: boolean
+  install_error?: string | null
 }
 
 export type Application = {
@@ -53,7 +53,7 @@ export const statusQuery = queryOptions({
   staleTime: 4500,
   queryFn: async ({ client, signal }): Promise<Status> => {
     const last = client.getQueryData<Status>(statusKey)
-    if (last && applying(last)) {
+    if (last && !last.core?.installing && applying(last)) {
       const progress = await request<Application>('apply_status', {}, { signal })
       if (applying(progress)) return { ...last, ...progress }
     }
@@ -101,37 +101,16 @@ export async function setMode(mode: string) {
   await save('mode_set', { mode, revision })
 }
 
-export async function control(action: 'start' | 'stop' | 'restart' | 'reload' | 'enable' | 'takeover') {
-  if (action === 'takeover') await request('core_takeover')
+export async function control(action: 'start' | 'stop' | 'restart' | 'reload' | 'enable') {
   const { desired_generation } = await request<{ desired_generation: number }>('apply_status')
   await save('service_control', {
-    action: action === 'enable' || action === 'takeover' ? 'start' : action,
+    action: action === 'enable' ? 'start' : action,
     desired_generation,
   })
 }
 
-// the sing-box release tested with Hako for this router
-type CoreLatest = { version?: string; arch?: string; size?: number; free_space?: number; error?: string }
-
-export function coreLatest(signal?: AbortSignal) {
-  return request<CoreLatest>('core_latest', {}, { signal })
-}
-
-// installs sing-box in the background from GitHub or the uploaded package
-export async function coreInstall(file?: File) {
-  const source = file ? 'upload' : 'github'
-  let upload_id: string | undefined
-  if (file) {
-    upload_id = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
-    await upload('/tmp/run/hako/uploads/' + upload_id + '.apk', file)
-  }
-  const { task_id } = await request<{ task_id: string }>('core_install', { source, upload_id })
-  return task_id
-}
-
-export async function coreInstallStatus(task_id: string, signal?: AbortSignal) {
-  const { state, log } = await taskStatus(task_id, signal)
-  return { running: !finished(state), success: state === 'succeeded', log }
+export function coreInstall() {
+  return request<{ task_id: string }>('core_install')
 }
 
 // the WAN, the connections of sing-box and the bytes it moved since it

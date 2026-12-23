@@ -1,7 +1,7 @@
 #!/bin/sh
-CORE="/usr/bin/sing-box"
+CORE="/usr/libexec/hako/sing-box"
 # The GitHub installer and CI use the same release as the runtime minimum.
-CORE_MIN_VERSION="1.15.0-beta.3"
+CORE_MIN_VERSION="1.15.0-beta.5"
 RUN_DIR="/var/run/hako"
 LOG_DIR="/var/log/hako"
 APP_LOG="$LOG_DIR/app.log"
@@ -16,7 +16,7 @@ core_version() {
   "$CORE" version 2> /dev/null | sed -n 's/^sing-box version //p'
 }
 
-# Normalize upstream prerelease tags to APK notation (1.15.0-beta.3 → 1.15.0_beta3).
+# Normalize upstream prerelease tags to APK notation (1.15.0-beta.5 → 1.15.0_beta3).
 apk_version() {
   printf '%s\n' "$1" | sed -E 's/-(alpha|beta|rc)\.([0-9]+)$/_\1\2/'
 }
@@ -78,54 +78,6 @@ clean_logs() {
       ;;
     esac
   done
-}
-
-# core_service_active: whether the service of the sing-box package, the
-# official one or one built into the firmware, runs or starts at boot; it
-# would then take over alongside Hako. Its init script starts sing-box
-# only when sing-box.main.enabled is set as well.
-core_service_active() {
-  [ -x /etc/init.d/sing-box ] || return 1
-
-  /etc/init.d/sing-box running 2> /dev/null && return 0
-
-  /etc/init.d/sing-box enabled && [ "$(uci -q get sing-box.main.enabled)" = 1 ]
-}
-
-# core_service_off: Hako runs sing-box itself; stop and disable the
-# service of the sing-box package so the two never run or take over at once
-core_service_off() {
-  local changed=
-
-  [ -x /etc/init.d/sing-box ] || return 0
-
-  if /etc/init.d/sing-box running 2> /dev/null; then
-    /etc/init.d/sing-box stop 2> /dev/null
-    changed=1
-
-    # procd stops the instance after the call returns
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-      /etc/init.d/sing-box running 2> /dev/null || break
-      sleep 1
-    done
-  fi
-
-  if /etc/init.d/sing-box enabled; then
-    /etc/init.d/sing-box disable
-    changed=1
-  fi
-
-  if [ "$(uci -q get sing-box.main.enabled)" = 1 ]; then
-    uci set sing-box.main.enabled=0
-    uci commit sing-box
-    changed=1
-  fi
-
-  if [ -n "$changed" ]; then
-    log "took over sing-box: stopped and disabled the service of its package"
-  fi
-
-  return 0
 }
 
 # core_localtime: sing-box (Go) takes no POSIX TZ string such as CST-8, only

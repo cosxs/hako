@@ -6,7 +6,6 @@
           "apply_status",
           "config_defaults",
           "config_references",
-          "core_latest",
           "events",
           "external_ip",
           "group_state",
@@ -37,7 +36,6 @@
           "config_runtime",
           "config_save",
           "core_install",
-          "core_takeover",
           "delay",
           "group_update",
           "log_read",
@@ -58,11 +56,6 @@
           "tailscale_status",
           "task_status",
           "wireguard_keypair"
-        ]
-      },
-      "file": {
-        "/tmp/run/hako/uploads/*": [
-          "write"
         ]
       }
     },

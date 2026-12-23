@@ -1,7 +1,6 @@
 'use strict';
 
 import * as loop from 'uloop';
-import * as fs from 'fs';
 import { run } from '../tasks.uc';
 
 /**
@@ -56,10 +55,17 @@ export function system_tasks(ctx, apply, installation) {
    * @param {function} current
    */
   function summary(req, current) {
+    /** @param {object} result
+     * @param {object} state
+     */
+    function merge(result, state) {
+      const core = { ...result.core, installing: !!installation.cancel, install_error: installation.task?.error ?? null };
+      return { ...result, ...state, core };
+    }
     const state = current();
-    const stamp = sprintf('%J', [state.config.revision, state.core_pid, state.running_profile, installation.task?.state]);
+    const stamp = sprintf('%J', [state.config.revision, state.core_pid, state.running_profile, installation.task?.task_id, installation.task?.state]);
     if (cached && cached.key == stamp && clock(true)[0] - cached.at < 3)
-      return req.reply({ ...cached.value, ...current() });
+      return req.reply(merge(cached.value, state));
     if (length(pending) >= 32) return req.reply({ error: 'busy' });
     req.defer();
     push(pending, req);
@@ -74,7 +80,7 @@ export function system_tasks(ctx, apply, installation) {
         for (let client in waiting) summary({ defer: function() {}, reply: /** @param {object} out */ function(out) { client.reply(out); } }, current);
         return;
       }
-      const reply = result.error ? result : { ...result, ...fresh };
+      const reply = result.error ? result : merge(result, fresh);
       for (let client in waiting) client.reply(reply);
     }
     query({ args: { running_profile: state.running_profile }, defer: function() {}, reply: deliver }, 'status');
@@ -82,11 +88,6 @@ export function system_tasks(ctx, apply, installation) {
   function rotate() {
     const now = localtime();
     if (!now) return;
-    if (ctx.live)
-      for (let name in fs.lsdir(ctx.dir + '/uploads') ?? []) {
-        const path = ctx.dir + '/uploads/' + name;
-        if (match(name, /^[0-9a-f]{32}[.]apk$/) && fs.lstat(path)?.mtime < time() - 3600) fs.unlink(path);
-      }
     const today = now.year * 1000 + now.yday;
     if (!ctx.live || rotation || day == today) return;
     rotation = run(ctx, 'rotate', {}, (out) => {
@@ -99,23 +100,17 @@ export function system_tasks(ctx, apply, installation) {
   return {
     query, summary,
     installing: () => !!installation.cancel,
-    /** @param {RpcRequest} req */
+    /** @param {RpcRequest} [req] */
     install: function(req) {
-      const source = req.args.source;
-      if (!ctx.live || !(source in ['github','upload'])) return req.reply({ error: 'invalid_source' });
-      if (installation.cancel || apply.status().active_generation) return req.reply({ error: 'busy' });
-      const id = req.args.upload_id;
-      if (source == 'upload' && (type(id) != 'string' || !match(id, /^[0-9a-f]{32}$/) ||
-          fs.lstat(ctx.dir + '/uploads/' + id + '.apk')?.type != 'file'))
-        return req.reply({ error: 'invalid_upload' });
+      if (!ctx.live || installation.cancel || apply.status().active_generation) return req?.reply({ error: 'busy' });
       const task = ctx.tasks.create('install');
       installation.task = task;
-      installation.cancel = run(ctx, 'install', { source, id, task_id: task.task_id }, (result) => {
+      installation.cancel = run(ctx, 'install', { repair: !!req, task_id: task.task_id }, (result) => {
         installation.cancel = null;
         ctx.tasks.finish(task, result.ok ? null : (result.error || 'install_failed'));
-        if (result.ok) installation.apply?.reload(true);
+        if (result.ok && !result.unchanged) installation.apply?.reload(true);
       });
-      req.reply({ task_id: task.task_id, state: task.state });
+      req?.reply({ task_id: task.task_id, state: task.state });
     },
     close: function() {
       closed = true;

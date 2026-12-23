@@ -2,6 +2,9 @@
 # Render native documents, compare to the expected JSON and check with sing-box.
 # Usage: tests/run.sh [--update] [case...]
 UCODE=${UCODE:-ucode}
+if [ -z "${SING_BOX:-}" ] && [ -x /usr/libexec/hako/sing-box ]; then
+  SING_BOX=/usr/libexec/hako/sing-box
+fi
 SING_BOX=${SING_BOX:-sing-box}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

@@ -92,9 +92,8 @@ export function ActivityPage() {
     )
 
   const core = data.core
-  const usable = core.installed && core.supported !== false
-  // what keeps sing-box from starting, set right in the settings
-  const coreProblem = !core.installed ? '未安装' : core.supported === false ? '版本过低' : core.service_active ? '自带的服务在用' : null
+  const usable = core.installed && core.supported !== false && !core.installing
+  const coreProblem = core.installing ? '正在安装' : !core.installed ? '未安装' : core.supported === false ? '版本过低' : null
   const mixedOn = !!mixed && inboundEnabled(mixed)
   const net = overview?.network
   const connections = overview?.connections
@@ -216,7 +215,7 @@ export function ActivityPage() {
                         label: 'sing-box',
                         value: (
                           <span className="flex flex-wrap items-center gap-2">
-                            <Badge variant="destructive-light">{coreProblem}</Badge>
+                            <Badge variant={core.installing ? 'secondary' : 'destructive-light'}>{coreProblem}</Badge>
                             <Link to="/settings" className="text-primary hover:underline">
                               前往插件设置
                             </Link>

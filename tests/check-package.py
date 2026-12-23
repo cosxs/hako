@@ -40,4 +40,8 @@ assert {"config_read", "config_save", "profile_export", "core_install", "service
         "config_runtime", "task_status", "tailscale_auth", "wireguard_keypair"} <= write
 assert {"apply_status", "status", "overview"} <= read
 assert "uci" not in acl["write"]["ubus"]
+assert "file" not in acl["write"]
+assert not {"core_latest", "core_takeover"} & public
+assert all("/usr/bin/sing-box" not in path.read_text() for path in server.rglob("*.uc"))
+assert 'CORE="/usr/libexec/hako/sing-box"' in (package / "scripts/common.sh").read_text()
 print(f"luci.hako: {len(public)} methods with explicit permissions")

@@ -24,7 +24,7 @@ foreign_rule add
 trap 'foreign_rule del || :' EXIT
 for n in 1 2 3 4; do
   pid=$(field core_pid)
-  [ "$pid" -gt 1 ] && [ "$(readlink "/proc/$pid/exe")" = /usr/bin/sing-box ] || exit 2
+  [ "$pid" -gt 1 ] && [ "$(readlink "/proc/$pid/exe")" = /usr/libexec/hako/sing-box ] || exit 2
   tr '\0' '\n' < "/proc/$pid/cmdline" | grep -q '^/var/run/hako/run/.*/config.json$'
   kill -KILL "$pid"
   if [ "$n" -lt 4 ]; then wait_phase applied "$pid"; else wait_phase failed; fi

@@ -9,7 +9,6 @@ const messages: Record<string, string> = {
   empty_subscription: '订阅中没有可用节点', apply_failed: '更新未能生效，已保留原缓存',
   document_invalid: '配置内容无效', remote_reference: '只读远程配置仍引用此入站，请先处理引用',
   not_running: '此配置当前未在内核运行', check_failed: '配置未通过 sing-box 检查',
-  invalid_upload: '安装包不存在，请重新上传', takeover_failed: '未能停止系统 sing-box 服务',
   busy: '后台任务繁忙，请稍后重试', invalid_field: '请检查字段值', storage_error: '配置存储异常',
 }
 

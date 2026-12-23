@@ -6,7 +6,7 @@ import { clash_api, clash_request } from './clash.uc';
 import { file_digest, private_dir, require_ok } from '../store/transaction.uc';
 
 const name = 'hako-core';
-const core = '/usr/bin/sing-box';
+export const CORE = '/usr/libexec/hako/sing-box';
 const prefix = ['/usr/share/hako/run.sh', 'run', '-c'];
 export const base = '/var/run/hako';
 const runs = base + '/run/';
@@ -107,10 +107,9 @@ export function build(plan, id) {
   const data = sprintf('%J\n', plan);
   const path = dir + '/config.json';
   require_ok(fs.writefile(path, data) === length(data));
-  require_ok(fs.access(core, 'x'), 'core_missing');
-  require_ok(system('. /usr/share/hako/common.sh; ! core_service_active') == 0, 'service_conflict');
+  require_ok(fs.access(CORE, 'x'), 'core_missing');
   require_ok(system('. /usr/share/hako/common.sh; version_ge "$(core_version)" "$CORE_MIN_VERSION"') == 0, 'core_unsupported');
-  require_ok(system(['/bin/sh', '-c', 'exec /usr/bin/sing-box check -c "$1" -D /var/run/hako --disable-color >>/var/log/hako/core.log 2>&1', 'check', path], 5000) == 0, 'check_failed');
+  require_ok(system(['/bin/sh', '-c', `exec ${CORE} check -c "$1" -D /var/run/hako --disable-color >>/var/log/hako/core.log 2>&1`, 'check', path], 5000) == 0, 'check_failed');
 };
 
 // Check ownership before sending an API secret. The controller may
@@ -136,7 +135,7 @@ export function owns_listener(pid, port) {
 
 /** @param {object|null} inst */
 export function ready(inst) {
-  if (!inst || !inst.pid || fs.readlink('/proc/' + inst.pid + '/exe') != core) return false;
+  if (!inst || !inst.pid || fs.readlink('/proc/' + inst.pid + '/exe') != CORE) return false;
   let config;
   try { config = checked_plan(inst.id); } catch (e) { return false; }
   const api = clash_api(config);
@@ -173,7 +172,6 @@ export function outbound_mode(inst, wanted) {
 /** @param {string} id */
 export function launch(id) {
   require_ok(!fs.stat(base + '/stopping'), 'stopping');
-  require_ok(system('. /usr/share/hako/common.sh; ! core_service_active') == 0, 'service_conflict');
   instance();
   service('set', { instances: { core: { command: command(id), term_timeout: 2 } } });
   for (let i = 0; i < 45; i++) {

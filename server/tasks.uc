@@ -66,7 +66,7 @@ export function registry(dir, install) {
    */
   function finish(task, error, result) {
     task.state = error == 'timeout' ? 'timeout' : error ? 'failed' : 'succeeded';
-    if (error && task.kind != 'install') task.error = error;
+    if (error) task.error = error;
     if (result) {
       task.name = result.name;
       task.changed = !!result.updated;
@@ -147,8 +147,7 @@ export function run(ctx, kind, request, callback) {
   function stop(reason) {
     if (!child || failure) return;
     if (kind == 'install') {
-      // The worker checks this at the fetch -> install boundary. Never kill
-      // a package transaction or release its lock while apk is writing.
+      // The installer checks cancellation immediately before publishing the binary.
       cancelled = reason == 'cancelled';
       fs.writefile(job + '/cancel', reason);
       return;

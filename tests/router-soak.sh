@@ -18,7 +18,7 @@ check() {
     if (!v.running || v.apply_state != "applied" || !v.network.managed || v.network.error ||
         v.desired_generation !== v.applied_generation || v.running_profile != "default") die("unhealthy");
   '
-  [ "$(pidof sing-box)" = "$(jsonfilter -s "$state" -e '@.core_pid')" ]
+  [ "$(readlink "/proc/$(jsonfilter -s "$state" -e '@.core_pid')/exe")" = /usr/libexec/hako/sing-box ]
   nslookup -type=A soak.hako.test 127.0.0.1 | grep -q 'Address: 198.18.'
 }
 sample() {

@@ -247,3 +247,27 @@ test('lazy HTTP and DNS tabs preserve validation and independent field edits', a
   assert.equal(writes(calls)[1].args.ops[0].value.server, '192.0.2.53')
   assert.equal(writes(calls)[1].args.revision, 'v1x')
 })
+
+test('managed core: failed setup can be retried without a package upload', async t => {
+  const core = { installed: false, min_version: '1.15.0-beta.5', arch: 'x86_64', install_error: 'download_failed' }
+  const { page, calls } = await visit(t, 'settings', {
+    rpc(method, args) {
+      if (method === 'status') return { core, apply_state: 'stopped', enabled: false, running: false }
+      if (method === 'core_install') {
+        assert.deepEqual(args, {})
+        Object.assign(core, { installing: true, install_error: null })
+        return { task_id: 'repair' }
+      }
+    },
+  })
+  await page.getByText('下载或校验失败').waitFor()
+  await page.getByRole('button', { name: '重试安装' }).click()
+  await page.getByText('正在安装', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '重试安装' }).isDisabled(), true)
+  Object.assign(core, { installed: true, supported: true, installing: false, version: core.min_version })
+  await page.getByRole('button', { name: '重新安装' }).waitFor()
+  await page.getByText('x86_64').waitFor()
+  assert.equal(calls.filter(c => c.method === 'core_install').length, 1)
+  assert.equal(calls.some(c => c.method === 'core_latest' || c.method === 'core_takeover'), false)
+  assert.equal(await page.locator('input[type=file]').count(), 0)
+})

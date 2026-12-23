@@ -1,6 +1,7 @@
 'use strict';
 
 import * as fs from 'fs';
+import { CORE } from '../core/process.uc';
 import { download } from './download.uc';
 import { read_items } from '../config/native.uc';
 import { cached, profiles, document, validate } from '../config/model.uc';
@@ -188,7 +189,7 @@ export function check_source(db, data, req, job, app, current) {
   const path = job + '/check.json';
   const bytes = sprintf('%J', plan);
   require_ok(fs.writefile(path, bytes) === length(bytes));
-  require_ok(system(['/usr/bin/sing-box', 'check', '-c', path, '-D', job, '--disable-color'], 5000) == 0, 'check_failed');
+  require_ok(system([CORE, 'check', '-c', path, '-D', job, '--disable-color'], 5000) == 0, 'check_failed');
   return { checked: current.commit_id };
 };
 

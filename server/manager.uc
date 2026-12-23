@@ -55,6 +55,8 @@ function publish() {
   if (ctx.live) ctx.log = '/var/log/hako/app.log';
   apply = application(ctx, () => ({ ...config?.gate(), installing: maintenance?.installing() }), run);
   maintenance = system_tasks(ctx, apply, installation);
+  // procd starts a fresh manager on first install, upgrade and boot.
+  if (ctx.live && !installation.task) maintenance.install();
   config = configuration(ctx, apply);
   object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live));
   if (!object)

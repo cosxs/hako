@@ -44,7 +44,7 @@ export async function open(instance, options = {}) {
   const profile = options.profile ?? sample()
   const apply = { running: true, enabled: true, apply_state: 'applied', desired_generation: 2, applied_generation: 2, network: {} }
   const status = { ...apply, profile: 'default', profile_title: '默认配置', uptime: 30, version: 'test',
-    core: { installed: true, supported: true, version: '1.15.0-beta.3', min_version: '1.15.0-beta.3' },
+    core: { installed: true, supported: true, version: '1.15.0-beta.5', min_version: '1.15.0-beta.5', arch: 'x86_64' },
     takeover: {}, clash_api: null }
   const defaults = {
     apply_status: apply, status, events: { events: [] }, latency: {}, external_ip: { address: '192.0.2.4' },

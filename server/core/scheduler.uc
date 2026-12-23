@@ -2,7 +2,7 @@
 
 import * as loop from 'uloop';
 import * as fs from 'fs';
-import { discard, uuid } from './process.uc';
+import { CORE, discard, uuid } from './process.uc';
 
 /**
  * @typedef {object} ManagerContext
@@ -312,7 +312,7 @@ export function application(ctx, store, dispatch) {
   timer = loop.timer(-1, advance) ?? die('timer_failed');
   const watch = loop.interval(1000, function() {
     if (!desired.enabled || job || prepared || queued || !live.pid || store().installing) return;
-    if (fs.readlink('/proc/' + live.pid + '/exe') == '/usr/bin/sing-box') return;
+    if (fs.readlink('/proc/' + live.pid + '/exe') == CORE) return;
     live = {};
     const now = millis();
     restarts = filter(restarts, (t) => now - t < 60000);

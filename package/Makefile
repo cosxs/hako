@@ -36,7 +36,7 @@ include $(TOPDIR)/rules.mk
 
 LUCI_NAME:=luci-app-hako
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=15
+PKG_RELEASE:=17
 PKG_FILE_DEPENDS:=$(HAKO_SERVER) $(HAKO_WEB)
 
 PKG_LICENSE:=GPL-3.0-only
@@ -61,6 +61,16 @@ override define Package/luci-app-hako/install
 	echo "$(PKG_VERSION)-r$(PKG_RELEASE)" > $(1)/usr/share/hako/version
 	$(INSTALL_DIR) $(1)/www/hako
 	$(CP) $(HAKO_WEB)/* $(1)/www/hako/
+endef
+
+# apk runs post-deinstall only on removal. The private core is downloaded
+# after installation and is not part of the package file list.
+define Package/luci-app-hako/postrm
+#!/bin/sh
+[ -z "$${IPKG_INSTROOT}$${PKG_UPGRADE}" ] || exit 0
+rm -f /usr/libexec/hako/sing-box /usr/libexec/hako/sing-box.new
+rm -rf /usr/libexec/hako/.extract
+rmdir /usr/libexec/hako 2>/dev/null || :
 endef
 
 include $(TOPDIR)/feeds/luci/luci.mk

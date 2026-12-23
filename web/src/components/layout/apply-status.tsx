@@ -20,8 +20,8 @@ const errors: Record<string, string> = {
   not_ready: '新内核未能就绪。',
   interrupted: '内核切换中断。',
   procd_failed: '无法切换内核。',
-  service_conflict: 'sing-box 服务已被占用，请检查插件设置。',
-  core_unsupported: '请先更新 sing-box 内核。',
+  service_conflict: 'Hako 内核服务存在冲突。',
+  core_unsupported: '请在插件设置中重试内核安装。',
   core_missing: '找不到 sing-box 内核。',
   restart_limit: '内核连续退出，已暂停自动重启。',
   input_changed: '配置已变化，请重新读取。',
@@ -42,7 +42,7 @@ export function ApplyStatus() {
   const client = useQueryClient()
   const { data, isError } = useQuery({
     ...statusQuery,
-    refetchInterval: ({ state }) => applying(state.data) && !state.error ? 600 : 5000,
+    refetchInterval: ({ state }) => state.data?.core?.installing ? 2000 : applying(state.data) && !state.error ? 600 : 5000,
   })
   const retry = useMutation({
     mutationFn: () => data?.network?.error && data.apply_state !== 'failed'
@@ -53,6 +53,7 @@ export function ApplyStatus() {
   })
   if (isError) return <span role="status" className="text-xs text-muted-foreground">状态暂不可用</span>
   if (!data) return null
+  if (data.core?.installing) return <span role="status" className="text-xs text-muted-foreground">正在安装 sing-box</span>
   const failure = data.error?.code || data.network?.error
   if (!failure && data.apply_state === 'stopped') return null
   return (

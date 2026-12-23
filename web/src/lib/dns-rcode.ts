@@ -1,4 +1,4 @@
-// The mnemonic table used by sing-box 1.15.0-beta.3 (miekg/dns v1.1.72).
+// The mnemonic table used by sing-box (miekg/dns v1.1.72).
 // The same code may also be entered as a decimal number, including zero.
 export const DNS_RCODES: Record<string, number> = {
   NOERROR: 0, FORMERR: 1, SERVFAIL: 2, NXDOMAIN: 3, NOTIMP: 4, REFUSED: 5,

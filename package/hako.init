@@ -5,7 +5,7 @@ USE_PROCD=1
 
 start_service() {
 	umask 077
-	mkdir -p /var/run/hako/uploads /var/log/hako || return 1
+	mkdir -p /var/run/hako /var/log/hako || return 1
 	chmod 700 /var/run/hako /var/log/hako
 	# Compile once per service start in tmpfs. Never ship host bytecode.
 	ucode -s -c -o /var/run/hako/worker.new /usr/share/hako/worker.uc || return 1

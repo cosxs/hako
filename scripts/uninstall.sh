@@ -22,5 +22,5 @@ if [ "$purge" = 1 ]; then
   rm -rf /etc/config/hako /etc/hako
   echo "Hako and its data removed."
 else
-  echo "Hako removed. Settings and profiles retained."
+  echo "Hako and its private core removed. Settings and profiles retained."
 fi

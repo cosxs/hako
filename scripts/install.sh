@@ -43,4 +43,4 @@ apk add --allow-untrusted "$tmp/$APK"
 /etc/init.d/hako running || /etc/init.d/hako start
 ubus -t 15 wait_for luci.hako
 ubus -t 12 call luci.hako config_read '{"scope":"settings"}' | jsonfilter -e '@.revision' | grep -q .
-echo "Hako installed. Open Services > Hako in LuCI and install sing-box under Settings."
+echo "Hako installed. The private sing-box core is managed automatically. Open Services > Hako in LuCI."

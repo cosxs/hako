@@ -22,12 +22,12 @@ held.close();
 let jobs = system_tasks(ctx, apply, installation);
 let reply;
 const req = {
-  args: { source: 'github' },
+  args: {},
   /** @param {object} result */
   reply: function(result) { reply = result; }
 };
-jobs.install(req);
-const id = reply?.task_id;
+jobs.install();
+const id = installation.task?.task_id;
 if (!id) die('no install task');
 jobs.close();
 ctx.tasks.close();

@@ -2,11 +2,11 @@
 import * as fs from 'fs';
 import { inspect } from './runtime.uc';
 import { tailscale } from '../core/tailscale.uc';
-import { base, switch_lock } from '../core/process.uc';
+import { CORE, base, switch_lock, instance } from '../core/process.uc';
 
 /**
  * @param {string} kind
- * @param {{method: string, args: object, task_id: string, source: string, id: string}} request
+ * @param {{method: string, args: object, task_id: string, repair: boolean}} request
  * @param {string} job
  */
 export function maintenance(kind, request, job) {
@@ -17,29 +17,30 @@ export function maintenance(kind, request, job) {
     // This lock also covers a worker left behind by a manager restart.
     const owner = fs.open(base + '/install.lock', 'a', 0600);
     if (!owner || !owner.lock('xn')) return { error: 'busy' };
-    const path = job + '/package.apk';
     const log = base + '/install-' + request.task_id + '.log';
-    if (request.source == 'upload') {
-      const id = request.id;
-      const upload = base + '/uploads/' + id + '.apk';
-      if (type(id) != 'string' || !match(id, /^[0-9a-f]{32}$/) || !fs.rename(upload, path) ||
-          fs.lstat(path)?.type != 'file') return { ok: false };
-    } else if (system('/usr/share/hako/core-install.sh fetch ' + path + ' >' + log + ' 2>&1', 480000))
-      return { ok: false };
-    // Stop and network cleanup remain possible throughout the download.
+    const mode = request.repair ? 'repair' : 'ensure';
+    const next = CORE + '.new';
+    const rc = system(`/usr/share/hako/core-install.sh ${mode} ${job} >${log} 2>&1`, 480000);
+    if (rc == 10) return { ok: true, unchanged: true };
+    if (rc == 11) return { error: 'no_space' };
+    if (rc) return { error: 'download_failed' };
+
+    // Prepare outside the switch lock so Stop remains available while downloading.
     const lock = switch_lock();
-    if (fs.stat(job + '/cancel') || fs.stat(base + '/stopping') ||
-        match(fs.readfile('/proc/self/status') ?? '', /\nPPid:[ \t]+1\n/))
-      return { error: 'cancelled' };
-    const rc = system('/usr/share/hako/core-install.sh install ' + path + ' >>' + log + ' 2>&1');
+    function publish() {
+      const active = instance();
+      if (active?.pid && system([next, 'check', '-c', base + '/run/' + active.id + '/config.json',
+          '-D', base, '--disable-color'], 10000) != 0)
+        return { error: 'check_failed' };
+      if (fs.stat(job + '/cancel') || fs.stat(base + '/stopping') ||
+          match(fs.readfile('/proc/self/status') ?? '', /\nPPid:[ \t]+1\n/))
+        return { error: 'cancelled' };
+      return fs.rename(next, CORE) ? { ok: true } : { error: 'storage_error' };
+    }
+    const result = publish();
+    if (!result.ok) fs.unlink(next);
     lock.close();
-    return { ok: !rc };
-  }
-  if (method == 'core_takeover') {
-    const lock = switch_lock();
-    const result = system('. /usr/share/hako/common.sh; core_service_off', 15000);
-    lock.close();
-    return result ? { error: 'takeover_failed' } : { result: true };
+    return result;
   }
   if (method in ['tailscale_status','tailscale_auth']) {
     try {

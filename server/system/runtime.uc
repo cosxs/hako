@@ -7,11 +7,9 @@ import { log_read, events } from './logs.uc';
 import { latency, delay } from './latency.uc';
 import { clash_api, clash_request, select, outbounds } from '../core/clash.uc';
 import { dns_inbound } from '../network/tun.uc';
-import { instance, checked_plan, owns_listener } from '../core/process.uc';
+import { CORE, instance, checked_plan, owns_listener } from '../core/process.uc';
 
-const CORE = '/usr/bin/sing-box';
 const COMMON = '/usr/share/hako/common.sh';
-const CORE_INSTALL = '/usr/share/hako/core-install.sh';
 // the leases dnsmasq writes, as OpenWrt sets it up by default
 const DHCP_LEASES = '/tmp/dhcp.leases';
 // the upstream servers of dnsmasq, those of the WAN
@@ -32,31 +30,15 @@ function command_output(cmd) {
   return out;
 }
 
-// the oldest sing-box Hako supports, CORE_MIN_VERSION of common.sh
-function core_min_version() {
-  return match(readfile(COMMON) ?? '', /\nCORE_MIN_VERSION="([^"]+)"/)?.[1];
-}
-
 function core_info() {
-  const min_version = core_min_version();
-
-  if (!access(CORE, 'x'))
-    return { installed: false, min_version: min_version };
+  const min_version = match(readfile(COMMON) ?? '', /\nCORE_MIN_VERSION="([^"]+)"/)?.[1];
+  const arch = trim(readfile('/etc/apk/arch') ?? '');
+  if (!access(CORE, 'x')) return { installed: false, arch, min_version };
 
   const out = command_output(`${CORE} version 2>/dev/null`) ?? '';
-  const version = match(out, /sing-box version (\S+)/)?.[1];
-  const tags = match(out, /Tags: (\S+)/)?.[1];
-
-  return {
-    installed: true,
-    version: version,
-    min_version: min_version,
-    supported: !!match(version ?? '', /^[0-9][0-9A-Za-z._+-]*$/) &&
-      system(`. ${COMMON}; version_ge '${version}' "$CORE_MIN_VERSION"`) == 0,
-    tags: tags ? split(tags, ',') : [],
-    // the service of the sing-box package runs or starts at boot
-    service_active: system('. /usr/share/hako/common.sh; core_service_active') == 0
-  };
+  const version = match(out, /^sing-box version ([0-9][0-9A-Za-z._+-]*)\n/)?.[1];
+  const supported = !!version && system(`. ${COMMON}; version_ge '${version}' "$CORE_MIN_VERSION"`) == 0;
+  return { installed: true, version, arch, min_version, supported };
 }
 
 // seconds since the process started, from /proc/<pid>/stat field 22 (in USER_HZ ticks)
@@ -247,20 +229,8 @@ function external_ip(req) {
   return match(out, /^[0-9a-fA-F.:]+$/) ? { address: out, source: 'service' } : { error: 'unreachable' };
 }
 
-/** @param {object} req */
-function core_latest(req) {
-  const out = trim(command_output(`${CORE_INSTALL} latest 2>&1`) ?? '');
-
-  try {
-    return json(out);
-  }
-  catch (e) {
-    return { error: out };
-  }
-}
-
 function wireguard_keypair() {
-  const p = popen('/usr/bin/sing-box generate wg-keypair 2>/dev/null', 'r');
+  const p = popen(CORE + ' generate wg-keypair 2>/dev/null', 'r');
   const out = p?.read('all') ?? '';
   const secret = match(out, /PrivateKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
   const pub = match(out, /PublicKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
@@ -272,7 +242,7 @@ function wireguard_keypair() {
 const methods = {
   upstream_dns: () => ({ addresses: upstream_dns() }),
   router_options: () => ({ users: router_users(), groups: router_groups(), services: sort(keys(router_services())) }),
-  wireguard_keypair, status, overview, external_ip, events, log_read, core_latest,
+  wireguard_keypair, status, overview, external_ip, events, log_read,
   latency: () => latency(network_state().wan, upstream_dns(), running_clash_api()),
   outbounds: () => outbounds(running_clash_api()),
   /** @param {{args: object}} req */

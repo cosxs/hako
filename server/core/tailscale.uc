@@ -3,7 +3,7 @@
 'use strict';
 import { readfile, writefile, popen } from 'fs';
 import { cursor } from 'uci';
-import { instance, checked_plan, owns_listener } from './process.uc';
+import { CORE, instance, checked_plan, owns_listener } from './process.uc';
 import { array, valid_name, has_api_listener, load_document, profile_file, read_items } from '../config/native.uc';
 
 /** @param {{listen: string, tls: object, listen_port: integer}} api */
@@ -86,7 +86,7 @@ export function tailscale(request, work) {
   if (writefile(work + '/secret', secret) != length(secret) || writefile(work + '/tag', tag) != length(tag))
     die('无法准备本机 API 请求');
   const target = action == 'status' ? '' : ' --endpoint="$(cat ' + work + '/tag)"';
-  const command = 'BOX_API_SECRET="$(cat ' + work + '/secret)" exec /usr/bin/sing-box api tailscale ' +
+  const command = 'BOX_API_SECRET="$(cat ' + work + '/secret)" exec ' + CORE + ' api tailscale ' +
     action + ' --url ' + api_url(api) + target + ' >' + work + '/out 2>' + work + '/err';
   // reauthenticate watches the login until the browser finishes. Only
   // initiate it here, then let independent status calls follow the login.
