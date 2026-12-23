@@ -29,6 +29,7 @@ import { CORE, discard, uuid } from './process.uc';
 
 /**
  * @typedef {object} ApplyResult
+ * @property {string} [id]
  * @property {string} [network_error]
  * @property {string} [error]
  * @property {boolean} [stale]
@@ -208,7 +209,7 @@ export function application(ctx, store, dispatch) {
       // A failed precheck can still report the unchanged running instance.
       // Never carry its controller into a stopped or replacement instance.
       const mode = result.mode ?? (result.pid && result.pid === live.pid ? live.mode : null);
-      live = { pid: result.pid, applied: result.applied, profile: result.profile, mode };
+      live = { pid: result.pid, id: result.id, applied: result.applied, profile: result.profile, mode };
       failure = result.failure;
     }
 
@@ -329,6 +330,8 @@ export function application(ctx, store, dispatch) {
 
   return {
     status, observe, refresh, reload,
+    // Use the actual instance, including after a rollback to an earlier plan.
+    running: () => live.mode ? live : null,
     /** @param {{args: object, reply: function, defer: function}} req */
     retry: function(req) {
       if (!ctx.live || !desired.enabled || phase != 'failed') return req.reply({ error: 'not_retryable' });

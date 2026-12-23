@@ -13,17 +13,14 @@ type CoreInfo = {
   install_error?: string | null
 }
 
-export type Application = {
+type Application = {
   enabled: boolean
   running: boolean
   core_pid?: number | null
-  desired_generation: number | null
-  applied_generation: number | null
   apply_state: 'stopped' | 'stopping' | 'pending' | 'checking' | 'applying' | 'recovering' | 'applied' | 'failed'
-  network?: { error?: string }
-  error?: { code: string; stage: string; generation: number }
-  rollback?: 'succeeded' | 'failed' | 'not_needed' | 'unknown' | 'unavailable'
 }
+
+export type ClashMode = { mode: string; modes: string[] }
 
 type Status = Application & {
   uptime: number | null
@@ -37,9 +34,8 @@ type Status = Application & {
     tproxy: string | null
     redirect: string | null
     dns: { tag: string; port?: number } | null
-    mixed: { tag: string; port?: number } | null
   }
-  clash_api: { mode: string; modes: string[] } | null
+  clash_api: ClashMode | null
 }
 
 const statusKey = ['hako', 'status'] as const
@@ -113,12 +109,21 @@ export function coreInstall() {
   return request<{ task_id: string }>('core_install')
 }
 
-// the WAN, the connections of sing-box and the bytes it moved since it
-// started, read every few seconds for the activity page
-export type Overview = {
+// Oldest first. The last point is the current rate in bytes per second.
+type Traffic = { up: number[]; down: number[] }
+
+export const trafficQuery = queryOptions({
+  queryKey: ['hako', 'traffic'],
+  queryFn: ({ signal }) => request<Traffic>('traffic', {}, { signal }),
+  refetchInterval: 1000,
+  retry: false,
+  gcTime: 0,
+})
+
+type Overview = {
   network: { interface: string; proto: string; device?: string; address?: string; gateway?: string | null; uptime?: number } | null
   dhcp_devices: number
-  connections: { count: number; devices: number; router: number; upload_total: number; download_total: number } | null
+  connections: { count: number; devices: number; router: number } | null
 }
 
 export const overviewQuery = queryOptions({
@@ -147,11 +152,4 @@ export const externalIpQuery = queryOptions({
   queryFn: ({ signal }) => request<{ address?: string; source?: string }>('external_ip', {}, { signal }),
   staleTime: 300_000,
   refetchInterval: 300_000,
-})
-
-// the latest lines of the plugin log, newest first
-export const eventsQuery = queryOptions({
-  queryKey: ['hako', 'events'],
-  queryFn: async ({ signal }) => (await request<{ events?: string[] }>('events', {}, { signal })).events ?? [],
-  refetchInterval: 10_000,
 })

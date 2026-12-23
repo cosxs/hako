@@ -6,7 +6,6 @@
           "apply_status",
           "config_defaults",
           "config_references",
-          "events",
           "external_ip",
           "group_state",
           "latency",
@@ -15,6 +14,7 @@
           "profile_list",
           "router_options",
           "status",
+          "traffic",
           "upstream_dns"
         ],
         "network.interface": [

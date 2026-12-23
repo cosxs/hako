@@ -136,19 +136,75 @@ test('batch latency is limited to four workers and refreshes outbounds once', as
   assert.equal(calls.filter(c => c.method === 'config_read' && c.args.scope === 'groups').length, 0)
 })
 
-test('speed returns to zero when cumulative traffic stays unchanged', async t => {
-  let count = 0
-  const { page } = await visit(t, 'activity', {
-    rpc(method) {
-      if (method === 'overview') return {
-        network: null, dhcp_devices: 1, connections: { count: 3, devices: 1, router: 0,
-          upload_total: ++count === 1 ? 0 : 2097152, download_total: 0 },
+test('only activity switches outbound mode and it never polls events or reads the Mixed listener', async t => {
+  const profile = sample()
+  profile.inbounds.push({ kind: 'inbound', id: 'm', value: { type: 'mixed', tag: 'Local', listen_port: 7890 }, extra: { enabled: true } })
+  profile.items.push(
+    { kind: 'outbound', id: 'global', value: { type: 'selector', tag: 'Global', outbounds: ['DIRECT'] }, extra: { enabled: true, hidden: true } },
+    { kind: 'route_rule', id: 'global-rule', value: { clash_mode: 'Global', outbound: 'Global' }, extra: { enabled: true } },
+  )
+  let mode = 'Rule'
+  const { page, calls, go } = await visit(t, 'activity', {
+    profile,
+    rpc(method, args) {
+      if (method === 'status') return {
+        enabled: true, running: true, apply_state: 'applied', profile_title: '默认配置',
+        core: { installed: true, supported: true }, clash_api: { mode, modes: ['Rule', 'Direct', 'Global'] },
+      }
+      if (method === 'mode_set') {
+        mode = args.mode
+        return { saved: true }
       }
     },
   })
-  const speed = () => page.evaluate(() => document.body.innerText.split('上传').at(-1).trim().split('\n')[0])
-  await until(async () => count > 1 && /^[1-9]/.test(await speed()), 'no non-zero sample')
-  await until(async () => count > 2 && /^0/.test(await speed()), 'stale speed', 3800)
+  const tabs = page.getByRole('tablist', { name: '出站模式' })
+  const global = tabs.getByRole('tab', { name: '全局代理' })
+  await page.locator('main').getByText('运行中', { exact: true }).waitFor()
+  assert.equal(await page.locator('[data-slot="sidebar-footer"]').count(), 0)
+  await global.click()
+  await until(async () => await global.getAttribute('aria-selected') === 'true')
+  assert.equal(calls.filter(c => c.method === 'mode_set').length, 1)
+  assert.equal(calls.some(c => c.method === 'events' || (c.method === 'config_read' && c.args.scope === 'inbound')), false)
+  assert.equal(await page.getByRole('button', { name: '代理端口' }).count(), 0)
+  await go('policy')
+  await page.locator('[title="Global"]').waitFor()
+  assert.equal(await page.getByRole('tab', { name: '全局代理' }).count(), 0)
+  await go('takeover')
+  await page.locator('[title="Local"]').click()
+  await page.getByRole('menuitem', { name: '停用入站' }).waitFor()
+})
+
+test('speed cards use the resident 60-second window immediately and refresh both rates together', async t => {
+  const history = { up: Array(60).fill(0), down: Array(60).fill(0) }
+  history.up[3] = 4194304
+  history.up[59] = 2097152
+  history.down[59] = 512
+  const { page, calls } = await visit(t, 'activity', {
+    rpc(method) {
+      if (method === 'traffic') return history
+    },
+  })
+  const card = name => page.locator('[data-slot="card"]').filter({ has: page.getByText(name, { exact: true }) })
+  const up = card('上传'), down = card('下载')
+  await up.getByText('2.0MB/s', { exact: true }).waitFor()
+  assert.equal(await up.getByText(/4\.0\s*MB\/s/).count(), 0)
+  const label = await up.getByText('上传', { exact: true }).boundingBox()
+  const rate = await up.getByText('2.0MB/s', { exact: true }).boundingBox()
+  assert.ok(label.x + label.width < rate.x && label.y < rate.y + rate.height && rate.y < label.y + label.height)
+  await down.getByText('512B/s', { exact: true }).waitFor()
+  assert.equal((await up.locator('polyline').getAttribute('points')).split(' ').length, 60)
+  history.up[59] = 0
+  history.down[59] = 1024
+  await up.getByText('0B/s', { exact: true }).waitFor()
+  await down.getByText('1.0KB/s', { exact: true }).waitFor()
+  const requests = calls.filter(c => c.method === 'traffic')
+  assert.ok(requests.length >= 2)
+  const elapsed = requests[1].time - requests[0].time
+  assert.ok(elapsed >= 850 && elapsed < 1800, 'unexpected sample interval ' + elapsed)
+  await page.reload()
+  await up.getByText('0B/s', { exact: true }).waitFor()
+  assert.equal(await up.getByText(/4\.0\s*MB\/s/).count(), 0)
+  assert.equal((await down.locator('polyline').getAttribute('points')).split(' ').length, 60)
 })
 
 test('log cursor follows bytes, survives truncation, clear affects the view only', async t => {
@@ -187,9 +243,10 @@ test('390px wide viewport fits all nine pages', async t => {
   }
 })
 
-test('one shared status observer polls only while applying', async t => {
+test('status keeps refreshing on mobile without showing apply state or generation in the title', async t => {
   let phase = 'applied'
   const { page, calls } = await visit(t, 'core', {
+    width: 390,
     rpc(m, args, profile) {
       if (m === 'status' || m === 'apply_status') {
         const apply_state = phase
@@ -209,7 +266,10 @@ test('one shared status observer polls only while applying', async t => {
   assert.equal(calls.filter(c => c.method === 'apply_status').length, 0)
   await saveButton(page).click()
   await until(() => calls.some(c => c.method === 'apply_status'))
-  await until(async () => (await page.locator('main [role=status]').first().textContent()).includes('已生效'))
+  const firstProgress = calls.findIndex(c => c.method === 'apply_status')
+  await until(() => calls.slice(firstProgress + 1).some(c => c.method === 'status'))
+  assert.equal(await page.locator('main > h1').count(), 1)
+  assert.equal(await page.getByText(/已生效|正在检查|· v2/).count(), 0)
   assert.ok(!calls.some(c => ['external_ip', 'latency', 'outbounds'].includes(c.method)))
   assert.equal(await page.locator('#ntp-interval').inputValue(), '51')
 })

@@ -2,6 +2,7 @@
 
 import * as loop from 'uloop';
 import { run } from '../tasks.uc';
+import { traffic_monitor } from './traffic.uc';
 
 /**
  * @typedef {object} ManagerContext
@@ -25,11 +26,12 @@ import { run } from '../tasks.uc';
 // Never expose queued arguments or command output through task_status.
 /**
  * @param {ManagerContext} ctx
- * @param {{status: function, reload: function}} apply
+ * @param {{status: function, reload: function, running: function}} apply
  * @param {{task: object, cancel: function, apply: object}} installation
  */
 export function system_tasks(ctx, apply, installation) {
   const active = {};
+  const traffic = ctx.live ? traffic_monitor(apply.running) : null;
   installation.apply = apply;
   let seq = 0, rotation, day, closed = false;
   /**
@@ -99,6 +101,7 @@ export function system_tasks(ctx, apply, installation) {
   rotate();
   return {
     query, summary,
+    traffic: () => traffic ? traffic.snapshot() : { up: [], down: [] },
     installing: () => !!installation.cancel,
     /** @param {RpcRequest} [req] */
     install: function(req) {
@@ -116,6 +119,7 @@ export function system_tasks(ctx, apply, installation) {
       closed = true;
       installation.apply = null;
       midnight.cancel();
+      if (traffic) traffic.close();
       if (rotation) rotation();
       for (let id, stop in active) if (stop) stop();
     }

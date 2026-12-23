@@ -17,7 +17,7 @@ import { STATUS_INVALID_ARGUMENT, STATUS_NOT_FOUND } from 'ubus';
  * @param {{startup: object, status: function}} tasks
  * @param {{read: function, reload: function, save: function, query: function, fetch: function, control: function, status: function}} config
  * @param {{status: function, refresh: function, retry: function}} apply
- * @param {{query: function, install: function, summary: function}} maintenance
+ * @param {{query: function, install: function, summary: function, traffic: function}} maintenance
  * @param {boolean} live
  */
 export function methods(info, started, tasks, config, apply, maintenance, live) {
@@ -44,8 +44,12 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
   const sys = (name, args) => rpc(name, maintenance.query, { ...session, ...args });
   return {
     overview: sys('overview', {}),
+    traffic: {
+      args: session,
+      /** @param {RpcRequest} req */
+      call: function(req) { req.reply(maintenance.traffic()); }
+    },
     latency: sys('latency', {}),
-    events: sys('events', {}),
     external_ip: sys('external_ip', {}),
     log_read: sys('log_read', { name: '', offset: 0 }),
     outbounds: sys('outbounds', {}),

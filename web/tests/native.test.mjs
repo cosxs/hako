@@ -47,7 +47,6 @@ const wireguard = await import('@/pages/endpoints/wireguard/config')
 const tailscale = await import('@/pages/endpoints/tailscale/config')
 const { loginURL } = await import('@/pages/endpoints/tailscale/session')
 const { outboundUsers } = await import('@/lib/outbounds')
-const { primaryMixed } = await import('@/lib/inbounds/device')
 const fixture = JSON.parse(readFileSync(new URL('../../tests/cases/node-options/expected.json', import.meta.url)))
 const testNodes = fixture.outbounds.filter(v => Object.hasOwn(policy.NODE_PROTOCOLS, v.type))
 
@@ -1166,13 +1165,6 @@ test('manual latency survives stale polls and out-of-order tests until a new mea
   assert.equal(latestDelay(history, success, 'A'), 82)
   assert.equal(latestDelay({ ...history, delays: { A: 64 } }, success, 'A'), 64)
   assert.equal(latestDelay({ ...history, groups: { G: { now: 'G' } } }, success, 'G'), null)
-})
-
-test('only a single Mixed listener has an unambiguous activity shortcut', () => {
-  const off = item('inbound', 'mixed_1', { type: 'mixed', tag: 'M' }, { enabled: false })
-  const on = item('inbound', 'mixed_2', { type: 'mixed', tag: 'N' })
-  assert.equal(primaryMixed({ items: [off] }), off)
-  assert.equal(primaryMixed({ items: [off, on] }), undefined)
 })
 
 test('listener conflicts distinguish TCP, UDP, inactive listeners and effective TUN DNS', () => {

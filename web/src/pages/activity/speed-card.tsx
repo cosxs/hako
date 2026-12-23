@@ -1,7 +1,7 @@
-import { Card, CardContent } from '@/components/ui/card'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from '@/lib/utils'
-import { Figure } from './figure'
-import { SAMPLES } from './use-rates'
+
+const SAMPLES = 60
 
 // a rate in bytes a second as a number and its unit
 function rate(bytes: number): [string, string] {
@@ -15,7 +15,7 @@ function rate(bytes: number): [string, string] {
   return [value >= 100 || unit === 0 ? Math.round(value).toString() : value.toFixed(1), units[unit]]
 }
 
-// a line of the rates of the last minutes, filled below
+// a line of the rates of the last minute, filled below
 function Sparkline({ values, className }: { values: number[]; className: string }) {
   const max = Math.max(...values, 1)
   const width = 200
@@ -38,15 +38,14 @@ function Sparkline({ values, className }: { values: number[]; className: string 
 
 export function SpeedCard({ title, values, className }: { title: string; values: number[]; className: string }) {
   const [value, unit] = rate(values.length ? values[values.length - 1] : 0)
-  const [peak, peakUnit] = rate(Math.max(...values, 0))
   return (
-    <Card className="gap-2 overflow-hidden pb-0">
-      <CardContent className="flex items-start justify-between gap-2">
-        <Figure label={title} value={value} unit={unit} />
-        <span className="text-[11px] text-muted-foreground tabular-nums">
-          {peak} {peakUnit}
+    <Card className="@container justify-between gap-2 pb-0">
+      <CardHeader className="flex items-center justify-between gap-1 px-2 @min-[10rem]:px-3 @min-[14rem]:px-6">
+        <CardTitle className="shrink-0">{title}</CardTitle>
+        <span className="whitespace-nowrap text-[clamp(1rem,15cqi,1.875rem)] leading-tight font-semibold tabular-nums">
+          {value}<span className="ml-1 text-xs font-normal text-muted-foreground @min-[10rem]:text-sm">{unit}</span>
         </span>
-      </CardContent>
+      </CardHeader>
       <Sparkline values={values} className={className} />
     </Card>
   )

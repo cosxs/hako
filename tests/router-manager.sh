@@ -27,6 +27,7 @@ src="$root/server"
 cp -R "$src/." "$root/package/template" "$tmp/"
 echo test > "$tmp/version"
 ucode "$root/tests/manager-scheduler.uc"
+ucode "$root/tests/manager-traffic.uc"
 # Exercise the real task runner without invoking apk or changing any service.
 mkdir "$tmp/jobs"
 cat > "$tmp/jobs/mock.uc" <<'EOF'
@@ -86,6 +87,13 @@ sleep 1
 start_bus
 await_state succeeded
 first=$id
+# The private test bus must not attach to a production core.
+history=$(call traffic '{"ubus_rpc_session":"test-session"}')
+printf '%s' "$history" | ucode -e '
+  const data = json(require("fs").readfile("/dev/stdin"));
+  if (type(data.up) != "array" || type(data.down) != "array" || length(data.up) || length(data.down))
+    die("unexpected traffic history");
+'
 # Exercise the argument injected by uhttpd after its ACL check.
 web=$(call status '{"ubus_rpc_session":"test-session"}')
 [ "$(field "$web" task_id)" = "$first" ]

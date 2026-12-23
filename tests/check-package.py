@@ -38,7 +38,7 @@ assert not read & write
 assert public == read | write, public ^ (read | write)
 assert {"config_read", "config_save", "profile_export", "core_install", "service_control",
         "config_runtime", "task_status", "tailscale_auth", "wireguard_keypair"} <= write
-assert {"apply_status", "status", "overview"} <= read
+assert {"apply_status", "status", "overview", "traffic"} <= read
 assert "uci" not in acl["write"]["ubus"]
 assert "file" not in acl["write"]
 assert not {"core_latest", "core_takeover"} & public

@@ -5,22 +5,17 @@ import { useEffect, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
 import { useSave } from '@/hooks/use-save'
-import { ModeSwitch } from '@/components/mode-switch'
 import { Badge } from '@/components/reui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { control, externalIpQuery, latencyQuery, modeName, overviewQuery, statusQuery } from '@/api/runtime'
-import { inboundEnabled, primaryMixed } from '@/lib/inbounds/device'
-import { deviceQuery } from '@/api/config'
+import { control, externalIpQuery, latencyQuery, modeName, overviewQuery, statusQuery, trafficQuery } from '@/api/runtime'
 import { cn } from '@/lib/utils'
-import { useInboundToggle } from '@/hooks/use-inbound-toggle'
 
-import { Events } from './events'
 import { Figure } from './figure'
+import { ModeSwitch } from './mode-switch'
 import { SpeedCard } from './speed-card'
-import { useRates } from './use-rates'
 
 // how long sing-box has run, in days, hours and minutes
 function uptimeText(seconds: number) {
@@ -53,24 +48,14 @@ function ms(value: number | null | undefined) {
   return value == null ? '-' : String(value)
 }
 
-// a switch of the top bar: a dot, green when on, and its name
-function ToggleChip({ label, on, busy, onToggle }: { label: string; on: boolean; busy: boolean; onToggle: () => void }) {
-  return (
-    <Button variant="outline" size="sm" className="rounded-full" disabled={busy} aria-pressed={on} onClick={onToggle}>
-      {busy ? <Spinner /> : <span className={cn('size-2 rounded-full', on ? 'bg-green-500' : 'bg-muted-foreground/40')} />}
-      {label}
-    </Button>
-  )
-}
-
 // Network, rates and connections of the running proxy.
 export function ActivityPage() {
   const { data, error } = useQuery(statusQuery)
-  const { data: overview, dataUpdatedAt, isError: overviewError } = useQuery(overviewQuery)
+  const { data: overview } = useQuery(overviewQuery)
+  const traffic = useQuery(trafficQuery)
+  const rates = traffic.isError ? undefined : traffic.data
   const latency = useQuery(latencyQuery)
   const external = useQuery(externalIpQuery).data
-  const device = useQuery(deviceQuery).data
-  const samples = useRates(overviewError ? undefined : overview, dataUpdatedAt, data?.core_pid)
   const failure = error?.message
 
   // once for each failure, not again at each refetch failing as well
@@ -80,9 +65,6 @@ export function ActivityPage() {
 
   const act = useSave((action: Action) => control(action), action => DONE[action], undefined, '操作失败')
   const busy = (action: Action) => act.isPending && act.variables === action
-
-  const mixed = device && primaryMixed(device)
-  const toggle = useInboundToggle(on => on ? '代理端口已打开' : '代理端口已关闭')
 
   if (!data)
     return (
@@ -94,7 +76,6 @@ export function ActivityPage() {
   const core = data.core
   const usable = core.installed && core.supported !== false && !core.installing
   const coreProblem = core.installing ? '正在安装' : !core.installed ? '未安装' : core.supported === false ? '版本过低' : null
-  const mixedOn = !!mixed && inboundEnabled(mixed)
   const net = overview?.network
   const connections = overview?.connections
   const proxy = latency.data?.proxy
@@ -124,13 +105,6 @@ export function ActivityPage() {
 
   return (
     <div className="flex w-full max-w-[1120px] flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <Events />
-        </div>
-        {mixed && device && <ToggleChip label="代理端口" on={mixedOn} busy={toggle.isPending} onToggle={() => toggle.mutate({ snapshot: device, section: mixed, on: !mixedOn })} />}
-      </div>
-
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Figure small label="网络" value={net ? (PROTOCOLS[net.proto] ?? net.proto) : '-'} />
         <Figure small label="配置" value={data.profile_title} />
@@ -158,8 +132,8 @@ export function ActivityPage() {
         </Card>
 
         <div className="grid grid-cols-2 gap-6">
-          <SpeedCard title="上传" values={samples.map((sample) => sample.up)} className="text-chart-4" />
-          <SpeedCard title="下载" values={samples.map((sample) => sample.down)} className="text-chart-2" />
+          <SpeedCard title="上传" values={rates?.up ?? []} className="text-chart-4" />
+          <SpeedCard title="下载" values={rates?.down ?? []} className="text-chart-2" />
         </div>
 
         <Card>
@@ -197,15 +171,7 @@ export function ActivityPage() {
                 { label: '运行时长', value: data.running && data.uptime != null ? uptimeText(data.uptime) : '-' },
                 {
                   label: '出站模式',
-                  value: data.clash_api ? (
-                    data.clash_api.modes.length > 1 ? (
-                      <ModeSwitch className="flex min-w-0" compact />
-                    ) : (
-                      modeName(data.clash_api.mode)
-                    )
-                  ) : (
-                    '-'
-                  ),
+                  value: data.clash_api ? <ModeSwitch {...data.clash_api} /> : '-',
                 },
                 { label: 'WAN', value: net ? <span className="font-mono">{[net.interface, net.device, net.address].filter(Boolean).join(' · ')}</span> : '-' },
                 { label: '插件版本', value: <span className="font-mono">{data.version ?? '-'}</span> },

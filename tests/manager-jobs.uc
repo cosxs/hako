@@ -9,7 +9,7 @@ const dir = ARGV[0] ?? die('missing test directory');
 const ctx = { live: true, dir, app: dir, root: dir, worker: dir + '/mock.uc' };
 const installation = {};
 let reloads = 0;
-const apply = { status: () => ({}), reload: () => { reloads++; } };
+const apply = { running: () => null, status: () => ({}), reload: () => { reloads++; } };
 loop.init();
 ctx.tasks = registry(dir);
 const held = fs.open(dir + '/job.123456/input') ?? die('missing fixture');

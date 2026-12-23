@@ -47,7 +47,8 @@ export async function open(instance, options = {}) {
     core: { installed: true, supported: true, version: '1.15.0-beta.5', min_version: '1.15.0-beta.5', arch: 'x86_64' },
     takeover: {}, clash_api: null }
   const defaults = {
-    apply_status: apply, status, events: { events: [] }, latency: {}, external_ip: { address: '192.0.2.4' },
+    apply_status: apply, status, latency: {}, external_ip: { address: '192.0.2.4' },
+    traffic: { up: [], down: [] },
     overview: { connections: null, dhcp_devices: 1, network: null }, router_options: { users: {}, groups: {}, services: [] },
     upstream_dns: { addresses: [] }, config_defaults: { items: [] }, config_references: { users: [], references: [] },
     outbounds: { available: true, groups: {}, delays: {}, names: [] }, log_read: { content: '', size: 0 },

@@ -4,11 +4,9 @@ import { stat, open } from 'fs';
 const LOG_DIR = '/var/log/hako';
 const LOG_NAMES = [ 'app', 'core' ];
 const LOG_BYTES = 256 * 1024;
-// the latest events of the plugin log
-const EVENTS = 20;
 
 /** @param {{args: object}} req */
-function log_read(req) {
+export function log_read(req) {
   const name = req.args?.name;
   if (!(name in LOG_NAMES))
     return { error: 'invalid log' };
@@ -38,15 +36,4 @@ function log_read(req) {
   }
 
   return { content: content, size: size };
-}
-
-/** @param {object} req */
-function events(req) {
-  const text = log_read({ args: { name: 'app' } }).content;
-  const content = type(text) == 'string' ? trim(text) : '';
-  const lines = length(content) ? split(content, '\n') : [];
-
-  return { events: reverse(slice(lines, -EVENTS)) };
-}
-
-export { log_read, events };
+};

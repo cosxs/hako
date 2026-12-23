@@ -22,11 +22,6 @@ export function inboundGroups(device: Device) {
   return { builtin, custom: device.items.filter(s => !builtin.includes(s)) }
 }
 
-export function primaryMixed(device: Device) {
-  const mixed = device.items.filter(s => s.value.type === 'mixed' && editableInbound(s))
-  return mixed.length === 1 ? mixed[0] : undefined
-}
-
 export const inboundEnabled = (item: Inbound) => item.extra.enabled
 
 // sing-tun skips its output hooks if the interface selection leaves out lo.

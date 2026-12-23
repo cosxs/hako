@@ -3,7 +3,7 @@ import { readfile, access, popen } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 import { router_users, router_groups, router_services } from './accounts.uc';
-import { log_read, events } from './logs.uc';
+import { log_read } from './logs.uc';
 import { latency, delay } from './latency.uc';
 import { clash_api, clash_request, select, outbounds } from '../core/clash.uc';
 import { dns_inbound } from '../network/tun.uc';
@@ -72,7 +72,7 @@ function upstream_dns() {
 
 /** @param {object|null} config */
 function takeover(config) {
-  const result = { tun: null, tproxy: null, redirect: null, dns: null, mixed: null };
+  const result = { tun: null, tproxy: null, redirect: null, dns: null };
 
   for (let inbound in config?.inbounds ?? []) {
     switch (inbound.type) {
@@ -90,13 +90,6 @@ function takeover(config) {
       if (!result[inbound.type])
         result[inbound.type] = inbound.tag ?? inbound.type;
       break;
-
-    // a proxy port for devices set up by hand, beside the takeover
-    case 'mixed':
-      if (!result.mixed)
-        result.mixed = { tag: inbound.tag ?? inbound.type, port: inbound.listen_port };
-      break;
-
     }
   }
 
@@ -211,9 +204,7 @@ function overview(req) {
   result.connections = {
     count: type(connections) == 'array' ? length(connections) : 0,
     devices: length(keys(devices)),
-    router: router,
-    upload_total: resp.data?.uploadTotal ?? 0,
-    download_total: resp.data?.downloadTotal ?? 0
+    router: router
   };
 
   return result;
@@ -242,7 +233,7 @@ function wireguard_keypair() {
 const methods = {
   upstream_dns: () => ({ addresses: upstream_dns() }),
   router_options: () => ({ users: router_users(), groups: router_groups(), services: sort(keys(router_services())) }),
-  wireguard_keypair, status, overview, external_ip, events, log_read,
+  wireguard_keypair, status, overview, external_ip, log_read,
   latency: () => latency(network_state().wan, upstream_dns(), running_clash_api()),
   outbounds: () => outbounds(running_clash_api()),
   /** @param {{args: object}} req */

@@ -2,12 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useLocation } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
-import { ApplyStatus } from '@/components/layout/apply-status'
-import { Badge } from '@/components/reui/badge'
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarHeader,
@@ -18,25 +15,16 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from '@/components/ui/sidebar'
-import { modeName, statusQuery } from '@/api/runtime'
+import { applying, statusQuery } from '@/api/runtime'
 import { PAGES } from '@/app/navigation'
 
-// the service at the foot of the sidebar: whether it runs, its mode and profile
-function ServiceStatus() {
-  const { data } = useQuery(statusQuery)
-  if (!data) return null
-
-  return (
-    <div className="flex flex-col items-start gap-1 px-2">
-      {data.running ? <Badge variant="success-light">运行中</Badge> : <Badge variant="outline">未运行</Badge>}
-      <span className="text-xs text-muted-foreground">
-        {[data.clash_api && modeName(data.clash_api.mode), data.profile_title].filter(Boolean).join(' · ')}
-      </span>
-    </div>
-  )
-}
-
 export function AppShell() {
+  // Pages share this timer and subscribe to the status they display.
+  useQuery({
+    ...statusQuery,
+    notifyOnChangeProps: [],
+    refetchInterval: ({ state }) => state.data?.core?.installing ? 2000 : applying(state.data) && !state.error ? 600 : 5000,
+  })
   const { pathname } = useLocation()
   const page = PAGES.find((item) => pathname.startsWith(item.path))
 
@@ -66,19 +54,13 @@ export function AppShell() {
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter>
-          <ServiceStatus />
-        </SidebarFooter>
       </Sidebar>
       <SidebarInset className="min-w-0">
         <header className="flex h-12 items-center gap-2 px-4 md:hidden">
           <SidebarTrigger />
         </header>
         <main className="mx-auto flex w-full max-w-[1200px] flex-1 flex-col gap-6 p-4 md:p-6">
-          <div className="flex flex-wrap items-center gap-3">
-            {page && <h1 className="text-2xl font-semibold">{page.label}</h1>}
-            <ApplyStatus />
-          </div>
+          {page && <h1 className="text-2xl font-semibold">{page.label}</h1>}
           <Outlet />
         </main>
       </SidebarInset>

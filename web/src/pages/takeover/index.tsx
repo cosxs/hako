@@ -9,9 +9,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useSave } from '@/hooks/use-save'
 import { readInboundUsers, profileQuery } from '@/api/config'
 import { statusQuery } from '@/api/runtime'
-import { editableInbound, inboundEnabled, inboundGroups, inboundLabel, type Device, type Inbound } from '@/lib/inbounds/device'
-import { deleteInbound, saveInbound, type InboundValues } from '@/lib/inbounds/config'
-import { useInboundToggle } from '@/hooks/use-inbound-toggle'
+import { editableInbound, inboundEnabled, inboundGroups, inboundLabel, setInboundEnabled, type Device, type Inbound } from '@/lib/inbounds/device'
+import { deleteInbound, saveInbound, validateActivation, type InboundValues } from '@/lib/inbounds/config'
 
 const InboundDialog = lazy(() => import('@/pages/takeover/inbound-dialog').then(m => ({ default: m.InboundDialog })))
 
@@ -40,7 +39,13 @@ export function TakeoverPage() {
     gcTime: 0,
     retry: false,
   })
-  const toggle = useInboundToggle()
+  const toggle = useSave(
+    ({ snapshot, section, on }: Target & { on: boolean }) => {
+      if (on) validateActivation(snapshot, section)
+      return setInboundEnabled(snapshot, section, on)
+    },
+    ({ section, on }) => (on ? '已启用 ' : '已停用 ') + inboundLabel(section),
+  )
   const save = useSave(
     (values: InboundValues) => saveInbound(editor!.snapshot, editor!.section, values),
     values => (editor?.section ? '已保存 ' : '已添加 ') + values.tag.trim(),
