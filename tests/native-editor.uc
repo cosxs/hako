@@ -253,3 +253,29 @@ if (items('endpoint')[0].id != 'wg' || !items('endpoint')[0].extra.enabled || do
   die('endpoint rename scope');
 rejected({ ...wg, action: 'delete' });
 print('ok   native snapshots, settings, metadata, nested rules, restore, tags and conflicts\n');
+
+// A peer rename follows the public key. Two selections of a single endpoint
+// must remain distinct across both the profile and the shared device file.
+const peerA = { tag: 'east', public_key: peer.public_key };
+const peerB = { tag: 'west', public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=' };
+const endpointEdit = { ...wg, action: 'set' };
+for (let peers in [[peer, peerB], [{ ...peer, tag: 'east' }], [peerA, { ...peerB, tag:'east' }]])
+  rejected({ ...endpointEdit, value:{ peers } });
+const selected = { tag: 'office', peer: 'west' };
+edit([
+  { ...endpointEdit, value: { peers: [peerA, peerB] } },
+  { ...changeController, value: { external_ui_download_detour: selected } },
+  { kind: 'ntp', id: 'ntp', action: 'set', value: { detour: selected } },
+  { kind: 'route', action: 'set', id: 'route', value: { final: selected } },
+  { kind: 'route_rule', action: 'set', id: 'wg_match', value: { outbound: selected } },
+  { kind: 'outbound', action: 'set', id: 'wg_selector', value: { outbounds: [{tag:'office', peer:'east'}, selected], default: selected } }
+]);
+edit([{ ...endpointEdit, value:{ tag:'branch', peers:[peerA, { ...peerB, tag:'new-west' }] } }]);
+const selector = filter(array(doc.outbounds), v => v.tag == 'via')[0];
+const routeRef = filter(array(doc.route.rules), v => v.outbound?.peer)[0].outbound;
+for (let value in [site.experimental.clash_api.external_ui_download_detour, doc.ntp.detour, doc.route.final,
+    routeRef, selector.outbounds[1], selector.default])
+  if (value?.tag != 'branch' || value.peer != 'new-west') die('lost peer reference: ' + sprintf('%J', value));
+if (selector.outbounds[0].peer != 'east') die('unrelated peer changed');
+rejected({ ...endpointEdit, value:{ peers:[peerA] } });
+print('ok   endpoint reference objects, peer rename and removal\n');

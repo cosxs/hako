@@ -29,7 +29,7 @@ export function NodeTabFields({ tab, profile, editing, ...props }: NodeFieldProp
     const Transport = tab === 'http2' ? Http2Fields : QuicFields
     return (
       <div className="@container">
-        <Transport value={nodeTransportOptions(values)} onChange={(next) => onChange(nodeTransportPatch(values, next))}
+        <Transport rotation={values.type === 'http'} value={nodeTransportOptions(values)} onChange={(next) => onChange(nodeTransportPatch(values, next))}
           errors={Object.keys(invalid).length ? nodeTransportErrors(values) : undefined} />
       </div>
     )

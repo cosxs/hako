@@ -271,3 +271,84 @@ test('managed core: failed setup can be retried without a package upload', async
   assert.equal(calls.some(c => c.method === 'core_latest' || c.method === 'core_takeover'), false)
   assert.equal(await page.locator('input[type=file]').count(), 0)
 })
+
+function withEndpoints() {
+  const profile = sample()
+  for (const value of [
+    { type: 'wireguard', tag: 'Office', peers: [{ tag: 'East' }, { tag: 'West' }] },
+    { type: 'tailscale', tag: 'Mesh' },
+  ]) profile.items.push({ id: value.tag, kind: 'endpoint', value, extra: { enabled: true } })
+  return profile
+}
+
+function saveOK(method, args, data) {
+  if (method !== 'config_save') return
+  data.revision += 'x'
+  return { saved: true, revision: data.revision }
+}
+
+test('route.final edits an endpoint option without converting the reference to text', async t => {
+  const profile = withEndpoints()
+  profile.items.push({ kind: 'route', id: 'route', extra: { enabled: true }, value: { final: 'Office' } })
+  const { page, calls } = await visit(t, 'rules', { profile, rpc: saveOK })
+  await page.getByRole('tab', { name: '设置' }).click()
+  await page.getByLabel('peer', { exact: true }).click()
+  await page.getByRole('option', { name: 'West' }).click()
+  await saveButton(page).click()
+  await until(() => writes(calls).length)
+  assert.deepEqual(writes(calls)[0].args.ops[0].value, { final: { tag: 'Office', peer: 'West' } })
+})
+
+test('Tailscale DERP servers and dialers stay in the endpoint draft until save', async t => {
+  const { page, calls } = await visit(t, 'endpoints', { rpc: saveOK })
+  await page.getByRole('button', { name: '添加端点' }).click()
+  await page.locator('#endpoint-type').click()
+  await page.getByRole('option', { name: 'Tailscale' }).click()
+  await page.locator('#ts-tag').fill('Mesh')
+  await page.getByRole('tab', { name: 'DERP' }).click()
+  await page.getByRole('button', { name: '添加 DERP 服务器' }).click()
+  await page.locator('#derp-server').fill('derp.example.com')
+  await page.locator('#derp-stun_port').fill('3000')
+  await page.getByRole('button', { name: '确定', exact: true }).click()
+  await page.locator('#ts-derp_dialer').click()
+  await page.getByLabel('bind_interface', { exact: true }).fill('wan')
+  await page.getByRole('button', { name: '完成' }).click()
+  assert.equal(writes(calls).length, 0)
+  await saveButton(page).click()
+  await until(() => writes(calls).length)
+  const saved = writes(calls)[0].args.ops[0].value
+  assert.deepEqual(saved.derp_servers, [{ server: 'derp.example.com', stun_port: 3000 }])
+  assert.deepEqual(saved.derp_dialer, { bind_interface: 'wan' })
+  assert.equal(saved.wireguard_dialer, undefined)
+})
+
+test('selector allows two exit nodes of one endpoint with an object default', async t => {
+  const { page, calls } = await visit(t, 'policy', { profile: withEndpoints(), rpc: saveOK })
+  await page.getByRole('button', { name: '添加策略组' }).click()
+  await page.locator('#group-tag').fill('Select')
+  for (const name of ['exit-one', 'exit-two']) {
+    await page.getByRole('button', { name: '添加成员' }).click()
+    await page.getByRole('menuitem', { name: 'Mesh' }).click()
+    await page.getByLabel('exit_node', { exact: true }).last().pressSequentially(name)
+  }
+  await page.locator('#group-default').click()
+  await page.getByRole('option', { name: 'Mesh · exit-two' }).click()
+  await saveButton(page).click()
+  await until(() => writes(calls).length)
+  const group = writes(calls)[0].args.ops[0].value
+  assert.deepEqual(group.outbounds, ['exit-one', 'exit-two'].map(exit_node => ({ tag: 'Mesh', exit_node })))
+  assert.deepEqual(group.default, group.outbounds[1])
+})
+
+test('WireGuard peers default to tags without the deprecated allowed_ips field', async t => {
+  const { page, calls } = await visit(t, 'endpoints', { rpc: saveOK })
+  await page.getByRole('button', { name: '添加端点' }).click()
+  await page.getByRole('tab', { name: '对等方' }).click()
+  await page.getByRole('button', { name: '添加对等方' }).click()
+  assert.equal(await page.locator('#peer-allowed_ips').count(), 0)
+  await page.locator('#peer-tag').fill('East')
+  await page.locator('#peer-public_key').fill('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=')
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  await page.getByRole('cell', { name: 'East', exact: true }).waitFor()
+  assert.equal(writes(calls).length, 0)
+})

@@ -10,7 +10,7 @@ import { udpTimeoutError, udpTimeoutOption, udpTimeoutSeconds } from '@/lib/udp-
 import { endpointTagError, validInteger, type TabErrors } from '@/pages/endpoints/config'
 import type { Endpoint } from '@/sing-box/config'
 
-export const tailscaleTabs = { general: '基本', routes: '路由', network: '网络', services: '服务', dial: '拨号字段' }
+export const tailscaleTabs = { general: '基本', routes: '路由', network: '网络', derp: 'DERP', services: '服务', dial: '拨号字段' }
 export type TailscaleTab = keyof typeof tailscaleTabs
 
 export function stateDirectory(profile: Profile, id: string) {
@@ -34,6 +34,11 @@ export function tailscaleValues(profile: Profile, id: string, section: EndpointI
     advertise_routes: list(v?.advertise_routes),
     advertise_exit_node: !!v?.advertise_exit_node,
     advertise_tags: list(v?.advertise_tags),
+    derp_region: text(v?.derp_region),
+    derp_servers: v?.derp_servers == null ? [] : Array.isArray(v.derp_servers) ? v.derp_servers : [v.derp_servers],
+    disable_control_derp_servers: !!v?.disable_control_derp_servers,
+    derp_dialer: { ...v?.derp_dialer },
+    wireguard_dialer: { ...v?.wireguard_dialer },
     listen_port: text(v?.listen_port),
     relay_server_port: text(v?.relay_server_port),
     relay_server_static_endpoints: list(v?.relay_server_static_endpoints),
@@ -72,8 +77,19 @@ function directoryKey(input: string) {
 }
 
 export function tailscaleErrors(profile: Profile, section: EndpointItem | null, v: TailscaleValues, subscribed?: ReadonlySet<string>) {
-  const errors: TabErrors<TailscaleTab> = { general: {}, routes: {}, network: {}, services: {}, dial: dialErrors(v.dial) }
-  const { general, routes, network } = errors
+  const errors: TabErrors<TailscaleTab> = { general: {}, routes: {}, network: {}, derp: {}, services: {}, dial: dialErrors(v.dial) }
+  const { general, routes, network, derp } = errors
+  if (!validInteger(v.derp_region, 0x7fffffff)) derp.derp_region = '请填写非负整数'
+  else if (Number(v.derp_region) && (v.derp_servers.length || v.disable_control_derp_servers))
+    derp.derp_region = '与 derp_servers、disable_control_derp_servers 互斥'
+  if (Object.keys(dialErrors(v.derp_dialer)).length) derp.derp_dialer = '请检查拨号字段'
+  if (Object.keys(dialErrors(v.wireguard_dialer)).length) network.wireguard_dialer = '请检查拨号字段'
+  if (!v.derp_servers.length && !Number(v.derp_region) && v.derp_dialer.detour)
+    derp.derp_dialer = '设置 detour 时需要指定 derp_region 或 derp_servers'
+  if (!v.derp_servers.length && v.disable_control_derp_servers && Object.keys(v.derp_dialer).length)
+    derp.derp_dialer = '禁用控制服务器的 DERP 时需要指定 derp_servers'
+  if (v.wireguard_dialer.detour && (Number(v.listen_port) || v.relay_server_port.trim()))
+    network.wireguard_dialer = 'detour 与 listen_port、relay_server_port 互斥'
   const tag = endpointTagError(profile, section, v.tag, subscribed)
   if (tag) general.tag = tag
   const url = v.control_url.trim()
@@ -120,6 +136,11 @@ export function tailscaleOptions(v: TailscaleValues, section: EndpointItem | nul
     exit_node_allow_lan_access: v.exit_node_allow_lan_access || undefined,
     advertise_routes: rows(v.advertise_routes),
     advertise_tags: rows(v.advertise_tags),
+    derp_region: Number(v.derp_region) || undefined,
+    derp_servers: v.derp_servers.length ? v.derp_servers : undefined,
+    disable_control_derp_servers: v.disable_control_derp_servers || undefined,
+    derp_dialer: Object.keys(v.derp_dialer).length ? v.derp_dialer : undefined,
+    wireguard_dialer: Object.keys(v.wireguard_dialer).length ? v.wireguard_dialer : undefined,
     advertise_exit_node: v.advertise_exit_node || undefined,
     listen_port: Number(v.listen_port) || undefined,
     // relay_server_port is optional. Preserve an explicit zero.

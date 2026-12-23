@@ -19,18 +19,22 @@ function transportVersion(values: NodeValues) {
   return QUIC_NODES.includes(String(values.type)) ? '3' : '1'
 }
 
+function nodeKeys(values: NodeValues) {
+  return transportKeys(transportVersion(values), values.type === 'http')
+}
+
 export const NODE_TRANSPORT_FIELDS: NodeField[] = transportKeys('3').map((key) => ({
   key, option: key, label: key, tab: 'quic',
   kind: key === 'disable_path_mtu_discovery' ? 'switch' : 'text',
-  show: (values) => transportKeys(transportVersion(values)).includes(key),
+  show: (values) => nodeKeys(values).includes(key),
 }))
 
 export function nodeTransportOptions(values: NodeValues): ClientOptions {
-  return Object.fromEntries(transportKeys(transportVersion(values)).map(key => [key, values[key]]))
+  return Object.fromEntries(nodeKeys(values).map(key => [key, values[key]]))
 }
 
 export function nodeTransportPatch(values: NodeValues, next: ClientOptions) {
-  return Object.fromEntries(transportKeys(transportVersion(values)).map(key => [key, next[key]]))
+  return Object.fromEntries(nodeKeys(values).map(key => [key, next[key]]))
 }
 
 export function nodeTransportErrors(values: NodeValues): OptionErrors {

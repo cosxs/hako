@@ -1,5 +1,9 @@
 import type { ReactNode } from 'react'
 
+import { DialFieldsRow } from '@/components/dial-fields'
+import { dialChoices } from '@/lib/dns-choices'
+import type { EndpointContext } from '@/pages/endpoints/config'
+import { DerpServers } from '@/pages/endpoints/tailscale/derp-servers'
 import { FieldPair, FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { SecretField } from '@/components/secret-field'
 import type { OptionErrors } from '@/lib/client-fields'
@@ -10,18 +14,18 @@ const basicWidth = 'w-full @min-[24rem]:w-[calc(100%-9rem)]'
 const full = 'w-full @min-[28rem]:w-[calc(100%-13.5rem)]'
 const listLabels = { advertise_routes: '地址段', advertise_tags: '标签', relay_server_static_endpoints: '地址' }
 
-export function TailscaleFields({ value, onChange, tab, errors, typeField }: {
+export function TailscaleFields({ value, onChange, tab, errors, typeField, profile, section }: Pick<EndpointContext, 'profile' | 'section'> & {
   value: TailscaleValues
   onChange: (next: TailscaleValues) => void
   tab: TailscaleTab
   errors: OptionErrors
   typeField: ReactNode
 }) {
-  const row = (key: Exclude<keyof TailscaleValues, 'dial' | 'auth_key'>, size = width) => (
+  const row = (key: Exclude<keyof TailscaleValues, 'dial' | 'auth_key' | 'derp_servers' | 'derp_dialer' | 'wireguard_dialer'>, size = width) => (
     <OptionField id={'ts-' + key} label={key} value={value[key]} width={size}
       itemLabel={key in listLabels ? listLabels[key as keyof typeof listLabels] : undefined}
       inputProps={{ required: key === 'tag', autoComplete: 'off', spellCheck: false }}
-      inputType={['listen_port', 'relay_server_port', 'system_interface_mtu', 'udp_timeout'].includes(key) ? 'number' : 'text'}
+      inputType={['derp_region', 'listen_port', 'relay_server_port', 'system_interface_mtu', 'udp_timeout'].includes(key) ? 'number' : 'text'}
       unit={key === 'udp_timeout' ? '秒' : undefined}
       invalid={!!errors[key]} error={errors[key]} onChange={next => onChange({ ...value, [key]: next })} />
   )
@@ -49,10 +53,30 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField }: {
     </FieldSection>
   )
 
+  const dialer = (key: 'derp_dialer' | 'wireguard_dialer') => (
+    <>
+      <DialFieldsRow id={'ts-' + key} label={key} {...dialChoices(profile, section)}
+        value={value[key]} invalid={false} onChange={next => onChange({ ...value, [key]: next })} />
+      {errors[key] && <p role="alert" className="py-1 text-xs text-destructive">{errors[key]}</p>}
+    </>
+  )
+
+  if (tab === 'derp') return (
+    <>
+      <FieldSection title="DERP" action={docs}>
+        {row('derp_region', full)}
+        {row('disable_control_derp_servers')}
+        {dialer('derp_dialer')}
+      </FieldSection>
+      <DerpServers value={value.derp_servers} onChange={derp_servers => onChange({ ...value, derp_servers })} />
+    </>
+  )
+
   if (tab === 'network') return (
     <>
       <FieldSection title="网络" action={docs}>
         <FieldPair>{row('listen_port')}{row('udp_timeout')}</FieldPair>
+        {dialer('wireguard_dialer')}
         {row('system_interface')}
         {value.system_interface && (
           <FieldPair>

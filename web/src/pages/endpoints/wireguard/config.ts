@@ -30,11 +30,12 @@ function reservedBytes(input: WireGuardPeer['reserved']) {
 
 export function peerValues(peer?: WireGuardPeer) {
   return {
+    tag: peer?.tag ?? '',
     address: peer?.address ?? '',
     port: text(peer?.port),
     public_key: peer?.public_key ?? '',
     pre_shared_key: peer?.pre_shared_key ?? '',
-    allowed_ips: list(peer?.allowed_ips),
+    allowed_ips: peer?.allowed_ips != null ? list(peer.allowed_ips) : undefined,
     persistent_keepalive_interval: text(peer?.persistent_keepalive_interval),
     reserved: reservedBytes(peer?.reserved),
   }
@@ -51,8 +52,13 @@ export function peerErrors(draft: PeerValues, others: WireGuardPeer[] = []) {
   if (!keyPattern.test(draft.public_key.trim())) errors.public_key = keyError
   else if (others.some(peer => peer.public_key === draft.public_key.trim())) errors.public_key = '该对等方公钥已存在'
   if (draft.pre_shared_key.trim() && !keyPattern.test(draft.pre_shared_key.trim())) errors.pre_shared_key = keyError
-  const prefix = Object.values(prefixErrors(draft.allowed_ips, 'allowed_ips'))[0]
-  if (prefix) errors.allowed_ips = prefix
+  if (draft.allowed_ips) {
+    const prefix = Object.values(prefixErrors(draft.allowed_ips, 'allowed_ips'))[0]
+    if (prefix) errors.allowed_ips = prefix
+  }
+  const tag = draft.tag.trim()
+  if (tag && others.some(peer => peer.tag === tag)) errors.tag = '对等方标签已存在'
+  if (tag && draft.allowed_ips) errors.tag = 'tag 与 allowed_ips 不能混用'
   if (!validInteger(draft.persistent_keepalive_interval, 65535)) errors.persistent_keepalive_interval = '请填写 0 到 65535 之间的整数'
   if (draft.reserved.some(Boolean) && !draft.reserved.every(v => v.trim() && validInteger(v, 255)))
     errors.reserved = '请填写 3 个 0 到 255 之间的整数，或全部留空'
@@ -65,7 +71,7 @@ function peerOptions(draft: PeerValues): WireGuardPeer {
     port: Number(draft.port) || undefined,
     public_key: draft.public_key.trim(),
     pre_shared_key: draft.pre_shared_key.trim() || undefined,
-    allowed_ips: prefixList(draft.allowed_ips),
+    ...(draft.allowed_ips ? { allowed_ips: prefixList(draft.allowed_ips) } : { tag: draft.tag.trim() || undefined }),
     persistent_keepalive_interval: Number(draft.persistent_keepalive_interval) || undefined,
     reserved: draft.reserved.some(Boolean) ? draft.reserved.map(Number) : undefined,
   }

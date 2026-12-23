@@ -112,7 +112,8 @@ export function dnsServerUsers(profile: Profile, server: Item<'dns_server'>) {
   const { count, resolve, conditions } = dnsRuleReferences(profile, tag)
   if (resolve) users.push('路由规则：resolve')
   for (const item of profile.items) {
-    if ((item.kind === 'dns_server' && item.id === server.id) || resolverTag(item.value) !== tag) continue
+    if (item.kind === 'dns_server' && item.id === server.id) continue
+    if (![item.value, item.value.derp_dialer, item.value.wireguard_dialer].some(d => isObject(d) && resolverTag(d) === tag)) continue
     if (item.kind === 'ntp') users.push('NTP：域名解析')
     else if (item.kind === 'dns_server' || item.kind === 'http_client' || item.kind === 'outbound' || item.kind === 'endpoint') {
       const owner = { dns_server: 'DNS 服务器', http_client: 'HTTP 客户端', outbound: '出站', endpoint: '端点' }

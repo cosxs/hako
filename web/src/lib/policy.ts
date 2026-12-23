@@ -30,7 +30,7 @@ export type EndpointType = keyof typeof ENDPOINT_TYPES
 
 export type OutboundItem = Item<'outbound'>
 export type EndpointItem = Item<'endpoint'>
-export type EndpointReference = EndpointItem & { subscriptionId?: string }
+export type EndpointReference = EndpointItem & { subscriptionId?: string; peerTags?: string[] }
 export type Destination = OutboundItem | EndpointReference
 
 export function isGroup(item: Item) {

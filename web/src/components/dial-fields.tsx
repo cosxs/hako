@@ -1,5 +1,9 @@
 import { useId } from 'react'
 
+import type { OutboundReference } from '@/sing-box/shared/dial'
+import { TagOptions } from '@/components/tag-options'
+import { referenceTag } from '@/lib/outbound-reference'
+import type { EndpointReference } from '@/lib/policy'
 import { FieldPair, FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { FieldsDialog, FieldsDialogRow } from '@/components/fields-dialog'
 import { changeOption, isObject, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
@@ -22,7 +26,7 @@ function useRows({ value, onChange, errors }: FieldsProps, nested = false) {
 
   return function row(key: string, control: 'text' | 'number' | 'switch' | Choices = 'text') {
     const path = nested ? `domain_resolver.${key}` : key
-    const raw = key === 'domain_resolver' ? resolverTag(value) : fields[key]
+    const raw = key === 'domain_resolver' ? resolverTag(value) : key === 'detour' ? referenceTag(value.detour as OutboundReference ?? '') : fields[key]
 
     function change(input: string | boolean | string[]) {
       if (Array.isArray(input)) return
@@ -50,6 +54,7 @@ function useRows({ value, onChange, errors }: FieldsProps, nested = false) {
 }
 
 type DialChoices = {
+  endpoints: EndpointReference[]
   outbounds: Choices
   resolvers: Choices
 }
@@ -79,12 +84,19 @@ export function DomainResolverDialog(props: Omit<FieldsProps, 'errors'> & { id: 
   )
 }
 
-export function DialFields({ outbounds, resolvers, ...props }: FieldsProps & DialChoices) {
+export function DialFields({ outbounds, resolvers, endpoints, ...props }: FieldsProps & DialChoices) {
   const row = useRows(props)
   return (
     <div className="@container flex min-w-0 flex-col gap-5">
       <FieldSection title="拨号字段" action={<SingBoxDocs page="shared/dial" />}>
-        <FieldPair>{row('detour', outbounds)}{row('bind_interface')}</FieldPair>
+        <FieldPair>
+          <div>
+            {row('detour', outbounds)}
+            <TagOptions field endpoints={endpoints} value={props.value.detour as OutboundReference ?? ''}
+              onChange={value => props.onChange(changeOption(props.value, 'detour', value))} />
+          </div>
+          <div>{row('bind_interface')}</div>
+        </FieldPair>
         <FieldPair>{row('domain_resolver', resolvers)}{row('connect_timeout')}</FieldPair>
         <FieldPair>{row('inet4_bind_address')}{row('inet6_bind_address')}</FieldPair>
         <FieldPair>{row('routing_mark', 'number')}{row('netns')}</FieldPair>
@@ -100,10 +112,10 @@ export function DialFields({ outbounds, resolvers, ...props }: FieldsProps & Dia
   )
 }
 
-export function DialFieldsRow({ outbounds, resolvers, ...props }: RowProps & DialChoices) {
+export function DialFieldsRow({ outbounds, resolvers, endpoints, label = '拨号字段', ...props }: RowProps & DialChoices & { label?: string }) {
   return (
-    <FieldsDialogRow {...props} label="拨号字段" validate={dialErrors}>
-      {(fields) => <DialFields {...fields} outbounds={outbounds} resolvers={resolvers} />}
+    <FieldsDialogRow {...props} label={label} validate={dialErrors}>
+      {(fields) => <DialFields {...fields} outbounds={outbounds} resolvers={resolvers} endpoints={endpoints} />}
     </FieldsDialogRow>
   )
 }

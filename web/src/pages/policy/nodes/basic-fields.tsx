@@ -29,7 +29,8 @@ const widths: Record<string, string> = {
   insecure_concurrency: longWidth,
   naive_stream_receive_window: longWidth,
   quic_congestion_control: longWidth,
-  quic_session_receive_window: longWidth,
+  naive_connection_receive_window: longWidth,
+  naive_rotation: longWidth,
 }
 const messages: Record<string, string> = {
   server: '请填写服务器地址',
@@ -45,7 +46,7 @@ const messages: Record<string, string> = {
   min_idle_session: '请填写非负整数',
   insecure_concurrency: '请填写非负整数',
   naive_stream_receive_window: '请填写字节数或带单位的大小，如 6 MB',
-  quic_session_receive_window: '请填写字节数或带单位的大小，如 15 MB',
+  naive_connection_receive_window: '请填写字节数或带单位的大小，如 15 MB',
   quic_congestion_control: '请选择拥塞控制算法',
   extra_headers: '请使用 Name: value 格式',
   socks_version: '请选择版本 4、4a 或 5',
@@ -179,6 +180,8 @@ export function BasicFields(props: NodeFieldProps) {
             <>
               {option('insecure_concurrency')}
               {option('naive_stream_receive_window')}
+              {option('naive_connection_receive_window')}
+              {option('naive_rotation')}
             </>
           )}
           {vmess && option('packet_encoding', vmessEncoding)}
@@ -219,7 +222,6 @@ export function BasicFields(props: NodeFieldProps) {
             <FieldSection title="QUIC">
               {option('quic')}
               {option('quic_congestion_control')}
-              {option('quic_session_receive_window')}
             </FieldSection>
           </>
         )}

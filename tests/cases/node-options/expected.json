@@ -351,7 +351,8 @@
       },
       "quic": true,
       "quic_congestion_control": "bbr2",
-      "quic_session_receive_window": 15728640,
+      "connection_receive_window": 15728640,
+      "connection_rotation_interval": "30m",
       "tls": {
         "enabled": true,
         "server_name": "naive.example.com",
@@ -548,6 +549,7 @@
     {
       "type": "http",
       "tag": "HTTP3 proxy",
+      "connection_rotation_interval": "10m",
       "server": "192.0.2.22",
       "server_port": 443,
       "version": 3,
@@ -640,6 +642,7 @@
       "initial_packet_size": 1252,
       "disable_path_mtu_discovery": true,
       "idle_timeout": "30s",
+      "connection_rotation_interval": "15m",
       "stream_receive_window": 6291456,
       "max_concurrent_streams": 100,
       "tls": {

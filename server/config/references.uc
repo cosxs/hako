@@ -1,6 +1,18 @@
 'use strict';
 import { array, GROUPS } from './native.uc';
 
+/** @param {string|object} value */
+export function reference_tag(value) {
+  return type(value) == 'object' ? value.tag : value;
+};
+
+// The same endpoint can appear in a group more than once, with different
+// parameters. Key order in a JSON object must not affect membership.
+/** @param {string|object} value */
+export function reference_key(value) {
+  return sprintf('%J', [ reference_tag(value), value?.peer, value?.exit_node ]);
+};
+
 // Resolve each namespace independently, against the final result of the batch.
 // Only known references are rewritten. Transport headers and user maps are data.
 /**
@@ -11,14 +23,32 @@ import { array, GROUPS } from './native.uc';
  */
 export function update_references(previous, source, local, visit) {
   const changes = { inbound: {}, outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
-  const current = {};
-  for (let item in [ ...source, ...local ])
+  const current = {}, endpoints = {}, peers = {};
+  for (let item in [ ...source, ...local ]) {
     if (changes[item.kind]) current[item.kind + '/' + item.id] = item.value.tag;
+    if (item.kind == 'endpoint') endpoints[item.id] = item.value;
+  }
   let changed = false;
   for (let item in previous) {
     const tag = item.value.tag;
     if (!tag || !changes[item.kind]) continue;
     const next = current[item.kind + '/' + item.id];
+    // A peer's public key stays stable when its optional label changes.
+    if (item.kind == 'endpoint' && item.value.type == 'wireguard' && endpoints[item.id]) {
+      const byKey = {}, labels = {};
+      for (let peer in endpoints[item.id].peers ?? []) {
+        byKey[peer.public_key] = peer;
+        if (peer.tag) labels[peer.tag] = true;
+      }
+      for (let peer in item.value.peers ?? []) {
+        if (!peer.tag) continue;
+        const same = byKey[peer.public_key];
+        if (same?.tag === peer.tag || (!same && labels[peer.tag])) continue;
+        peers[tag] ??= {};
+        peers[tag][peer.tag] = same?.tag ?? null;
+        changed = true;
+      }
+    }
     if (next === tag) continue;
     changes[item.kind][tag] = next ?? null;
     // Endpoints share the outbound namespace, but ordinary outbounds never
@@ -34,6 +64,16 @@ export function update_references(previous, source, local, visit) {
    * @param {string|number|boolean|object|array|null} value
    */
   function ref(kind, value) {
+    if (kind == 'outbound' && type(value) == 'object') {
+      const name = value.tag;
+      if (type(name) != 'string' || !length(name)) die('出站引用缺少标签');
+      const next = { ...value, tag: ref(kind, name) };
+      if (value.peer && peers[name] && value.peer in peers[name]) {
+        next.peer = peers[name][value.peer];
+        if (!next.peer) die('仍有配置引用对等方 ' + value.peer + '，请先修改引用');
+      }
+      return next;
+    }
     if (visit && type(value) == 'string' && length(value)) visit(owner, field, kind, value);
     const table = changes[kind];
     if (type(value) != 'string' || !(value in table)) return value;
@@ -48,7 +88,7 @@ export function update_references(previous, source, local, visit) {
   function rewrite(obj, key, kind) {
     field = key;
     const v = obj?.[key];
-    if (type(v) == 'string') obj[key] = ref(kind, v);
+    if (type(v) == 'string' || (kind == 'outbound' && type(v) == 'object')) obj[key] = ref(kind, v);
     else if (type(v) == 'array') obj[key] = map(v, (s) => ref(kind, s));
   }
   /**
@@ -108,8 +148,9 @@ export function update_references(previous, source, local, visit) {
         if (!(key in [ 'headers', 'extra_headers', 'users', 'rule_set' ]) && type(v) in [ 'object', 'array' ]) dial(v);
     }
   }
-  /** @param {string} tag */
-  function removed(tag) {
+  /** @param {string|object} value */
+  function removed(value) {
+    const tag = reference_tag(value);
     return tag in changes.outbound && changes.outbound[tag] == null;
   }
   /**
@@ -118,9 +159,14 @@ export function update_references(previous, source, local, visit) {
    */
   function members(obj, key) {
     if (obj[key] == null) return;
+    field = key;
+    const kind = key == 'include_other_group' ? 'group' : 'outbound';
+    if (visit) {
+      for (let value in array(obj[key])) visit(owner, key, kind, reference_tag(value));
+      return;
+    }
     const tags = array(obj[key]);
-    if (visit) for (let name in tags) visit(owner, key, key == 'include_other_group' ? 'group' : 'outbound', name);
-    if (!length(filter(tags, (tag) => tag in changes.outbound))) return;
+    if (!length(filter(tags, (v) => reference_tag(v) in changes.outbound || peers[reference_tag(v)]))) return;
     obj[key] = map(filter(tags, (s) => !removed(s)), (s) => ref('outbound', s));
   }
   for (let item in [ ...source, ...local ]) {

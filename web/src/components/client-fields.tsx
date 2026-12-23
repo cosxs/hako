@@ -6,10 +6,11 @@ import { isObject } from '@/lib/client-fields'
 
 const COLUMNS = 'grid items-start gap-5 @min-[44rem]:grid-cols-2'
 
-export function Http2Fields(props: ClientFieldsProps) {
+export function Http2Fields(props: ClientFieldsProps & { rotation?: boolean }) {
   const row = useClientRows(props)
   return (
     <FieldSection title="HTTP/2" action={<SingBoxDocs page="shared/http2" />}>
+      {props.rotation !== false && row('connection_rotation_interval')}
       {row('idle_timeout')}
       {row('keep_alive_period')}
       {row('stream_receive_window')}
@@ -29,7 +30,7 @@ export function QuicSection(props: ClientFieldsProps) {
   )
 }
 
-export function QuicFields(props: ClientFieldsProps) {
+export function QuicFields(props: ClientFieldsProps & { rotation?: boolean }) {
   return (
     <div className={COLUMNS}>
       <QuicSection {...props} />

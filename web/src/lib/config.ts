@@ -35,7 +35,7 @@ export type Source = NativeSnapshot<Item> & {
   desired_generation: number
   tailscale_base: string
   inbound_tags: string[]
-  subscription_endpoints: { tag: string; type: string; source: string }[]
+  subscription_endpoints: { tag: string; type: string; source: string; peers?: string[] }[]
 }
 
 type ExtraEdit = Partial<Omit<Extra, 'builtin' | 'last_update'>>

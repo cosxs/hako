@@ -7,7 +7,7 @@ const boolean_keys = [
   'tcp_multi_path', 'bind_address_no_port', 'udp_fragment'
 ];
 const string_keys = [
-  'server', 'detour', 'bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'netns'
+  'server', 'bind_interface', 'inet4_bind_address', 'inet6_bind_address', 'netns'
 ];
 const duration_keys = ['tcp_keep_alive', 'tcp_keep_alive_interval', 'connect_timeout', 'interval'];
 const duration = /^(0|([0-9]+([.][0-9]*)?|[.][0-9]+)(ns|us|µs|μs|ms|s|m|h|d)(([0-9]+([.][0-9]*)?|[.][0-9]+)(ns|us|µs|μs|ms|s|m|h|d))*)$/;
@@ -46,6 +46,7 @@ export function validate_ntp(ntp) {
     if (key == 'server_port') check(type(value) == 'int' && value > 0 && value <= 65535, key);
     if (key == 'routing_mark') check(uint32(value) ||
       (text(value, /^(0x[0-9a-fA-F]{1,8}|[0-9]{1,10})$/) && uint32(+value)), key);
+    if (key == 'detour') check(type(value) == 'object' ? text(value.tag) : text(value), key);
     if (key == 'domain_resolver') {
       if (text(value)) continue;
       check(type(value) == 'object' && text(value.server), key);

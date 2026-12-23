@@ -1,15 +1,17 @@
+import type { OutboundReference } from '@/sing-box/shared/dial'
 import type { ClientOptions, OptionErrors } from '@/lib/client-fields'
 import { resolverErrors } from '@/lib/dial'
 import { list, type Item } from '@/lib/config'
 import { duration } from '@/lib/duration'
 
-export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
+export const PROTOCOLS = ['http', 'tls', 'quic', 'stun', 'wireguard', 'tailscale-disco', 'dns', 'bittorrent', 'dtls', 'ssh', 'rdp', 'ntp']
 export const ROUTE_ACTIONS = ['route', 'bypass', 'reject', 'hijack-dns', 'route-options', 'sniff', 'resolve'] as const
 export const DEFAULT_NETWORK_STRATEGY = 'default'
 export type RouteAction = typeof ROUTE_ACTIONS[number]
 export type RouteActionValues = ClientOptions & {
   action: RouteAction
-  outbound?: string
+  outbound?: OutboundReference
+  route_only?: boolean
   method?: string
   sniffer?: string[]
   server?: string
@@ -27,7 +29,7 @@ const fields: Record<RouteAction, string[]> = {
   'hijack-dns': [],
   'route-options': routeOptions,
   sniff: ['sniffer', 'timeout'],
-  resolve: ['server', 'strategy', 'timeout', 'disable_cache', 'disable_optimistic_cache', 'rewrite_ttl', 'client_subnet'],
+  resolve: ['server', 'route_only', 'strategy', 'timeout', 'disable_cache', 'disable_optimistic_cache', 'rewrite_ttl', 'client_subnet'],
 }
 export const ACTION_FIELDS = new Set(Object.values(fields).flat())
 
@@ -35,7 +37,7 @@ export function routeAction(section: Item<'route_rule'> | null): RouteAction {
   return String(section?.value.action || 'route') as RouteAction
 }
 
-export function routeActionValues(section: Item<'route_rule'> | null, outbound: string): RouteActionValues {
+export function routeActionValues(section: Item<'route_rule'> | null, outbound: OutboundReference): RouteActionValues {
   const action = routeAction(section)
   const result: RouteActionValues = { action }
   if (action === 'route' || action === 'bypass') result.outbound = outbound

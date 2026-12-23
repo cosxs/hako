@@ -1482,7 +1482,7 @@ test('Tailscale instances have stable separate state directories and no implicit
   assert.equal(v.relay_server_port, '0')
   assert.equal(v.udp_timeout, '150')
   assert.ok(tailscale.tailscaleErrors(active, null, { ...v, tag: 'different' }).general.state_directory)
-  assert.deepEqual(tailscale.tailscaleErrors(active, s, v), { general: {}, routes: {}, network: {}, services: {}, dial: {} })
+  assert.deepEqual(tailscale.tailscaleErrors(active, s, v), { general: {}, routes: {}, network: {}, derp: {}, services: {}, dial: {} })
   v.tag = 'New LAN'
   v.ssh_server = false
   const [op] = await submitted(() => writeTailscale(active, s.id, s, v))
@@ -1504,7 +1504,7 @@ test('Tailscale full form keeps network lists, seconds, SSH controls and native 
     system_interface_name: 'ts-test', system_interface_mtu: '1280', udp_timeout: '50', ssh_server: true,
     disable_pty: true, disable_sftp: true, disable_forwarding: true, taildrop_directory: '/mnt/files',
     dial: { bind_interface: 'eth0', domain_resolver: 'System' } }
-  assert.deepEqual(tailscale.tailscaleErrors(p, null, v), { general: {}, routes: {}, network: {}, services: {}, dial: {} })
+  assert.deepEqual(tailscale.tailscaleErrors(p, null, v), { general: {}, routes: {}, network: {}, derp: {}, services: {}, dial: {} })
   const [{ value }] = await submitted(() => writeTailscale(p, 'ts', null, v))
   assert.deepEqual(value.ssh_server, { enabled: true, disable_pty: true, disable_sftp: true, disable_forwarding: true })
   assert.deepEqual(value.advertise_tags, ['tag:gateway'])
@@ -1626,4 +1626,78 @@ test('Tailscale authentication distinguishes timeout, confirmed challenge and co
   assert.equal(await requestAuth('test', 'ts', 'reauthenticate'), 'pending')
   assert.equal(await requestAuth('test', 'ts', 'reauthenticate'), 'done')
   await assert.rejects(requestAuth('test', 'ts', 'logout'))
+})
+
+test('beta.4: connection rotation applies only to HTTP transports, Naive uses the native connection window', async () => {
+  for (const version of ['1', '2', '3']) {
+    const draft = clients.httpClientValues(null)
+    draft.version = version
+    draft.transport.connection_rotation_interval = '12m'
+    const [op] = await submitted(() => clients.saveHttpClient(source(), null, draft))
+    assert.equal(op.value.connection_rotation_interval, version === '1' ? undefined : '12m')
+  }
+  const http = nodes.nodeValues(null, 'http')
+  Object.assign(http, { connection_rotation_interval: '3m', version: '2' })
+  assert.equal(nodes.nodeOptions(http).connection_rotation_interval, '3m')
+  http.version = '1'
+  assert.equal(nodes.nodeOptions(http).connection_rotation_interval, undefined)
+  for (const type of ['tuic', 'hysteria2'])
+    assert.equal(nodes.nodeOptions({ ...nodes.nodeValues(null, type), connection_rotation_interval: '1m' }).connection_rotation_interval, undefined)
+  const old = item('outbound', 'naive', { tag: 'N', type: 'naive', server: 'example.com', server_port: 443,
+    quic: true, quic_session_receive_window: 10000 })
+  const draft = nodes.nodeValues(old)
+  assert.equal(draft.connection_receive_window, '10000')
+  const [op] = await submitted(() => nodes.saveNode(source(old), old, false, draft))
+  assert.equal(op.value.connection_receive_window, 10000)
+  assert.deepEqual(op.unset, ['quic_session_receive_window'])
+})
+
+test('beta.4: route_only belongs to resolve and both new sniffer values are selectable', () => {
+  const action = { action: 'resolve', route_only: true, server: 'local' }
+  assert.deepEqual(actions.routeActionOptions(action), action)
+  assert.equal(actions.changeRouteAction(action, 'route', 'DIRECT').route_only, undefined)
+  assert.deepEqual(actions.routeActionErrors({ action: 'sniff', sniffer: ['wireguard', 'tailscale-disco'] }), {})
+  for (const protocol of ['wireguard', 'tailscale-disco']) assert.ok(conditions.CONDITIONS.protocol.choices.includes(protocol))
+})
+
+test('beta.5: route, selector, dial and Clash references keep parameters and identify their owner', async () => {
+  const west = { tag: 'Office', peer: 'West' }
+  const east = { tag: 'Office', peer: 'East' }
+  const endpoint = item('endpoint', 'office', { ...wgEndpoint, peers: [{ tag: 'West', public_key: wgPeer.public_key }] })
+  const group = item('outbound', 'select', { type: 'selector', tag: 'WG', outbounds: [east, west], default: west })
+  const rule = item('route_rule', 'r', { outbound: west, domain: 'test.org' })
+  const profile = source(endpoint, group, item('route', 'route', { final: west }), rule,
+    item('clash_api', 'clash_api', { external_ui_download_detour: west }), item('ntp', 'ntp', { detour: west }))
+  assert.deepEqual(routing.routeValues(profile).final, west)
+  assert.deepEqual(rules.ruleValues(profile, rule).action.outbound, west)
+  assert.equal(rules.routeActionTarget(rule), 'Office · West')
+  assert.deepEqual(experimental.experimentalValues(profile).uiDetour, west)
+  assert.deepEqual(ntpConfig.ntpValues(profile).dial.detour, west)
+  const usage = outboundUsers(profile, endpoint)
+  assert.equal(usage.blockers.length, 4)
+  assert.deepEqual(usage.groups, [group])
+  const v = groups.groupFields(group, 'WG')
+  assert.deepEqual(v.outbounds, [east, west])
+  assert.deepEqual(Object.values(groups.defaultChoices(v.outbounds)), ['第一个成员', 'Office · East', 'Office · West'])
+  const [op] = await submitted(() => groups.saveGroup(profile, group, false, { ...v, default: east }))
+  assert.deepEqual(op.value, { default: east })
+  assert.ok(groups.groupErrors({ ...v, outbounds: [east, east] }, []).outbounds)
+})
+
+test('beta.5: WireGuard tag and Tailscale DERP fields are native, optional and independently editable', async () => {
+  const peer = { public_key: wgPeer.public_key, tag: 'West' }
+  const editPeer = wireguard.peerValues(peer)
+  assert.deepEqual(wireguard.peerErrors(editPeer), {})
+  assert.deepEqual(JSON.parse(JSON.stringify(wireguard.savePeer(null, editPeer))), peer)
+  assert.ok(wireguard.peerErrors(editPeer, [peer]).tag)
+  const relay = { server: 'relay.test', tls: { server_name: 'name.test', future: true } }
+  const section = item('endpoint', 'mesh', { type: 'tailscale', tag: 'Mesh', derp_servers: relay,
+    derp_dialer: { detour: { tag: 'Office', peer: 'West' }, future: true }, wireguard_dialer: { bind_interface: 'wan' } })
+  const profile = source(section)
+  const v = tailscale.tailscaleValues(profile, 'mesh', section)
+  assert.deepEqual(v.derp_servers, [relay])
+  assert.deepEqual(tailscale.tailscaleErrors(profile, section, v).derp, {})
+  assert.ok(tailscale.tailscaleErrors(profile, section, { ...v, derp_region: '9' }).derp.derp_region)
+  const [op] = await submitted(() => writeTailscale(profile, 'mesh', section, { ...v, disable_control_derp_servers: true }))
+  assert.deepEqual(op.value, { disable_control_derp_servers: true })
 })

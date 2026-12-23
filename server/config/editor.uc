@@ -422,11 +422,18 @@ function check_wireguard(v) {
   key(v.private_key, 'private_key');
   port(v.listen_port, 'listen_port');
   if (type(v.peers) != 'array' || !length(v.peers)) die('请至少添加一个对等方');
+  const legacy = length(filter(v.peers, peer => peer?.allowed_ips != null));
+  const tags = {};
   for (let peer in v.peers) {
     if (type(peer) != 'object') die('对等方格式错误');
     key(peer.public_key, 'public_key');
     if (peer.pre_shared_key) key(peer.pre_shared_key, 'pre_shared_key');
-    prefixes(peer.allowed_ips, 'allowed_ips');
+    if (legacy) prefixes(peer.allowed_ips, 'allowed_ips');
+    if ('tag' in peer) {
+      if (legacy) die('对等方 tag 不能与 allowed_ips 混用');
+      if (!valid_tag(peer.tag) || peer.tag in tags) die('对等方标签无效或重复');
+      tags[peer.tag] = true;
+    }
     port(peer.port, 'port');
     port(peer.persistent_keepalive_interval, 'persistent_keepalive_interval');
     const r = peer.reserved;

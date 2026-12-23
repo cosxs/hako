@@ -1,3 +1,4 @@
+import type { OutboundReference } from '@/sing-box/shared/dial'
 import { isObject, type ClientOptions } from '@/lib/client-fields'
 import { first, list, singletonEdit } from '@/lib/config'
 import { applyEdits } from '@/api/config'
@@ -25,7 +26,7 @@ export function routeAdvancedErrors(values: RouteAdvancedValues) {
 }
 
 export type RouteValues = RouteAdvancedValues & {
-  final: string
+  final: OutboundReference
   httpClient: string
   domainResolver: string
   resolverFields: ClientOptions

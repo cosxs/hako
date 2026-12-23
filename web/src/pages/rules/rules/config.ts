@@ -1,3 +1,4 @@
+import { referenceLabel, referenceTag } from '@/lib/outbound-reference'
 import { dnsMapError } from '@/lib/address-conditions'
 import type { ClientOptions } from '@/lib/client-fields'
 import { conditionKeys, ruleSets, type ConditionOptions } from '@/lib/conditions'
@@ -22,7 +23,7 @@ function requireEditableRule(item: RouteItem) {
 
 export function routeActionTarget(item: RouteItem) {
   const action = routeAction(item)
-  if (action === 'route' || action === 'bypass') return item.value.outbound ?? ''
+  if (action === 'route' || action === 'bypass') return referenceLabel(item.value.outbound ?? '')
   return action === 'resolve' ? item.value.server || '按 DNS 规则' : ''
 }
 
@@ -126,7 +127,7 @@ export function routeDefaultsProblem(profile: Profile, defaults: RouteDefaults) 
   const active = (kind: 'outbound' | 'rule_set' | 'dns_server', tag: string) =>
     itemsOf(profile, kind).some(item => item.extra.enabled && label(item) === tag)
   for (const { value } of defaults.rules) {
-    if (value.outbound && !active('outbound', value.outbound)) return `出站 ${value.outbound} 不存在或已停用`
+    if (value.outbound && !active('outbound', referenceTag(value.outbound))) return `出站 ${referenceLabel(value.outbound)} 不存在或已停用`
     if (value.server && !active('dns_server', value.server)) return `DNS 服务器 ${value.server} 不存在或已停用`
     for (const tag of list(value.rule_set)) if (!active('rule_set', tag)) return `规则集 ${tag} 不存在或已停用`
   }

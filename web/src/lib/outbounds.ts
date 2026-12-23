@@ -1,4 +1,4 @@
-import { list } from '@/lib/config'
+import { isObject } from '@/lib/client-fields'
 import type { GroupState } from '@/lib/groups'
 import { isGroup, label, type Destination, type OutboundItem } from '@/lib/policy'
 import type { Profile } from '@/lib/profile'
@@ -11,7 +11,7 @@ export function findOutbound(profile: Profile, ref: string) {
 }
 
 function refers(value: unknown, section: Destination) {
-  return list(value).includes(label(section))
+  return (Array.isArray(value) ? value : [value]).some(v => (isObject(v) ? v.tag : v) === label(section))
 }
 
 // the groups that contain a group, directly or through others, as the
@@ -60,7 +60,7 @@ export function outboundUsers(profile: Profile, section: Destination) {
       blockers.push('Tailscale DNS 服务器：' + label(other))
     if (kind === 'route' && refers(value.final, section)) blockers.push('路由：默认出站')
     if (kind === 'clash_api' && refers(value.external_ui_download_detour, section)) blockers.push('Clash API：经由它下载面板')
-    if (names[kind] && refers(value.detour, section)) {
+    if (names[kind] && [value, value.derp_dialer, value.wireguard_dialer].some(dial => isObject(dial) && refers(dial.detour, section))) {
       const owner = kind === 'ntp' ? 'NTP' : names[kind] + ' ' + label(other)
       blockers.push(owner + ' 的拨号字段引用了这个出站')
     }

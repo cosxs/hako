@@ -1,4 +1,4 @@
-import type { DialOptions, Headers, Listable, Resolver } from '@/sing-box/shared/dial'
+import type { DialOptions, Headers, Listable, OutboundReference, Resolver } from '@/sing-box/shared/dial'
 import type { ListenOptions } from '@/sing-box/shared/listen'
 import type { UdpNatOptions } from '@/sing-box/shared/udp-nat'
 
@@ -11,7 +11,8 @@ export type Rule = NativeObject & {
   rules?: Rule[]
   invert?: boolean
   action?: string
-  outbound?: string
+  route_only?: boolean
+  outbound?: OutboundReference
   server?: string
   rule_set?: Listable<string>
 }
@@ -26,23 +27,34 @@ export type Outbound = NativeObject & DialOptions & {
   realm?: NativeObject
   multiplex?: NativeObject
   udp_over_tcp?: boolean | NativeObject
-  outbounds?: string[]
-  default?: string
+  outbounds?: OutboundReference[]
+  default?: OutboundReference
   interval?: string
   idle_timeout?: string
   interrupt_exist_connections?: boolean
+  connection_rotation_interval?: string
+  stream_receive_window?: string | number
+  connection_receive_window?: string | number
   headers?: Headers
 }
 
 export type WireGuardPeer = NativeObject & {
   address?: string
   port?: number
+  tag?: string
   public_key: string
   pre_shared_key?: string
-  allowed_ips: string[]
+  allowed_ips?: Listable<string>
   persistent_keepalive_interval?: number
   reserved?: string | number[]
 }
+
+export type DerpServer = string | (NativeObject & {
+  server: string
+  server_port?: number
+  stun_port?: number
+  tls?: NativeObject
+})
 
 export type Endpoint = NativeObject & DialOptions & UdpNatOptions & {
   type: string
@@ -64,7 +76,12 @@ export type Endpoint = NativeObject & DialOptions & UdpNatOptions & {
   accept_routes?: boolean
   exit_node?: string
   exit_node_allow_lan_access?: boolean
-  advertise_routes?: string[]
+  advertise_routes?: Listable<string>
+  derp_region?: number
+  derp_servers?: Listable<DerpServer>
+  disable_control_derp_servers?: boolean
+  derp_dialer?: DialOptions
+  wireguard_dialer?: DialOptions
   advertise_exit_node?: boolean
   advertise_tags?: Listable<string>
   relay_server_port?: number
@@ -99,7 +116,7 @@ export type ConfigValues = {
   }
   clash_api: NativeObject & {
     external_controller?: string; secret?: string; default_mode?: string; external_ui?: string
-    external_ui_download_url?: string; external_ui_download_detour?: string
+    external_ui_download_url?: string; external_ui_download_detour?: OutboundReference
     access_control_allow_origin?: Listable<string>; access_control_allow_private_network?: boolean
   }
   service: NativeObject & ListenOptions & {
@@ -108,6 +125,7 @@ export type ConfigValues = {
   }
   http_client: NativeObject & DialOptions & {
     tag?: string; version?: number; disable_version_fallback?: boolean; headers?: Headers; tls?: NativeObject
+    connection_rotation_interval?: string
   }
   dns: NativeObject & {
     final?: string; strategy?: string; optimistic?: boolean | NativeObject; timeout?: string
@@ -122,7 +140,7 @@ export type ConfigValues = {
   endpoint: Endpoint
   route: NativeObject & {
     auto_detect_interface?: boolean; default_interface?: string; default_mark?: number | string
-    final?: string; find_process?: boolean; find_neighbor?: boolean; dhcp_lease_files?: Listable<string>
+    final?: OutboundReference; find_process?: boolean; find_neighbor?: boolean; dhcp_lease_files?: Listable<string>
     default_http_client?: string; default_domain_resolver?: Resolver
   }
   rule_set: RuleSet

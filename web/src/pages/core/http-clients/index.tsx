@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { useSave } from '@/hooks/use-save'
 
+import type { OutboundReference } from '@/sing-box/shared/dial'
+import { referenceLabel } from '@/lib/outbound-reference'
+import { useSave } from '@/hooks/use-save'
 import { DeleteSectionDialog, SectionTable } from '@/components/tables/section-table'
 import { deleteItem, itemsOf, type Item } from '@/lib/config'
 import { applyEdits } from '@/api/config'
@@ -31,7 +33,7 @@ export function HttpClientsTab({ profile }: { profile: Profile }) {
         cells={(section) => {
           const values = httpClientValues(section)
           const version = HTTP_VERSIONS[values.version as keyof typeof HTTP_VERSIONS] ?? values.version
-          return [label(section), version, String(values.dial?.detour || '—')]
+          return [label(section), version, referenceLabel(values.dial.detour as OutboundReference || '—')]
         }}
         busy={remove.isPending}
         onOpen={(section) => setOpened({ section })}

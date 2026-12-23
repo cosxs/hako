@@ -202,7 +202,7 @@ export function snapshot(db, data, name, current) {
   const subscription_endpoints = [];
   for (let id, list in report.nodes)
     for (let node in list)
-      if (node.endpoint) push(subscription_endpoints, { source: id, tag: node.tag, type: node.endpoint });
+      if (node.endpoint) push(subscription_endpoints, { source: id, tag: node.tag, type: node.endpoint, ...(node.peers ? { peers: node.peers } : {}) });
   return {
     name, revision: current.revision, desired_generation: current.desired_generation, items, inbounds,
     title: db.get('hako', 'profile_' + name, 'title'), settings: settings(db), groups: report,

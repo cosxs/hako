@@ -5,8 +5,9 @@ import type { SocketOptions } from '@/sing-box/shared/socket'
 export type Listable<T> = T | T[]
 export type Headers = Record<string, Listable<string>>
 export type Resolver = string | ({ server: string } & Record<string, unknown>)
+export type OutboundReference = string | { tag: string; peer?: string; exit_node?: string }
 export type DialOptions = SocketOptions & {
-  detour?: string
+  detour?: OutboundReference
   domain_resolver?: Resolver
   inet4_bind_address?: string
   inet6_bind_address?: string

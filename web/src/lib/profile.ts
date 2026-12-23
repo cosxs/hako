@@ -1,3 +1,4 @@
+import { referenceTag } from '@/lib/outbound-reference'
 import { first, itemsOf, text, type Source } from '@/lib/config'
 import type { Destination, EndpointItem, EndpointReference, OutboundItem } from '@/lib/policy'
 
@@ -15,8 +16,8 @@ export function profileFrom(source: Source): Profile {
   // Only local items are editable. Subscriptions supply tag-only choices
   // for other forms, with no credentials or writable native item IDs.
   const endpointRefs: EndpointReference[] = [...endpoints]
-  for (const { tag, type, source: subscriptionId } of source.subscription_endpoints ?? []) {
-    endpointRefs.push({ kind: 'endpoint', id: '@subscription/' + tag, subscriptionId,
+  for (const { tag, type, source: subscriptionId, peers } of source.subscription_endpoints ?? []) {
+    endpointRefs.push({ kind: 'endpoint', id: '@subscription/' + tag, subscriptionId, peerTags: peers,
       value: { type, tag }, extra: { enabled: true } })
   }
   const global = itemsOf(source, 'route_rule').find(item => text(item.value.clash_mode).toLowerCase() === 'global')
@@ -24,6 +25,6 @@ export function profileFrom(source: Source): Profile {
   return {
     ...source, mode, outbounds, endpoints, endpointRefs,
     destinations: [...outbounds, ...endpointRefs],
-    globalGroup: global?.value.outbound ? outbounds.find(item => item.value.tag === global.value.outbound)?.id ?? null : null,
+    globalGroup: global?.value.outbound ? outbounds.find(item => item.value.tag === referenceTag(global.value.outbound ?? ''))?.id ?? null : null,
   }
 }

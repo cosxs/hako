@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { referenceKey, referenceLabel } from '@/lib/outbound-reference'
 import { FieldSection, OptionField, SingBoxDocs } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -49,10 +50,14 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
   const containers = groupContainers(profile, editing?.id ?? null)
   const available = others.filter((other) => activeOutbound(other, state) && other.id !== 'global' && other.value.type !== 'shadowtls' && !containers.has(other.id))
   const { members, subscription } = value
-  const defaults = defaultChoices(preview.data?.choices ?? value.outbounds)
-  const inputs = { ...value, ...members, ...subscription }
+  const choices = preview.data?.choices ?? value.outbounds
+  const defaults: Record<string, string> = defaultChoices(choices)
+  const inputs = { ...value, ...members, ...subscription, default: referenceKey(value.default) }
   // Retain the stored selection for resume without offering a paused node.
-  if (!subscription.enabled && subscription.policy_path && !Object.hasOwn(defaults, value.default)) inputs.default = ''
+  if (!Object.hasOwn(defaults, inputs.default)) {
+    if (!subscription.enabled && subscription.policy_path) inputs.default = ''
+    else defaults[inputs.default] = referenceLabel(value.default)
+  }
   const saved = editing?.extra.subscription
   const savedSource = saved && subscription.policy_path.trim() === saved.policy_path &&
     subscription.user_agent.trim() === saved.user_agent
@@ -81,6 +86,7 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
   }
   function change(name: GroupFieldKey, next: string | boolean | string[]) {
     setValue(current => {
+      if (name === 'default') return { ...current, default: choices.find(ref => referenceKey(ref) === next) ?? '' }
       if (name === 'external_policy_name_prefix') return prefixChange(current, String(next), nodes)
       if (name in current.subscription) return { ...current, subscription: { ...current.subscription, [name]: next } }
       if (name in current.members) return { ...current, members: { ...current.members, [name]: next } }
@@ -89,7 +95,7 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
     if (mutation.isError) mutation.reset()
   }
 
-  const option = (name: GroupFieldKey, choices?: Record<string, string>) => (
+  const option = (name: Exclude<GroupFieldKey, 'outbounds'>, choices?: Record<string, string>) => (
     <OptionField key={name} id={`group-${name}`} label={name} value={inputs[name]} choices={choices}
       width={widths[name] ?? fieldWidth}
       unit={units[name]} inputType={units[name] ? 'number' : undefined}
@@ -140,9 +146,15 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
               </div>
               <FieldSection title="成员">
                 <MemberList profile={profile} name="outbounds" items={value.outbounds} available={available}
-                  error={errors.outbounds} onChange={(items) => change('outbounds', items)} />
+                  error={errors.outbounds} onChange={(outbounds, index) => {
+                    const selected = referenceKey(value.default)
+                    let member = value.default
+                    if (index != null && referenceKey(value.outbounds[index]) === selected) member = outbounds[index]
+                    else if (value.outbounds.some(v => referenceKey(v) === selected) && !outbounds.some(v => referenceKey(v) === selected)) member = ''
+                    setValue({ ...value, outbounds, default: member })
+                  }} />
                 <MemberList profile={profile} name="include_other_group" items={members.include_other_group} available={available.filter(isGroup)}
-                  onChange={(items) => change('include_other_group', items)} />
+                  onChange={(items) => change('include_other_group', items.map(referenceKey))} />
                 {option('include_all_proxies')}
                 {option('policy_regex_filter')}
               </FieldSection>

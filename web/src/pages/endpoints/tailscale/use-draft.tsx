@@ -17,7 +17,7 @@ export function useTailscaleDraft({ profile, id, section, subscribed }: Endpoint
     validate: () => tailscaleErrors(profile, section, value, subscribed),
     options: () => ({ before: tailscaleOptions(initial, section), next: tailscaleOptions(value, section) }),
     fields: (tab, errors, typeField) => (
-      <TailscaleFields typeField={typeField} value={value} tab={tab as TailscaleTab} errors={errors} onChange={setValue} />
+      <TailscaleFields profile={profile} section={section} typeField={typeField} value={value} tab={tab as TailscaleTab} errors={errors} onChange={setValue} />
     ),
   }
 }

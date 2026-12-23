@@ -1,5 +1,6 @@
 // Expand configured members and downloaded nodes without touching the store.
 'use strict';
+import { reference_tag, reference_key } from './references.uc';
 import { array, GROUPS } from './native.uc';
 
 /**
@@ -107,12 +108,13 @@ export function expand_groups(profileItems, items, options) {
 
     if (!activeSource) continue;
     for (let n in nodes) {
-      if (n.node.detour == null)
-        continue;
-      if (named[n.node.detour])
-        n.node.detour = named[n.node.detour];
-      else
-        delete n.node.detour;
+      for (let dial in [n.node, n.node.derp_dialer, n.node.wireguard_dialer]) {
+        const ref = dial?.detour;
+        if (ref == null) continue;
+        const target = named[reference_tag(ref)];
+        if (target) dial.detour = type(ref) == 'object' ? { ...ref, tag: target } : target;
+        else delete dial.detour;
+      }
     }
     sourceNodes[id] = nodes;
     hasMembers[id] = length(filter(nodes, (n) => n.type != 'shadowtls')) > 0;
@@ -161,7 +163,7 @@ export function expand_groups(profileItems, items, options) {
   function group_refs(group) {
     const refs = [];
     for (let ref in [ ...array(group.value.outbounds), ...array(group.extra.members.include_other_group) ]) {
-      const member = find(groups, ref);
+      const member = find(groups, reference_tag(ref));
       if (member)
         push(refs, member);
     }
@@ -221,17 +223,19 @@ export function expand_groups(profileItems, items, options) {
       }
     }
     /**
-     * @param {string} name
+     * @param {string|object} name
      * @param {boolean} [dynamic]
      * @param {string} [original]
      */
     function add(name, dynamic, original) {
-      if (seen[name] || (dynamic && pattern === false)) return;
+      const key = reference_key(name);
+      const destination = reference_tag(name);
+      if (seen[key] || (dynamic && pattern === false)) return;
       if (dynamic && type(pattern) == 'regexp') {
-        const label = original ?? external[name]?.original ?? name;
+        const label = original ?? external[destination]?.original ?? destination;
         if (type(label) != 'string' || !match(label, pattern)) return;
       }
-      seen[name] = true;
+      seen[key] = true;
       push(members, name);
     }
     /** @param {PolicyGroup} other */
@@ -242,14 +246,15 @@ export function expand_groups(profileItems, items, options) {
       return true;
     }
 
-    for (let ref in array(group.value.outbounds)) {
+    for (let value in array(group.value.outbounds)) {
+      const ref = reference_tag(value);
       if (ref in disabled) continue;
       const other = find(groups, ref);
       if (loop(other) || (other && paused(other) && !length(group_members(other))))
         continue;
       const name = resolve(ref);
       if (name)
-        add(name, false);
+        add(value, false);
       else
         group_issue(`${tag(group)} 引用了不可用的出站：${ref}`);
     }
@@ -298,8 +303,8 @@ export function expand_groups(profileItems, items, options) {
       if (!group) continue;
       node.outbounds = group_members(group);
       if (!length(node.outbounds) && paused(group)) continue;
-      if (node.default && !(node.default in node.outbounds)) {
-        if (!(node.default in disabled) && !paused(group)) group_issue(`${node.tag} 的默认出站不是当前成员`);
+      if (node.default && !(reference_key(node.default) in map(node.outbounds, reference_key))) {
+        if (!(reference_tag(node.default) in disabled) && !paused(group)) group_issue(`${node.tag} 的默认出站不是当前成员`);
         delete node.default;
       }
     }
@@ -321,7 +326,8 @@ export function expand_groups(profileItems, items, options) {
     const nodes = {};
     for (let id, entries in sourceNodes)
       nodes[id] = map(array(entries), (n) => n.endpoint
-        ? { tag: n.tag, name: n.original, endpoint: n.type } : n.type == 'shadowtls'
+        ? { tag: n.tag, name: n.original, endpoint: n.type,
+          ...(n.type == 'wireguard' ? { peers: map(filter(n.node.peers ?? [], p => p.tag), p => p.tag) } : {}) } : n.type == 'shadowtls'
         ? { tag: n.tag, name: n.original, hidden: true } : { tag: n.tag, name: n.original });
     report = { members: expanded, nodes, issues };
   }

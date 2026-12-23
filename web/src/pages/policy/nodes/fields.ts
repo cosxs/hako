@@ -1,4 +1,5 @@
 import { headerError } from '@/lib/client-fields'
+import { duration } from '@/lib/duration'
 import { text } from '@/lib/config'
 import { NODE_PROTOCOLS } from '@/lib/policy'
 import { QUIC_TLS_GROUPS } from '@/lib/tls'
@@ -141,7 +142,8 @@ export const NODE_FIELDS: NodeField[] = [
   ...V2RAY_FIELDS,
   field('quic', is('naive'), { kind: 'switch' }),
   field('quic_congestion_control', (v) => v.type === 'naive' && v.quic === true, { kind: 'select', choices: [['cubic', 'cubic'], ['bbr', 'bbr'], ['bbr2', 'bbr2'], ['reno', 'reno']], initial: 'cubic' }),
-  field('quic_session_receive_window', (v) => v.type === 'naive' && v.quic === true, { check: size }),
+  field('naive_connection_receive_window', is('naive'), { option: 'connection_receive_window', check: size }),
+  field('naive_rotation', is('naive'), { option: 'connection_rotation_interval', check: v => duration.test(v) }),
 ]
 
 export const fieldsByKey = Object.fromEntries(NODE_FIELDS.map(field => [field.key, field]))

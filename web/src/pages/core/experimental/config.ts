@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import type { OutboundReference } from '@/sing-box/shared/dial'
 import { byteSize } from '@/lib/client-fields'
 import { first, list, sameValue, singletonEdit, text, type Edit } from '@/lib/config'
 import { applyEdits } from '@/api/config'
@@ -34,7 +35,7 @@ export type ExperimentalValues = {
   secret: string
   uiPath: string
   uiUrl: string
-  uiDetour: string
+  uiDetour: OutboundReference
   origins: string[]
   privateNetwork: boolean
   cache: boolean

@@ -84,7 +84,7 @@ edit([{kind:'endpoint',action:'delete',id:'tail'}],true);
 edit([{kind:'dns_server',action:'delete',id:'magic'},{kind:'endpoint',action:'delete',id:'tail'}]);
 const pair = call('wireguard_keypair');
 edit([{kind:'endpoint',action:'add',id:'wg',value:{type:'wireguard',tag:'WG',private_key:pair.private_key,
-  address:['10.44.1.1/32'],peers:[{public_key:pair.public_key,allowed_ips:['10.44.2.0/24']}]}}]);
+  address:['10.44.1.1/32'],peers:[{public_key:pair.public_key,tag:'test'}]}}]);
 check(preview().endpoints[0].tag=='WG','WireGuard');
 print('catalog: raw document, WireGuard and Tailscale DNS references passed\n');
 const dns = item('dns_server', '系统 DNS');
@@ -164,9 +164,14 @@ edit([{action:'set',kind:'outbound',id:'provider',extra:{subscription:{enabled:t
 check(length(matching(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'not reused');
 fs.writefile(response, sprintf('%J', feed));
 const endpointFeed = { endpoints:[{ type:'wireguard',tag:'Tokyo',private_key:pair.private_key,
-  address:['10.44.3.1/32'],peers:[{public_key:pair.public_key,allowed_ips:['10.44.4.0/24']}] }] };
+  address:['10.44.3.1/32'],peers:[{public_key:pair.public_key,tag:'West'}] }],
+  outbounds:[{ type:'socks', tag:'Tunnel', server:'192.0.2.2', server_port:1080, detour:{tag:'Tokyo',peer:'West'} }] };
 fs.writefile(response,sprintf('%J',endpointFeed));
 wait_task(call('group_update',{profile:name,id:'provider'}));
+const prefixed = matching(preview().outbounds,n=>n.tag=='Lab · Tunnel')[0].detour;
+check(prefixed.tag == 'Lab · Tokyo' && prefixed.peer == 'West', 'subscription reference parameters');
+const summary = view().subscription_endpoints[0];
+check(summary.peers[0] == 'West' && !summary.private_key && !summary.public_key, 'subscription peer labels');
 edit([{kind:'route_rule',id:'origin',action:'add',value:{type:'logical',mode:'and',
   rules:[{inbound:['Lab · Tokyo']}],action:'route',outbound:'DIRECT'}}]);
 fs.writefile(response, sprintf('%J',feed));

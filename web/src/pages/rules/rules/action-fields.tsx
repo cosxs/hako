@@ -86,6 +86,8 @@ export function RouteActionFields({ profile, value, onChange, invalid }: {
         <>
           <OptionField id="rule-server" label="server" width={width} value={value.server ?? ''} choices={servers}
             invalid={false} onChange={(server) => onChange({ ...value, server: String(server) })} />
+          <OptionField id="rule-route-only" label="route_only" width={width} value={!!value.route_only} invalid={false}
+            onChange={checked => onChange({ ...value, route_only: checked === true })} />
           <ResolverRows {...options} />
         </>
       )}

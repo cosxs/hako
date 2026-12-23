@@ -137,7 +137,16 @@ function latency(wan, servers, running) {
 
   // the default outbound, followed through the groups to the node it uses
   const proxies = clash_request(running.api, 'GET', '/proxies')?.data?.proxies ?? {};
-  let name = config?.route?.final;
+  const final = config?.route?.final;
+  let name = final;
+  if (type(final) == 'object') {
+    name = final.tag;
+    if (final.exit_node) name += '[exit_node=' + final.exit_node + ']';
+    if (final.peer) {
+      const endpoint = filter(config.endpoints ?? [], e => e.tag == final.tag)[0];
+      if (endpoint?.peers?.[0]?.tag != final.peer) name += '[peer=' + final.peer + ']';
+    }
+  }
   for (let hops = 0; name && proxies[name]?.now && hops < 10; hops++)
     name = proxies[name].now;
   if (!name || !proxies[name])

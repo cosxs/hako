@@ -1,0 +1,6 @@
+config hako 'main'
+  option profile 'default'
+
+config profile 'profile_default'
+  option title 'default'
+  option type 'local'

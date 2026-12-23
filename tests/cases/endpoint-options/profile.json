@@ -1,0 +1,57 @@
+{
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "Office",
+      "address": ["10.44.1.1/32"],
+      "private_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=",
+      "peers": [
+        {"tag": "East", "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI="},
+        {"tag": "West", "public_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM="}
+      ]
+    },
+    {
+      "type": "tailscale",
+      "tag": "Mesh",
+      "state_directory": "test-mesh",
+      "derp_servers": [
+        "192.0.2.1",
+        {"server": "192.0.2.2", "server_port": 443, "stun_port": 3478, "tls": {"server_name": "relay.example.org"}}
+      ],
+      "disable_control_derp_servers": true,
+      "derp_dialer": {"detour": {"tag": "Office", "peer": "West"}},
+      "wireguard_dialer": {"connect_timeout": "4s"}
+    }
+  ],
+  "outbounds": [
+    {"type": "direct", "tag": "DIRECT"},
+    {
+      "type": "selector",
+      "tag": "Group",
+      "outbounds": [
+        {"tag": "Office", "peer": "East"},
+        {"tag": "Office", "peer": "West"},
+        {"tag": "Mesh", "exit_node": "relay-a"},
+        {"tag": "Mesh", "exit_node": "relay-b"}
+      ],
+      "default": {"peer": "West", "tag": "Office"}
+    },
+    {
+      "type": "urltest",
+      "tag": "Auto",
+      "outbounds": [{"tag": "Office", "peer": "West"}, "DIRECT"]
+    }
+  ],
+  "http_clients": [{"tag": "H2", "version": 2, "connection_rotation_interval": "30m", "detour": {"tag": "Office", "peer": "West"}}],
+  "dns": {"servers": [{"type": "local", "tag": "local"}], "rules": [{"protocol": "tailscale-disco", "action": "reject"}]},
+  "route": {
+    "final": {"tag": "Office", "peer": "West"},
+    "default_domain_resolver": "local",
+    "rules": [
+      {"action": "sniff", "sniffer": ["wireguard", "tailscale-disco"]},
+      {"action": "resolve", "route_only": true},
+      {"protocol": "wireguard", "outbound": {"tag": "Mesh", "exit_node": "relay-a"}}
+    ],
+    "rule_set": []
+  }
+}

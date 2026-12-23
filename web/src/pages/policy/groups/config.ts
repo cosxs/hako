@@ -1,3 +1,5 @@
+import { referenceKey, referenceLabel, referenceTag } from '@/lib/outbound-reference'
+import type { OutboundReference } from '@/sing-box/shared/dial'
 import { addItem, editItem, list, mergeDraft, sameValue, text } from '@/lib/config'
 import { applyEdits } from '@/api/config'
 import { durationField, validHours, validMinutes } from '@/lib/duration'
@@ -28,7 +30,7 @@ export function groupFields(section: OutboundItem | null, tag: string) {
     idle_timeout: durationField(v?.idle_timeout, 'm') || testDefaults.idle_timeout,
     interrupt_exist_connections: !!v?.interrupt_exist_connections,
     hidden: !!extra?.hidden,
-    outbounds: list(v?.outbounds),
+    outbounds: v?.outbounds ?? [],
     members: {
       include_other_group: list(extra?.members?.include_other_group),
       include_all_proxies: !!extra?.members?.include_all_proxies,
@@ -58,6 +60,8 @@ export function groupErrors(value: GroupFields, taken: string[], subscribed?: Re
   const tag = value.tag.trim()
   const conflict = tag ? tagError(tag, taken, subscribed) : '请填写策略组标签'
   if (conflict) errors.tag = conflict
+  const keys = value.outbounds.map(referenceKey)
+  if (new Set(keys).size !== keys.length) errors.outbounds = '请为重复的端点选择不同的对等方或出口节点'
   if (!Object.hasOwn(groupTypes, value.type)) errors.type = '请选择策略组类型'
   if (value.type === 'urltest') {
     if (value.url.trim() && !validUrl(value.url.trim())) errors.url = '请填写有效的 HTTP 或 HTTPS 地址'
@@ -153,8 +157,8 @@ export function memberDraft(value: GroupFields, section: OutboundItem | null) {
   }
 }
 
-export function defaultChoices(members: string[]) {
-  return { '': '第一个成员', ...Object.fromEntries(members.map(name => [name, name])) }
+export function defaultChoices(members: OutboundReference[]) {
+  return { '': '第一个成员', ...Object.fromEntries(members.map(ref => [referenceKey(ref), referenceLabel(ref)])) }
 }
 
 function withPrefix(prefix: string, name: string) {
@@ -164,10 +168,12 @@ function withPrefix(prefix: string, name: string) {
 // A copy owns a separate cache and needs distinct final labels. Keep its
 // selected default attached to the same source node as the prefix changes.
 export function prefixChange(value: GroupFields, prefix: string, nodes: GroupState['nodes'][string] = []) {
-  const selected = nodes.find(node => withPrefix(value.subscription.external_policy_name_prefix, node.name) === value.default)
+  const was = value.default
+  const selected = nodes.find(node => withPrefix(value.subscription.external_policy_name_prefix, node.name) === referenceTag(was))
+  const tag = selected && withPrefix(prefix, selected.name)
   return {
     ...value, subscription: { ...value.subscription, external_policy_name_prefix: prefix },
-    default: selected ? withPrefix(prefix, selected.name) : value.default,
+    default: tag ? typeof was === 'string' ? tag : { ...was, tag } : was,
   }
 }
 

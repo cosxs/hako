@@ -68,7 +68,7 @@ function RouteForm({ draft, profile, values }: { draft: DraftEvents; profile: Pr
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z.object({
-        final: z.string(),
+        final: z.custom<RouteValues['final']>(),
         advanced: z.custom<RouteAdvancedValues>().refine((value) => !Object.keys(routeAdvancedErrors(value)).length),
         httpClient: z.string(),
         domainResolver: z.string(),

@@ -41,6 +41,7 @@ export function domainResolverChoices(profile: Profile, exclude?: Item | null) {
 export function dialChoices(profile: Profile, exclude?: Item | null) {
   const outbounds = profile.destinations.filter(s => s.id !== exclude?.id && s.value.type !== 'direct' && s.id !== 'global' && activeOutbound(s))
   return {
+    endpoints: profile.endpointRefs,
     outbounds: Object.fromEntries(outbounds.map(s => [label(s), label(s)])),
     resolvers: domainResolverChoices(profile, exclude),
   }

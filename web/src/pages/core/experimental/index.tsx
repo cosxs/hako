@@ -1,6 +1,10 @@
 import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { z } from 'zod'
 
+import { TagOptions } from '@/components/tag-options'
+import { referenceTag } from '@/lib/outbound-reference'
+import { ChoiceSelect } from '@/components/choice-select'
+import { Field, FieldLabel } from '@/components/ui/field'
 import { FieldSection, OptionField, SaveButton, SingBoxDocs } from '@/components/fields'
 import { useDraft, type DraftEvents } from '@/hooks/use-draft'
 import { useSave } from '@/hooks/use-save'
@@ -34,7 +38,7 @@ function ExperimentalForm({ draft, profile, values }: { draft: DraftEvents; prof
           secret: z.string(),
           uiPath: z.string(),
           uiUrl: z.string(),
-          uiDetour: z.string(),
+          uiDetour: z.custom<ExperimentalValues['uiDetour']>(),
           origins: z.array(z.string()),
           privateNetwork: z.boolean(),
           cache: z.boolean(),
@@ -61,7 +65,7 @@ function ExperimentalForm({ draft, profile, values }: { draft: DraftEvents; prof
   })
   const cacheEnabled = useStore(form.store, state => state.values.cache)
 
-  const option = (name: keyof ExperimentalValues, key: string, width: string, placeholder?: string) => (
+  const option = (name: Exclude<keyof ExperimentalValues, 'uiDetour'>, key: string, width: string, placeholder?: string) => (
     <form.Field name={name}>
       {(field) => (
         <OptionField
@@ -70,8 +74,6 @@ function ExperimentalForm({ draft, profile, values }: { draft: DraftEvents; prof
           width={width}
           placeholder={placeholder}
           inputProps={name === 'controller' ? { required: true, autoComplete: 'off', spellCheck: false } : undefined}
-          choices={name === 'uiDetour' ? outbounds : undefined}
-          clearLabel={name === 'uiDetour' ? '清空 external_ui_download_detour' : undefined}
           value={field.state.value}
           invalid={invalid(field.state.meta)}
           error={field.state.meta.errors[0]?.message}
@@ -81,8 +83,8 @@ function ExperimentalForm({ draft, profile, values }: { draft: DraftEvents; prof
     </form.Field>
   )
 
-  const clashField = (name: keyof ExperimentalValues, key: string) => option(name, key, API_INPUT_WIDTH)
-  const cacheField = (name: keyof ExperimentalValues, key: string, placeholder?: string) =>
+  const clashField = (name: Exclude<keyof ExperimentalValues, 'uiDetour'>, key: string) => option(name, key, API_INPUT_WIDTH)
+  const cacheField = (name: Exclude<keyof ExperimentalValues, 'uiDetour'>, key: string, placeholder?: string) =>
     option(name, key, 'w-full @sm:w-2/3', placeholder)
 
   return (
@@ -101,7 +103,18 @@ function ExperimentalForm({ draft, profile, values }: { draft: DraftEvents; prof
           {clashField('controller', 'external_controller')}
           {clashField('uiPath', 'external_ui')}
           {clashField('uiUrl', 'external_ui_download_url')}
-          {clashField('uiDetour', 'external_ui_download_detour')}
+          <form.Field name="uiDetour">
+            {field => (
+              <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
+                <FieldLabel htmlFor="experimental-uiDetour" className="font-mono text-[13px]">external_ui_download_detour</FieldLabel>
+                <div className={API_INPUT_WIDTH}>
+                  <ChoiceSelect id="experimental-uiDetour" items={outbounds} clearLabel="清空 external_ui_download_detour"
+                    value={referenceTag(field.state.value)} onChange={field.handleChange} />
+                  <TagOptions endpoints={profile.endpointRefs} value={field.state.value} onChange={field.handleChange} />
+                </div>
+              </Field>
+            )}
+          </form.Field>
           {clashField('secret', 'secret')}
           {clashField('origins', 'access_control_allow_origin')}
           {clashField('privateNetwork', 'access_control_allow_private_network')}

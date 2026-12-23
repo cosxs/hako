@@ -80,9 +80,10 @@ export function isObject(value: unknown): value is ClientOptions {
 const HTTP2_KEYS = ['idle_timeout', 'keep_alive_period', 'stream_receive_window', 'connection_receive_window', 'max_concurrent_streams']
 const QUIC_KEYS = ['initial_packet_size', 'disable_path_mtu_discovery']
 
-export function transportKeys(version: string) {
+export function transportKeys(version: string, http = true) {
   if (version === '1') return []
-  return version === '3' ? [...HTTP2_KEYS, ...QUIC_KEYS] : HTTP2_KEYS
+  const keys = version === '3' ? [...HTTP2_KEYS, ...QUIC_KEYS] : HTTP2_KEYS
+  return http ? [...keys, 'connection_rotation_interval'] : keys
 }
 
 export function transportOptions(options: ClientOptions, version: string) {
@@ -110,7 +111,7 @@ export function validateDurations(options: ClientOptions, keys: string[], errors
 export function transportErrors(options: ClientOptions, version: string): OptionErrors {
   const errors: OptionErrors = {}
   if (version === '1') return errors
-  validateDurations(options, ['idle_timeout', 'keep_alive_period'], errors)
+  validateDurations(options, ['idle_timeout', 'keep_alive_period', 'connection_rotation_interval'], errors)
   for (const key of ['stream_receive_window', 'connection_receive_window']) {
     if (options[key] && !size.test(String(options[key]).trim())) errors[key] = '请填写字节数或带单位的大小，如 6 MB'
   }
