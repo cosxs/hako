@@ -4,7 +4,11 @@
 import { connect } from 'ubus';
 
 if (ARGV[0] != '--disposable') die('requires --disposable');
-const bus = connect(null, 15);
+const bus = connect(null, 15) ?? die('ubus connection failed');
+/**
+ * @param {string} method
+ * @param {object} [params]
+ */
 function call(method, params) {
   const reply = bus.call('luci.hako', method, params ?? {});
   if (!reply || reply.error) die(method + ': ' + (reply?.error ?? bus.error()));
@@ -17,12 +21,19 @@ function millis() {
   const t = clock(true);
   return t[0] * 1000 + t[1] / 1000000;
 }
+/**
+ * @param {string} label
+ * @param {array} samples
+ */
 function stats(label, samples) {
   sort(samples, (a, b) => a - b);
   printf('%s n=100 median=%.1f p95=%.1f max=%.1f ms\n', label, samples[49], samples[94], samples[99]);
 }
+/** @param {{items: array}} view */
 function interval(view) {
-  return filter(view.items, row => row.kind == 'ntp')[0].value.interval;
+  const items = view.items;
+  if (type(items) != 'array') die('missing profile items');
+  return filter(items, row => row.kind == 'ntp')[0].value.interval;
 }
 
 const current = read();

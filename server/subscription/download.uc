@@ -5,6 +5,11 @@ import * as fs from 'fs';
 
 // A single bounded request in a disposable worker. Neither the URL nor the
 // User-Agent goes through an executable argument, shell, or diagnostic log.
+/**
+ * @param {string} url
+ * @param {string|null} agent
+ * @param {string} file
+ */
 export function download(url, agent, file) {
   const limit = 1048576;
   const out = fs.open(file, 'w', 0600);
@@ -40,7 +45,7 @@ export function download(url, agent, file) {
     },
     error: fail
   });
-  const deadline = loop.timer(23000, fail);
+  const deadline = loop.timer(23000, fail) ?? die('timer_failed');
   if (client && client.ssl_init({ ca_files: ['/etc/ssl/certs/ca-certificates.crt'], verify: true }) &&
       client.set_timeout(20000) && client.connect() &&
       client.request('GET', { headers: { 'User-Agent': agent || 'Hako' } }))

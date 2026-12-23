@@ -1,29 +1,66 @@
 'use strict';
 import * as fs from 'fs';
 import { connect } from 'ubus';
+import { document } from '../server/config/model.uc';
 
-const dir = ARGV[0], client = connect(dir + '/bus.sock', 15);
+const dir = ARGV[0], client = connect(dir + '/bus.sock', 15) ?? die('ubus connection failed');
+/**
+ * @param {boolean} ok
+ * @param {string} msg
+ */
 function check(ok, msg) { if (!ok) die(msg); }
+/**
+ * @param {string} method
+ * @param {object} [params]
+ * @param {boolean} [error]
+ */
 function call(method, params, error) {
-  const res = client.call('luci.hako', method, params ?? {});
-  check(res && (error ? res.error : !res.error), method + ': ' + (res?.message ?? res?.error ?? client.error() ?? 'unexpected success'));
+  const res = client.call('luci.hako', method, params ?? {}) ?? die(method + ': ' + client.error());
+  check(error ? !!res.error : !res.error, method + ': ' + (res.message ?? res.error ?? 'unexpected success'));
   return res;
 }
 function view() { return call('config_read', { scope: 'profile' }); }
+/**
+ * @param {string} method
+ * @param {object} data
+ * @param {boolean} [error]
+ */
 function mutate(method, data, error) {
   return call(method, { revision: view().revision, ...data }, error);
 }
+/**
+ * @param {array} ops
+ * @param {boolean} [error]
+ * @param {string} [scope]
+ */
 function edit(ops, error, scope) {
   return mutate('config_save', { scope: scope || 'profile', profile: view().name, ops }, error);
 }
-function item(kind, tag) {
-  return filter(view().items, i => i.kind == kind && (!tag || i.value.tag == tag))[0];
+/**
+ * @param {array} rows
+ * @param {function} predicate
+ */
+function matching(rows, predicate) {
+  if (type(rows) != 'array') die('expected a list in the configuration response');
+  return filter(rows, predicate);
 }
-function preview(name) { return json(call('config_preview', { profile: name || view().name }).content); }
+/**
+ * @param {string} kind
+ * @param {string} [tag]
+ */
+function item(kind, tag) {
+  return matching(view().items, i => i.kind == kind && (!tag || i.value.tag == tag))[0];
+}
+/** @param {string} [name] */
+function preview(name) { return document(call('config_preview', { profile: name || view().name }).content); }
+/**
+ * @param {{task_id: string}} task
+ * @param {boolean} [fail]
+ */
 function wait_task(task, fail) {
   for (let i = 0; i < 120; i++) {
     const r = client.call('luci.hako', 'task_status', { task_id: task.task_id });
-    if (r?.state in ['failed', 'succeeded']) {
+    if (r && r.state in ['failed', 'succeeded']) {
       check((r.state == 'failed') == !!fail, 'unexpected task result ' + sprintf('%J', r));
       return r;
     }
@@ -35,7 +72,7 @@ const original = view().name;
 const name = mutate('profile_create', { title: 'QA-Config' }).name;
 mutate('profile_use', { profile: name });
 check(view().name == name, 'wrong profile');
-const raw = json(call('profile_export', { profile:name }).content);
+const raw = document(call('profile_export', { profile:name }).content);
 raw.ntp.custom_future_field = { value: 123 };
 mutate('config_save', { scope:'raw', profile:name, content:sprintf('%J',raw) });
 const ts = { type:'tailscale', tag:'TS' };
@@ -68,19 +105,19 @@ check(config.dns.final == 'QA-DNS' && config.route.default_domain_resolver == 'Q
   config.experimental.cache_file.store_dns === false && config.services[0].listen_port == 19092, 'merge/rename');
 edit([{ action:'delete', kind:'outbound', id:'proxy1' }], true);
 edit([{ action:'set', kind:'outbound', id:'proxy1', value:{tag:'New'} }]);
-check(length(filter(preview().route.rules, r => r.outbound == 'New')) == 1, 'rename');
-const renamed = json(call('profile_export', {profile:name}).content);
-filter(renamed.outbounds, n => n.tag == 'New')[0].tag = 'Raw';
+check(length(matching(preview().route.rules, r => r.outbound == 'New')) == 1, 'rename');
+const renamed = document(call('profile_export', {profile:name}).content);
+matching(renamed.outbounds, n => n.tag == 'New')[0].tag = 'Raw';
 mutate('config_save', {scope:'raw', profile:name, content:sprintf('%J', renamed)});
 check(item('outbound','Raw').id == 'proxy1' &&
-  length(filter(preview().route.rules, r => r.outbound == 'Raw')) == 1, 'raw rename did not preserve ID or references');
+  length(matching(preview().route.rules, r => r.outbound == 'Raw')) == 1, 'raw rename did not preserve ID or references');
 edit([{ action:'add', kind:'inbound', id:'mixed_1', value:{ type:'mixed', tag:'In', listen_port:10101 } }], false, 'inbound');
 edit([{ action:'set', kind:'inbound', id:'mixed_1', extra:{enabled:true} }], false, 'inbound');
 edit([{ action:'set', kind:'route_rule', id:'newrule', value:{inbound:['In']} }]);
 const copy = mutate('profile_copy', { source:name, title:'QA-Copy' }).name;
 edit([{ action:'set', kind:'inbound', id:'mixed_1', value:{tag:'In2'} }], false, 'inbound');
 for (let owner in [name, copy])
-  check(length(filter(preview(owner).route.rules, r => r.inbound?.[0] == 'In2')) == 1, 'cross-profile reference');
+  check(length(matching(preview(owner).route.rules, r => r.inbound?.[0] == 'In2')) == 1, 'cross-profile reference');
 edit([{action:'delete',kind:'inbound',id:'mixed_1'}],true,'inbound');
 mutate('profile_delete', { profile:copy });
 mutate('config_save', { scope:'settings', changes:{logs:{retention_days:'15'}} });
@@ -115,16 +152,16 @@ wait_task(task);
 fs.unlink(dir + '/slow');
 config = preview();
 check(config.ntp.interval == '49m' &&
-  length(filter(config.outbounds,o => o.tag == 'Lab · Tokyo')) == 1,'lost new edit');
+  length(matching(config.outbounds,o => o.tag == 'Lab · Tokyo')) == 1,'lost new edit');
 const state = call('group_state', {profile:name});
 check('Lab · Tokyo' in state.members.provider, 'membership');
 fs.writefile(response,'{');
 wait_task(call('group_update',{profile:name,id:'provider'}),true);
-check(length(filter(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'bad cache replaced good');
+check(length(matching(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'bad cache replaced good');
 edit([{action:'set',kind:'outbound',id:'provider',extra:{subscription:{enabled:false}}}]);
-check(!length(filter(preview().outbounds,o=>o.tag=='Lab · Tokyo')), 'disabled still active');
+check(!length(matching(preview().outbounds,o=>o.tag=='Lab · Tokyo')), 'disabled still active');
 edit([{action:'set',kind:'outbound',id:'provider',extra:{subscription:{enabled:true}}}]);
-check(length(filter(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'not reused');
+check(length(matching(preview().outbounds,o=>o.tag=='Lab · Tokyo'))==1, 'not reused');
 fs.writefile(response, sprintf('%J', feed));
 const endpointFeed = { endpoints:[{ type:'wireguard',tag:'Tokyo',private_key:pair.private_key,
   address:['10.44.3.1/32'],peers:[{public_key:pair.public_key,allowed_ips:['10.44.4.0/24']}] }] };
@@ -134,7 +171,7 @@ edit([{kind:'route_rule',id:'origin',action:'add',value:{type:'logical',mode:'an
   rules:[{inbound:['Lab · Tokyo']}],action:'route',outbound:'DIRECT'}}]);
 fs.writefile(response, sprintf('%J',feed));
 wait_task(call('group_update',{profile:name,id:'provider'}),true);
-check(length(filter(preview().endpoints,x=>x.tag=='Lab · Tokyo'))==1,'same tag replaced an endpoint');
+check(length(matching(preview().endpoints,x=>x.tag=='Lab · Tokyo'))==1,'same tag replaced an endpoint');
 edit([{kind:'route_rule',id:'origin',action:'delete'}]);
 fs.writefile(dir+'/slow','1');
 fs.unlink(dir+'/accepted');
@@ -142,7 +179,7 @@ const late = call('group_update',{profile:name,id:'provider'});
 for(let i=0;i<100&&!fs.stat(dir+'/accepted');i++)sleep(20);
 edit([{kind:'outbound',id:'provider',action:'set',extra:{subscription:{enabled:false}}}]);
 wait_task(late,true);
-check(!length(filter(preview().outbounds,n=>n.tag=='Lab · Tokyo')),'late update published');
+check(!length(matching(preview().outbounds,n=>n.tag=='Lab · Tokyo')),'late update published');
 fs.unlink(dir+'/slow');
 print('subscriptions: typed endpoint replacement and stale download rejected\n');
 const remote = wait_task(call('profile_remote',{ title:'QA-Remote',url,interval:'0h' })).name;
@@ -158,7 +195,7 @@ fs.unlink(dir + '/accepted');
 fs.writefile(response,sprintf('%J',{ ...feed, ntp:{inet4_bind_address:'invalid'} }));
 const delayed = call('profile_refresh',{profile:remote});
 for (let i=0; i<100 && !fs.stat(dir+'/accepted'); i++) sleep(20);
-check(fs.stat(dir+'/accepted'),'delayed source');
+check(!!fs.stat(dir+'/accepted'),'delayed source');
 mutate('profile_use', {profile:name});
 check(wait_task(delayed,true).error == 'check_failed','missing offline check');
 check(call('profile_export',{profile:remote}).content === initialText,'invalid candidate replaced known-good content');

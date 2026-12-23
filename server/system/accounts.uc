@@ -2,6 +2,7 @@
 import { readfile, lsdir, stat } from 'fs';
 
 // Resolve names on the device. Do not expose any other passwd/group fields.
+/** @param {string} path */
 function accounts(path) {
   const ids = {};
   for (let line in split(readfile(path) ?? '', '\n')) {
@@ -31,16 +32,20 @@ function router_services() {
     if (!match(name, /^[a-zA-Z0-9_][a-zA-Z0-9_.@+-]*$/))
       continue;
     const entry = stat(`${dir}/${name}`);
-    if (entry?.type == 'directory')
+    if (entry && entry.type == 'directory')
       services[name] = entry.inode;
   }
   return services;
 }
 
+/**
+ * @param {array|string|null} entries
+ * @param {object} ids
+ */
 function bypass_ids(entries, ids) {
   const result = [];
   for (let entry in (type(entries) == 'array' ? entries : (entries ? [entries] : []))) {
-    const id = match(entry, /^[0-9]+$/) ? +entry : ids[entry];
+    const id = type(entry) == 'string' && match(entry, /^[0-9]+$/) ? +entry : ids[entry];
     if (type(id) == 'int' && id >= 0 && id < 4294967295)
       push(result, id);
   }

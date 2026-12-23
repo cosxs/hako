@@ -7,21 +7,29 @@ import { ROOT, seed, read_items, set_profile } from '../config/native.uc';
 import { sha256 } from 'digest';
 import { settings as editor_settings } from '../config/editor.uc';
 import { commit, contents, hashes, read_settings, lock_store, recover, require_ok, state, profile_key } from './transaction.uc';
-import { compile, defaults, document, profiles, references, snapshot } from '../config/model.uc';
+import { active_profile, compile, defaults, document, profiles, references, snapshot } from '../config/model.uc';
 import { list_profiles, modify } from './catalog.uc';
 import { sources, fetch_source, check_source, publish_source, settle_source } from '../subscription/sources.uc';
 
 const initial = "config hako 'main'\n\toption enabled '0'\n\toption profile 'default'\n";
 // The shared native editor uses a UCI package named hako. Its cursor, delta
 // directory and module search path are all private to the current job.
+/**
+ * @param {string} job
+ * @param {string} raw
+ */
 export function settings(job, raw) {
   require_ok(fs.mkdir(job + '/delta', 0700));
   require_ok(fs.writefile(job + '/hako', raw) === length(raw));
-  const db = cursor(job, job + '/delta');
+  const db = cursor(job, job + '/delta') ?? die('settings_invalid');
   require_ok(db.load('hako') && db.get('hako', 'main', 'profile'), 'settings_invalid');
   return db;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {string} job
+ */
 function serialize(db, job) {
   require_ok(db.commit('hako'));
   const raw = fs.readfile(job + '/hako');
@@ -29,19 +37,30 @@ function serialize(db, job) {
   return raw;
 }
 
+/**
+ * @param {{revision: string, desired_generation: integer}} current
+ * @param {object} data
+ */
 function result(current, data) {
   return { revision: current.revision, desired_generation: current.desired_generation, ...data };
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {{device: string}} data
+ * @param {object} current
+ * @param {{method: string, device: boolean, kind: string, tag: string, inbound_id: string, draft: string}} req
+ * @param {string} name
+ */
 function query(db, data, current, req, name) {
   const method = req.method;
   if (method == 'profile_list') return result(current, list_profiles(db, data));
   const key = profile_key(name);
   require_ok(data[key], 'not_found');
   if (method == 'config_runtime') {
-    const active = instance();
+    const active = instance() ?? die('not_running');
     const good = document(fs.readfile('recovery.json')).good;
-    require_ok(active?.pid && good?.id === active.id && good.profile === name, 'not_running');
+    require_ok(active.pid && good?.id === active.id && good.profile === name, 'not_running');
     // Export the running generation, which can differ from the latest edit.
     return { content: sprintf('%.J\n', checked_plan(active.id)), generation: good.generation };
   }
@@ -63,13 +82,20 @@ function query(db, data, current, req, name) {
     }
     return { references: refs };
   }
-  const generated = compile(db, data, name, false, req.draft ? json(req.draft) : null);
+  const generated = compile(db, data, name, false, req.draft ? document(req.draft) : null);
   if (method == 'group_state') return generated.report;
   if (method == 'config_preview')
     return result(current, { content: sprintf('%.J\n', generated.config), warnings: join('\n', generated.issues) });
   die('invalid_request');
 }
 
+/**
+ * @param {string} kind
+ * @param {string} root
+ * @param {string} app
+ * @param {string} job
+ * @param {{action: string, desired_generation: integer, revision: string, profile: string, scope: string}} req
+ */
 function execute(kind, root, app, job, req) {
   require_ok(ROOT === root, 'invalid_scope');
   const lock = lock_store(root);
@@ -105,7 +131,7 @@ function execute(kind, root, app, job, req) {
     data.settings = initial;
   }
   const db = settings(job, data.settings);
-  const active = db.get('hako', 'main', 'profile');
+  const active = active_profile(db);
   const enabled = db.get('hako', 'main', 'enabled') == '1';
   const name = req.profile || active;
   if (!current) {
@@ -171,8 +197,9 @@ function execute(kind, root, app, job, req) {
   // Replace native files before UCI. The durable marker is always last.
   for (let key in sort(uniq([...keys(data), ...keys(next)]))) {
     if (data[key] === next[key]) continue;
-    require_ok(next[key] == null || length(next[key]) <= 3145728, 'invalid_file');
-    changes[key] = next[key] ?? null;
+    const bytes = next[key] ?? null;
+    require_ok(bytes == null || (type(bytes) == 'string' && length(bytes) <= 3145728), 'invalid_file');
+    changes[key] = bytes;
   }
   const changed = keys(changes);
   if (length(changed))
@@ -183,6 +210,13 @@ function execute(kind, root, app, job, req) {
   return reply;
 }
 
+/**
+ * @param {string} kind
+ * @param {string} root
+ * @param {string} app
+ * @param {string} job
+ * @param {object} request
+ */
 export function run_store(kind, root, app, job, request) {
   try {
     return execute(kind, root, app, job, request);

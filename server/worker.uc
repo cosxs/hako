@@ -2,18 +2,21 @@
 'use strict';
 
 import * as fs from 'fs';
+import { load_document } from './config/native.uc';
 import { maintenance } from './system/maintenance.uc';
 import { run_store } from './store/profile.uc';
 import { apply_job, shutdown } from './core/apply.uc';
 
 // All paths come from the manager's fixed startup arguments. The ubus
 // payload is read from a private file, never passed on the command line.
-const kind = ARGV[0], job = ARGV[1], base = ARGV[2];
+const kind = ARGV[0] ?? die('missing task');
 if (kind == 'shutdown') {
   shutdown();
   exit(0);
 }
-const request = json(fs.readfile(job + '/input'));
+const job = ARGV[1] ?? die('missing job directory');
+const base = ARGV[2] ?? die('missing configuration directory');
+const request = load_document(job + '/input');
 let response;
 if (kind in ['prepare', 'activate', 'halt', 'reconcile', 'network'] && base == '/etc/hako') {
   try { response = apply_job(kind, request, job); }
@@ -26,7 +29,8 @@ if (kind in ['prepare', 'activate', 'halt', 'reconcile', 'network'] && base == '
   try { response = maintenance(kind, request, job); }
   catch (e) { response = { error: 'system_failed' }; }
 } else if (kind in ['snapshot', 'save', 'audit', 'control', 'query', 'fetch', 'verify', 'due', 'publish', 'settle']) {
-  response = run_store(kind, base, fs.dirname(getenv('HAKO_TEMPLATE_DIR')), job, request);
+  const app = fs.dirname(getenv('HAKO_TEMPLATE_DIR')) ?? die('missing template directory');
+  response = run_store(kind, base, app, job, request);
 } else {
   exit(1);
 }

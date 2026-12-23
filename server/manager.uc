@@ -38,20 +38,20 @@ const collect = loop.interval(5000, () => gc('collect'));
 // A disconnected socket can leave uloop alive without a published object.
 // Check the exact path, independently of status calls from the browser.
 const watch = loop.interval(2000, function() {
-  if (object && !length(bus.list(info.object))) loop.end();
+  if (object && bus && !length(bus.list(info.object) ?? [])) loop.end();
 });
 
 function publish() {
   bus = connect(socket, 1);
   if (!bus) {
-    reconnect.set(retry);
+    reconnect?.set(retry);
     retry = min(retry * 2, 5000);
     return;
   }
 
   ctx.tasks = registry(dir);
   if (ctx.live) ctx.log = '/var/log/hako/app.log';
-  apply = application(ctx, () => ({ ...config.status(), installing: maintenance.installing() }), run);
+  apply = application(ctx, () => ({ ...config?.status(), installing: maintenance?.installing() }), run);
   maintenance = system_tasks(ctx, apply);
   config = configuration(ctx, apply);
   object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live));
@@ -63,6 +63,7 @@ function publish() {
 }
 
 reconnect = loop.timer(-1, publish);
+if (!term || !interrupt || !collect || !watch || !reconnect) die('timer_failed');
 while (!stopping) {
   reconnect.set(retry);
   loop.run();

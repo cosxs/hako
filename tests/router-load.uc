@@ -5,18 +5,30 @@ import { connect } from 'ubus';
 import * as fs from 'fs';
 
 if (ARGV[0] != '--disposable') die('requires --disposable');
-const bus = connect(null, 20);
+const bus = connect(null, 20) ?? die('ubus connection failed');
+/**
+ * @param {string} method
+ * @param {object} [params]
+ */
 function call(method, params) {
   const reply = bus.call('luci.hako', method, params ?? {});
   if (!reply || reply.error) die(method + ': ' + (reply?.error ?? bus.error()));
   return reply;
 }
 function ms() { const t = clock(true); return t[0]*1000 + t[1]/1000000; }
+/**
+ * @param {string} method
+ * @param {object} args
+ */
 function save(method, args) {
   const reply = call(method, { revision: call('profile_list').revision, ...args });
   if (!reply.saved) die(method);
   return reply;
 }
+/**
+ * @param {string} action
+ * @param {string} phase
+ */
 function control(action, phase) {
   call('service_control', { action, desired_generation: call('apply_status').desired_generation });
   for (let i = 0; i < 90; i++) {
@@ -50,7 +62,7 @@ try {
     sort(reads,(a,b) => a-b);
     const pid = call('status').pid;
     printf('%d nodes: first %.1f ms, warm median %.1f ms, p95 %.1f ms, max %.1f ms, RSS %s KiB\n',
-      size, cold, reads[49], reads[94], reads[99], match(fs.readfile('/proc/'+pid+'/status'), /VmRSS:[ \t]+([0-9]+)/)[1]);
+      size, cold, reads[49], reads[94], reads[99], match(fs.readfile('/proc/'+pid+'/status') ?? die('missing process status'), /VmRSS:[ \t]+([0-9]+)/)[1]);
   }
 } catch(e) {
   warn('benchmark failed: ' + e + '\n');

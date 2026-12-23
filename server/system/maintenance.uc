@@ -4,6 +4,11 @@ import { inspect } from './runtime.uc';
 import { tailscale } from '../core/tailscale.uc';
 import { base, switch_lock } from '../core/process.uc';
 
+/**
+ * @param {string} kind
+ * @param {{method: string, args: object, task_id: string, source: string, id: string}} request
+ * @param {string} job
+ */
 export function maintenance(kind, request, job) {
   const method = request.method, args = request.args;
   if (kind == 'rotate')
@@ -12,8 +17,9 @@ export function maintenance(kind, request, job) {
     const path = job + '/package.apk';
     const log = base + '/install-' + request.task_id + '.log';
     if (request.source == 'upload') {
-      const upload = base + '/uploads/' + request.id + '.apk';
-      if (!match(request.id ?? '', /^[0-9a-f]{32}$/) || !fs.rename(upload, path) ||
+      const id = request.id;
+      const upload = base + '/uploads/' + id + '.apk';
+      if (type(id) != 'string' || !match(id, /^[0-9a-f]{32}$/) || !fs.rename(upload, path) ||
           fs.lstat(path)?.type != 'file') return { ok: false };
     } else if (system('/usr/share/hako/core-install.sh fetch ' + path + ' >' + log + ' 2>&1', 480000))
       return { ok: false };

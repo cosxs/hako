@@ -7,13 +7,32 @@ import { cached, profiles, document, validate } from '../config/model.uc';
 import { create } from '../store/catalog.uc';
 import { profile_key, cache_key, require_ok } from '../store/transaction.uc';
 
+/**
+ * @typedef {object} SubscriptionRequest
+ * @property {string} method
+ * @property {string} [url]
+ * @property {string} [id]
+ * @property {string} [profile]
+ * @property {object} [source]
+ * @property {string} [task]
+ * @property {string} [checked]
+ * @property {string} [interval]
+ * @property {boolean} [ok]
+ */
+
+/** @param {string|null} text */
 function interval(text) {
-  const parts = match(text ?? '', /^([0-9]+([.][0-9]+)?)([smhd])$/);
+  if (type(text) != 'string') return 0;
+  const parts = match(text, /^([0-9]+([.][0-9]+)?)([smhd])$/);
   if (!parts) return 0;
   const value = +parts[1] * ({ s: 1, m: 60, h: 3600, d: 86400 })[parts[3]];
   return value > 0 ? max(60, int(value)) : 0;
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ */
 export function sources(db, data) {
   const result = [];
   for (let name, p in profiles(db)) {
@@ -33,6 +52,11 @@ export function sources(db, data) {
   return result;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {SubscriptionRequest} req
+ */
 function find_source(db, data, req) {
   if (req.method == 'remote') return { url: req.url };
   require_ok(req.method == 'group_update' ? !!req.id : req.method == 'profile_refresh' && !req.id, 'invalid_source');
@@ -43,10 +67,20 @@ function find_source(db, data, req) {
 
 // Never hold the commit lock over HTTP or sing-box check. A downloaded
 // document stays private until its source and validation are both current.
+/**
+ * @param {string} job
+ * @param {string|null} task
+ */
 function spool(job, task) {
+  if (!task) die('invalid_source');
   return fs.dirname(job) + '/source-' + task;
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {SubscriptionRequest} req
+ */
 function same_source(db, data, req) {
   const source = find_source(db, data, req);
   for (let k in ['epoch', 'url', 'agent'])
@@ -54,23 +88,50 @@ function same_source(db, data, req) {
   return source;
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {SubscriptionRequest} req
+ * @param {string} job
+ */
 export function fetch_source(db, data, req, job) {
   const src = find_source(db, data, req);
-  require_ok(type(src.url) == 'string' && length(src.url) <= 4096 &&
-    match(src.url, /^https?:\/\/[^[:space:]]+$/i) && !match(src.agent ?? '', /[\r\n]/), 'invalid_source');
+  const url = src.url, agent = src.agent;
+  if (type(url) != 'string') die('invalid_source');
+  if (length(url) > 4096 || !match(url, /^https?:\/\/[^[:space:]]+$/i))
+    die('invalid_source');
+  if (agent != null && (type(agent) != 'string' || match(agent, /[\r\n]/)))
+    die('invalid_source');
   const file = job + '/download';
-  download(src.url, src.agent, file);
+  download(url, agent, file);
   const doc = document(fs.readfile(file));
-  if (src.id) require_ok(length(doc.outbounds) || length(doc.endpoints), 'empty_subscription');
+  if (src.id) {
+    const nodes = doc.outbounds, endpoints = doc.endpoints;
+    require_ok((type(nodes) == 'array' && length(nodes)) ||
+      (type(endpoints) == 'array' && length(endpoints)), 'empty_subscription');
+  }
   require_ok(fs.rename(file, spool(job, req.task)));
-  return { source: { url: src.url, epoch: src.epoch, agent: src.agent } };
+  return { source: { url, epoch: src.epoch, agent } };
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {SubscriptionRequest} req
+ */
 function live_target(db, req) {
   return req.method != 'remote' && req.profile === db.get('hako','main','profile') &&
     db.get('hako','main','enabled') == '1';
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {SubscriptionRequest} req
+ * @param {string} app
+ * @param {string} job
+ * @param {{commit_id: string}} current
+ * @param {boolean} [checking]
+ */
 export function publish_source(db, data, req, app, job, current, checking) {
   const source = same_source(db, data, req);
   const live = live_target(db, req);
@@ -78,23 +139,25 @@ export function publish_source(db, data, req, app, job, current, checking) {
   const text = fs.readfile(spool(job, req.task));
   require_ok(text, 'download_failed');
   if (req.method == 'remote') {
-    require_ok(match(req.interval ?? '', /^[0-9]+h$/), 'invalid_source');
+    const value = req.interval;
+    require_ok(type(value) == 'string' && match(value, /^[0-9]+h$/), 'invalid_source');
     return { name: create(db, data, { ...req, content: text }, app), runtime: false };
   }
+  const profile = req.profile ?? die('invalid_source');
   const now = time();
   let changed, pending;
   if (!source.id) {
-    const key = profile_key(req.profile);
+    const key = profile_key(profile);
     changed = data[key] !== text;
     pending = changed && live;
     if (pending) {
-      data[cache_key(req.profile, '_remote')] = sprintf('%J', { pending: { task: req.task, text, time: now } });
+      data[cache_key(profile, '_remote')] = sprintf('%J', { pending: { task: req.task, text, time: now } });
     } else {
       data[key] = text;
-      db.set('hako', 'profile_' + req.profile, 'last_update', '' + now);
+      db.set('hako', 'profile_' + profile, 'last_update', '' + now);
     }
   } else {
-    const key = cache_key(req.profile, req.id);
+    const key = cache_key(profile, req.id);
     const record = document(data[key]);
     const doc = document(text);
     const payload = { outbounds: doc.outbounds ?? [], endpoints: doc.endpoints ?? [] };
@@ -105,12 +168,20 @@ export function publish_source(db, data, req, app, job, current, checking) {
     else record.active = content;
     data[key] = sprintf('%J', record);
   }
-  if (!checking) validate(db, data, req.profile, true);
-  return { name: req.profile, runtime: pending, pending, updated: changed, preserve: !!source.id || pending || !changed };
+  if (!checking) validate(db, data, profile, true);
+  return { name: profile, runtime: pending, pending, updated: changed, preserve: !!source.id || pending || !changed };
 };
 
 // The inactive path is checked against a fresh snapshot after download.
 // A device edit, stop or profile switch invalidates this proof.
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {SubscriptionRequest} req
+ * @param {string} job
+ * @param {string} app
+ * @param {{commit_id: string}} current
+ */
 export function check_source(db, data, req, job, app, current) {
   const result = publish_source(db, data, req, app, job, current, true);
   const plan = validate(db, data, result.name, true).config;
@@ -123,6 +194,11 @@ export function check_source(db, data, req, job, app, current) {
 
 // Finalize only the matching candidate. Failed startup never overwrites the
 // previous cache. A later save or refresh invalidates the old task's token.
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {SubscriptionRequest} req
+ */
 export function settle_source(db, data, req) {
   const key = cache_key(req.profile, req.id || '_remote');
   require_ok(data[key], 'source_changed');

@@ -2,8 +2,16 @@
 // The store verifies an editor revision under its single commit lock.
 'use strict';
 import { update_references } from './references.uc';
-import { read_items, save_extras, assemble, array, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
+import { valid_tag, read_items, save_extras, assemble, array, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
   template_items, load_document, TEMPLATES, has_api_listener, tailscale_directory } from './native.uc';
+
+/**
+ * @typedef {object} ConfigItem
+ * @property {string} kind
+ * @property {string} id
+ * @property {object} value
+ * @property {object} extra
+ */
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
 const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set' ];
@@ -18,6 +26,7 @@ const UCI_KEYS = {
 };
 
 // Hako-specific settings have their own small, allowlisted UCI interface.
+/** @param {uci.cursor} uci */
 function settings(uci) {
   const result = {};
   for (let id, fields in UCI_KEYS) {
@@ -29,6 +38,10 @@ function settings(uci) {
   return result;
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {object|null} changes
+ */
 function change_settings(uci, changes) {
   if (type(changes) != 'object') die('设备设置格式错误');
   for (let id, values in changes) {
@@ -47,28 +60,40 @@ function change_settings(uci, changes) {
   }
 }
 
+/** @param {string} id */
 function check_id(id) {
   if (type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/)) die('配置标识无效');
+  return id;
 }
 
+/** @param {ConfigItem} item */
 function is_fakeip_server(item) {
   return item.kind == 'dns_server' && item.value.type == 'fakeip';
 }
 
+/**
+ * @param {array} previous
+ * @param {array} source
+ */
 function check_dns_servers(previous, source) {
   const servers = filter(source, (s) => s.kind == 'dns_server');
   const tags = {};
   for (let s in servers) {
     const tag = s.value.tag;
     if (!tag) continue;
-    if (exists(tags, tag)) die('重复的 DNS 服务器标签：' + tag);
+    if (tag in tags) die('重复的 DNS 服务器标签：' + tag);
     tags[tag] = s;
   }
+  /**
+   * @param {{preferred_by: array, rules: array}} rule
+   * @param {string} tag
+   * @param {boolean} dns
+   */
   function check_rule(rule, tag, dns) {
     if (dns && tag in array(rule.preferred_by))
       die('请先修改 DNS 规则中引用 ' + tag + ' 的 preferred_by');
     for (let key in [ 'dns_server_address', 'dns_search_domain' ])
-      if (type(rule[key]) == 'object' && exists(rule[key], tag))
+      if (type(rule[key]) == 'object' && tag in rule[key])
         die('请先修改' + (dns ? ' DNS 规则' : '路由规则') + '中引用 ' + tag + ' 的 ' + key);
     for (let child in rule.rules ?? []) check_rule(child, tag, dns);
   }
@@ -90,6 +115,7 @@ function check_dns_servers(previous, source) {
 
 // Child arrays are addressed independently. They must never be overwritten
 // by saving the DNS or route settings card.
+/** @param {ConfigItem} item */
 function item_view(item) {
   const value = { ...item.value };
   if (item.kind == 'route' || item.kind == 'dns') {
@@ -99,10 +125,14 @@ function item_view(item) {
   }
   const extra = { ...item.extra, enabled: item.extra.enabled != '0' };
   if (is_fakeip_server(item)) extra.builtin = 'fakeip';
-  if (extra.hidden != null) extra.hidden = extra.hidden == '1';
+  if (extra.hidden != null) extra.hidden = item.extra.hidden == '1';
   return { kind: item.kind, id: item.id, value, extra };
 }
 
+/**
+ * @param {string} kind
+ * @param {array} current
+ */
 function template_rules(kind, current) {
   const doc = load_document(TEMPLATES + '/default.json');
   // Resolve by protected ID, never by a case-insensitive tag comparison.
@@ -128,19 +158,28 @@ function template_rules(kind, current) {
   return rules;
 }
 
+/** @param {array} users */
 function validate_users(users) {
   if (type(users) != 'array') die('用户列表格式错误');
   const seen = {};
   for (let user in users) {
-    if (type(user) != 'object' || type(user.username) != 'string' || !length(trim(user.username)) ||
+    if (type(user) != 'object') die('请填写完整的用户名和密码');
+    const username = user.username;
+    if (type(username) != 'string' || !length(trim(username)) ||
         type(user.password) != 'string' || !length(user.password))
       die('请填写完整的用户名和密码');
-    if (exists(seen, user.username)) die('用户名重复');
-    seen[user.username] = true;
+    if (username in seen) die('用户名重复');
+    seen[username] = true;
   }
 }
 
 // Only top-level keys are patched. Nested options and lists are native values.
+/**
+ * @param {string} kind
+ * @param {object} value
+ * @param {object} patch
+ * @param {array} unset
+ */
 function patch_native(kind, value, patch, unset) {
   if (type(patch) != 'object' || type(unset) != 'array') die('配置修改格式错误');
   for (let key in [ ...keys(patch), ...unset ]) {
@@ -153,12 +192,17 @@ function patch_native(kind, value, patch, unset) {
   }
   const next = { ...value, ...patch };
   for (let key in unset) {
-    if (exists(patch, key)) die('不能同时修改和删除同一字段');
+    if (key in patch) die('不能同时修改和删除同一字段');
     delete next[key];
   }
   return next;
 }
 
+/**
+ * @param {ConfigItem} item
+ * @param {string} key
+ * @param {object} changes
+ */
 function patch_group_options(item, key, changes) {
   if (type(changes) != 'object') die('策略组扩展信息格式错误');
   const subscription = key == 'subscription';
@@ -178,6 +222,10 @@ function patch_group_options(item, key, changes) {
   item.extra[key] = next;
 }
 
+/**
+ * @param {ConfigItem} item
+ * @param {object} [changes]
+ */
 function patch_extra(item, changes) {
   if (changes == null) return;
   if (type(changes) != 'object') die('扩展信息格式错误');
@@ -196,6 +244,12 @@ function patch_extra(item, changes) {
 }
 
 // For a filtered table, fill only the slots belonging to the sorted items.
+/**
+ * @param {array} items
+ * @param {array} ids
+ * @param {function} selected
+ * @returns {array}
+ */
 function reorder(items, ids, selected) {
   const rows = filter(items, selected);
   if (type(ids) != 'array' || length(ids) != length(rows) || length(uniq(ids)) != length(ids))
@@ -208,17 +262,27 @@ function reorder(items, ids, selected) {
   return map(items, (item) => selected(item) ? byId[ids[n++]] : item);
 }
 
+/** @param {ConfigItem} [item] */
 function custom_inbound(item) {
-  return item?.kind == 'inbound' && item.value.type in [ 'mixed', 'tproxy' ] &&
+  if (!item) return false;
+  return item.kind == 'inbound' && item.value.type in [ 'mixed', 'tproxy' ] &&
     item.extra.hidden != '1' && !item.extra.builtin;
 }
 
+/** @param {ConfigItem} [item] */
 function builtin_tun(item) {
-  return item?.kind == 'inbound' && item.id == 'tun' && item.value.type == 'tun' && item.extra.hidden != '1';
+  if (!item) return false;
+  return item.kind == 'inbound' && item.id == 'tun' && item.value.type == 'tun' && item.extra.hidden != '1';
 }
 
 // Disabled listeners are excluded from sing-box check. Reject malformed
 // patches at the boundary without normalizing untouched imported options.
+/**
+ * @param {ConfigItem} item
+ * @param {{type: string, tag: string, address: array, mtu: integer, listen_port: integer}} next
+ * @param {{users: array, network: string, udp_nat_max: integer}} patch
+ * @param {array} unset
+ */
 function validate_inbound(item, next, patch, unset) {
   if (next.type !== item.value.type) die('不允许修改入站类型');
   const tun = next.type == 'tun';
@@ -248,25 +312,32 @@ function validate_inbound(item, next, patch, unset) {
       die('无效的 UDP NAT 行为');
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {string} name
+ * @param {{inbounds: array}} site
+ * @param {{revision: string, ops: array}} data
+ * @param {string|integer} revision
+ */
 function change_inbounds(uci, name, site, data, revision) {
   let local = read_items(uci, '@device', site);
   if (data.revision !== revision) die('入站配置已发生变化，请刷新后重新打开');
   if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
   for (let op in data.ops) {
-    if (op.kind != 'inbound' || exists(op, 'values')) die('无效的原生入站请求');
+    if (op.kind != 'inbound' || 'values' in op) die('无效的原生入站请求');
     if (op.action == 'order') {
       // Reorder custom entries only. TUN and managed listeners keep their slots.
       local = reorder(local, op.ids, custom_inbound);
       continue;
     }
-    check_id(op.id);
-    let item = filter(local, (entry) => entry.id == op.id)[0];
+    const id = check_id(op.id);
+    let item = filter(local, (entry) => entry.id == id)[0];
     if (op.action == 'add') {
       const protocol = op.value?.type;
-      if (item || !(protocol in [ 'mixed', 'tproxy' ]) || index(op.id, protocol + '_') != 0)
+      if (item || !(protocol in [ 'mixed', 'tproxy' ]) || index(id, protocol + '_') != 0)
         die('无效或重复的入站标识');
       if (op.value.listen_port == null) die('请填写监听端口');
-      item = { kind: 'inbound', id: op.id, value: { type: protocol }, extra: { enabled: '0' } };
+      item = { kind: 'inbound', id, value: { type: protocol }, extra: { enabled: '0' } };
       push(local, item);
     } else if (!custom_inbound(item) && !builtin_tun(item)) die('找不到可编辑的入站');
     else if (op.action == 'delete') {
@@ -279,7 +350,7 @@ function change_inbounds(uci, name, site, data, revision) {
     const next = patch_native('inbound', item.value, patch, op.unset ?? []);
     validate_inbound(item, next, patch, op.unset ?? []);
     if (op.action == 'add' || next.tag !== item.value.tag) {
-      if (type(next.tag) != 'string' || !length(trim(next.tag)) || match(next.tag, /[\r\n]/) ||
+      if (!valid_tag(next.tag) ||
           next.tag == 'dns-in' || length(filter(local, (v) => v.kind == 'inbound' && v != item && v.value.tag == next.tag)))
         die('入站标签无效或已被使用');
     }
@@ -294,6 +365,7 @@ function change_inbounds(uci, name, site, data, revision) {
 }
 
 // Both device JSON and visual edits must keep Hako's control endpoint usable.
+/** @param {string} address */
 function check_clash_controller(address) {
   if (type(address) != 'string' || !length(trim(address)))
     die('external_controller 必填，请填写 Clash API 监听地址');
@@ -320,7 +392,12 @@ function check_clash_controller(address) {
 
 // A stopped endpoint does not reach sing-box check. Validate the required
 // interface and peer fields without copying secrets into error messages.
+/** @param {{address: array, private_key: string, listen_port: integer, peers: array}} v */
 function check_wireguard(v) {
+  /**
+   * @param {array} values
+   * @param {string} field
+   */
   function prefixes(values, field) {
     if (!length(values)) die(field + ' 至少需要一个地址段');
     for (let value in array(values)) {
@@ -329,10 +406,18 @@ function check_wireguard(v) {
       if (!ip || +parts[2] > length(ip) * 8) die(field + ' 请填写有效的 IPv4 或 IPv6 地址及前缀长度');
     }
   }
+  /**
+   * @param {string} value
+   * @param {string} field
+   */
   function key(value, field) {
     if (type(value) != 'string' || !match(value, /^[A-Za-z0-9+\/]{43}=$/))
       die(field + ' 请填写 Base64 编码的 32 字节密钥');
   }
+  /**
+   * @param {integer} value
+   * @param {string} field
+   */
   function port(value, field) {
     if (value != null && (type(value) != 'int' || value < 0 || value > 65535)) die(field + ' 范围为 0–65535');
   }
@@ -354,6 +439,11 @@ function check_wireguard(v) {
   }
 }
 
+/**
+ * @param {string} kind
+ * @param {ConfigItem} item
+ * @param {{type: string, tag: string}} [old]
+ */
 function check_value(kind, item, old) {
   const v = item.value;
   if (kind == 'clash_api') check_clash_controller(v.external_controller);
@@ -362,18 +452,27 @@ function check_value(kind, item, old) {
     if (!has_api_listener(v)) die('请填写监听地址和端口（1–65535）');
   }
   if (kind in [ 'outbound', 'endpoint', 'rule_set', 'http_client', 'dns_server' ] && (!old || old.tag !== v.tag)) {
-    if (type(v.tag) != 'string' || !length(trim(v.tag)) || match(v.tag, /[\r\n]/) ||
+    if (!valid_tag(v.tag) ||
         (kind in [ 'outbound', 'endpoint' ] && v.tag == 'GLOBAL')) die('标签无效');
   }
   if (kind == 'outbound') {
     if (!v.type || (old && (old.type in GROUPS) != (v.type in GROUPS))) die('出站类型无效');
     const sub = item.extra.subscription;
-    if (sub?.enabled && !match(sub.policy_path, /^https?:\/\/[^[:space:]]+$/i)) die('请检查订阅地址');
+    const url = sub?.policy_path;
+    if (sub?.enabled && (type(url) != 'string' || !match(url, /^https?:\/\/[^[:space:]]+$/i))) die('请检查订阅地址');
   }
   if (kind in RULES && v.type == 'logical' && (type(v.rules) != 'array' || !length(v.rules)))
     die('逻辑规则至少需要一条子规则');
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {string} name
+ * @param {object} doc
+ * @param {object} site
+ * @param {{revision: string, ops: array}} data
+ * @param {string|integer} revision
+ */
 function change_profile(uci, name, doc, site, data, revision) {
   const previous = read_items(uci, name, doc);
   const device = read_items(uci, '@device', site);
@@ -383,7 +482,7 @@ function change_profile(uci, name, doc, site, data, revision) {
   let items = [ ...previous, ...device ];
   let profileChanged = false, deviceChanged = false;
   for (let op in data.ops) {
-    if (type(op) != 'object' || exists(op, 'values')) die('无效的原生配置请求');
+    if (type(op) != 'object' || 'values' in op) die('无效的原生配置请求');
     const kind = op.kind;
     if (kind in DEVICE) deviceChanged = true;
     else if (kind in PROFILE) {
@@ -398,6 +497,7 @@ function change_profile(uci, name, doc, site, data, revision) {
       continue;
     }
     if (op.action == 'order' && kind in RULES) {
+      /** @param {ConfigItem} v */
       const builtin = (v) => v.kind == kind && !!v.extra.builtin;
       const fixed = map(filter(items, builtin), (v) => v.id);
       if (kind == 'dns_rule') {

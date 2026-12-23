@@ -4,10 +4,12 @@
 import { readfile, writefile, popen } from 'fs';
 import { cursor } from 'uci';
 import { instance, checked_plan, owns_listener } from './process.uc';
-import { valid_name, has_api_listener, load_document, profile_file, read_items } from '../config/native.uc';
+import { array, valid_name, has_api_listener, load_document, profile_file, read_items } from '../config/native.uc';
 
+/** @param {{listen: string, tls: object, listen_port: integer}} api */
 function api_url(api) {
-  const bytes = iptoarr(api.listen);
+  const listen = api.listen;
+  const bytes = type(listen) == 'string' ? iptoarr(listen) : null;
   if (!bytes) die('无效的 sing-box API 监听地址');
   let host = arrtoip(bytes);
   if (host == '0.0.0.0') host = '127.0.0.1';
@@ -18,7 +20,9 @@ function api_url(api) {
     const data = cmd?.read('all');
     cmd?.close();
     let local = false;
-    for (let iface in json(data || '[]'))
+    let interfaces;
+    try { interfaces = json(data || '[]'); } catch (e) { die('无法读取本机接口地址'); }
+    for (let iface in interfaces)
       for (let address in iface.addr_info ?? [])
         if (address.local == host) local = true;
     if (!local) die('sing-box API 监听地址不是本机地址');
@@ -29,6 +33,10 @@ function api_url(api) {
 
 // 1.15 prints one block per endpoint. Only expose the selected block.
 // A Tailnet name or tag may contain spaces, including Chinese characters.
+/**
+ * @param {string} output
+ * @param {string} tag
+ */
 function parse_status(output, tag) {
   const result = { key_auth: false };
   for (let block in split(trim(output), '\n\n')) {
@@ -47,23 +55,28 @@ function parse_status(output, tag) {
   die('内核尚未返回此 Tailscale 端点的状态');
 }
 
+/**
+ * @param {{action: string, profile: string, id: string}} request
+ * @param {string} work
+ */
 export function tailscale(request, work) {
   const action = request.action, profile = request.profile, id = request.id;
-  if (!valid_name(profile) || type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/))
+  if (!valid_name(profile)) die('无效的端点标识');
+  if (type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/))
     die('无效的端点标识');
   const active = instance();
-  if (!active?.pid) return { unavailable: 'stopped' };
+  if (!active || !active.pid) return { unavailable: 'stopped' };
   if (!(action in [ 'status', 'reauthenticate', 'logout' ])) die('无效的 Tailscale 操作');
-  const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
+  const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR')) ?? die('settings_invalid');
   if (!db.load('hako') || db.get('hako', 'main', 'profile') !== profile) die('当前配置已变化，请刷新后重试');
   const item = filter(read_items(db, profile, load_document(profile_file(profile))),
     (s) => s.kind == 'endpoint' && s.id == id && s.value.type == 'tailscale')[0];
   if (!item || item.extra.enabled == '0' || !item.value.tag) die('端点不存在或已停用');
   const tag = item.value.tag;
   const running = checked_plan(active.id);
-  const ep = filter(running.endpoints ?? [], (s) => s.type == 'tailscale' && s.tag === tag)[0];
+  const ep = filter(array(running.endpoints), (s) => s.type == 'tailscale' && s.tag === tag)[0];
   if (!ep || ep.state_directory !== item.value.state_directory) die('端点尚未生效，请稍后重试');
-  const api = filter(running.services ?? [], (s) => s.type == 'api' && has_api_listener(s))[0];
+  const api = filter(array(running.services), (s) => s.type == 'api' && has_api_listener(s))[0];
   if (!api || !owns_listener(active.pid, api.listen_port)) return { unavailable: 'api' };
   if (action == 'reauthenticate' && ep.auth_key) die('使用 auth_key 的端点不支持交互式重新认证');
 

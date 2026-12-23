@@ -2,16 +2,45 @@
 
 import { STATUS_INVALID_ARGUMENT, STATUS_NOT_FOUND } from 'ubus';
 
+/**
+ * @typedef {object} RpcRequest
+ * @property {object} args
+ * @property {function} reply
+ * @property {function} defer
+ */
+
 // uhttpd adds ubus_rpc_session after checking access. The native ucode
 // binding rejects undeclared keys. Never echo the session in a response.
+/**
+ * @param {object} info
+ * @param {number} started
+ * @param {{startup: object, status: function}} tasks
+ * @param {{read: function, reload: function, save: function, query: function, fetch: function, control: function, status: function}} config
+ * @param {{status: function, refresh: function, retry: function}} apply
+ * @param {{query: function, install: function, summary: function}} maintenance
+ * @param {boolean} live
+ */
 export function methods(info, started, tasks, config, apply, maintenance, live) {
   const session = { ubus_rpc_session: '' };
   const scope = { ...session, scope: '', profile: '' };
   const base = { ...session, profile: '' };
   const write = { ...base, revision: '' };
+  /**
+   * @param {string} method
+   * @param {function} fn
+   * @param {object} args
+   */
   function rpc(method, fn, args) {
-    return { args, call: function(req) { fn(req, method); } };
+    return {
+      args,
+      /** @param {RpcRequest} req */
+      call: function(req) { fn(req, method); }
+    };
   }
+  /**
+   * @param {string} name
+   * @param {object} [args]
+   */
   const sys = (name, args) => rpc(name, maintenance.query, { ...session, ...args });
   return {
     overview: sys('overview', {}),
@@ -33,6 +62,7 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
     config_defaults: rpc('config_defaults', config.query, { ...base, kind: '' }),
     config_runtime: {
       args: base,
+      /** @param {RpcRequest} req */
       call: function(req) {
         const status = apply.status();
         if (!status.running || status.running_profile !== req.args.profile)
@@ -59,9 +89,14 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
     wireguard_keypair: sys('wireguard_keypair', {}),
     network_refresh: {
       args: session,
+      /** @param {RpcRequest} req */
       call: function(req) { req.reply({ queued: apply.refresh('manual') }); }
     },
-    apply_status: { args: { ubus_rpc_session: '' }, call: function(req) { req.reply(apply.status()); } },
+    apply_status: {
+      args: { ubus_rpc_session: '' },
+      /** @param {RpcRequest} req */
+      call: function(req) { req.reply(apply.status()); }
+    },
     mode_set: rpc('mode_set', config.save, { ...session, revision: '', mode: '' }),
     apply_retry: { args: { ubus_rpc_session: '', desired_generation: 0 }, call: apply.retry },
     service_control: {
@@ -70,6 +105,7 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
     },
     status: {
       args: session,
+      /** @param {RpcRequest} req */
       call: function(req) {
         function summary() {
           return { ...info, ...apply.status(), manager_uptime: clock(true)[0] - started,
@@ -81,6 +117,7 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
     },
     task_status: {
       args: { ubus_rpc_session: '', task_id: '' },
+      /** @param {RpcRequest} req */
       call: function(req) {
         if (!req.args.task_id)
           return req.reply(null, STATUS_INVALID_ARGUMENT);

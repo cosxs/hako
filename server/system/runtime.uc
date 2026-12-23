@@ -26,6 +26,7 @@ const EXTERNAL_IP_URL = 'https://ip.3322.net';
 // the latest events of the plugin log
 const EVENTS = 20;
 
+/** @param {string} cmd */
 function command_output(cmd) {
   const proc = popen(cmd);
   if (!proc)
@@ -65,13 +66,14 @@ function core_info() {
 }
 
 // seconds since the process started, from /proc/<pid>/stat field 22 (in USER_HZ ticks)
+/** @param {integer} pid */
 function process_uptime(pid) {
-  const stat = readfile(`/proc/${pid}/stat`);
+  const proc = readfile(`/proc/${pid}/stat`);
   const uptime = readfile('/proc/uptime');
-  if (!stat || !uptime)
+  if (!proc || !uptime)
     return null;
 
-  const fields = split(substr(stat, rindex(stat, ')') + 2), ' ');
+  const fields = split(substr(proc, rindex(proc, ')') + 2), ' ');
   const started = +fields[19] / 100;
 
   return int(+split(uptime, ' ')[0] - started);
@@ -83,15 +85,16 @@ function upstream_dns() {
   const addresses = [];
   for (let line in split(readfile(UPSTREAM_DNS) ?? '', '\n')) {
     const address = match(line, /^[[:space:]]*nameserver[[:space:]]+([^[:space:]#;]+)/)?.[1];
-    if (!address) continue;
+    if (type(address) != 'string' || !address) continue;
     const parts = split(address, '%');
-    const bytes = iptoarr(parts[0]);
+    const bytes = iptoarr(parts[0] ?? '');
     if (!bytes || (length(parts) > 1 && (length(bytes) != 16 || length(parts) != 2 || !length(parts[1])))) continue;
     push(addresses, address);
   }
   return uniq(addresses);
 }
 
+/** @param {object|null} config */
 function takeover(config) {
   const result = { tun: null, tproxy: null, redirect: null, dns: null, mixed: null };
 
@@ -133,8 +136,8 @@ function takeover(config) {
 // device, IPv4 address and gateway; and the addresses of the router itself
 function network_state() {
   const ubus = connect();
-  const dump = ubus.call('network.interface', 'dump');
-  ubus.disconnect();
+  const dump = ubus?.call('network.interface', 'dump');
+  ubus?.disconnect();
 
   let wan = null;
   const own = [ '127.0.0.1', '::1' ];
@@ -163,21 +166,25 @@ function network_state() {
   return { wan: wan, own: own };
 }
 
+/** @param {string|null} address */
 function private_ipv4(address) {
-  return match(address ?? '', /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/) != null;
+  return type(address) == 'string' && match(address, /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/) != null;
 }
 
 // the mark of the connections of sing-box itself, which the firewall and the
 // routes of the tun leave alone: an explicit route.default_mark or the output
 // mark of auto_redirect with a tun
+/** @param {object|null} config */
 function own_mark(config) {
-  if (config?.route?.default_mark > 0)
+  if (!config) return null;
+  if (config.route?.default_mark > 0)
     return config.route.default_mark;
 
   const tun = tun_route(config);
   return tun?.auto_redirect ? +tun_route_params(config)[3] : null;
 }
 
+/** @param {array} start */
 function elapsed_ms(start) {
   const now = clock(true);
   return int((now[0] - start[0]) * 1000 + (now[1] - start[1]) / 1000000);
@@ -186,6 +193,10 @@ function elapsed_ms(start) {
 // one A query for www.qq.com straight to a server, marked as sing-box's own
 // so neither the firewall nor a tun takes it over: the milliseconds to the
 // answer, or null
+/**
+ * @param {string} server
+ * @param {integer|null} mark
+ */
 function dns_ms(server, mark) {
   const sk = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
   if (!sk)
@@ -195,6 +206,7 @@ function dns_ms(server, mark) {
     sk.setopt(socket.SOL_SOCKET, socket.SO_MARK, mark);
   sk.setopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, { sec: 2, usec: 0 });
 
+  /** @param {integer} n */
   const u16 = (n) => chr(n >> 8, n & 255);
   let query = u16(0x4861) + u16(0x0100) + u16(1) + u16(0) + u16(0) + u16(0);
   for (let label in [ 'www', 'qq', 'com' ])
@@ -213,8 +225,9 @@ function dns_ms(server, mark) {
 }
 
 // the round trip of one ping, in milliseconds, or null
+/** @param {string|null} address */
 function ping_ms(address) {
-  if (!match(address ?? '', /^[0-9a-fA-F.:]+$/))
+  if (type(address) != 'string' || !match(address, /^[0-9a-fA-F.:]+$/))
     return null;
 
   const out = command_output(`ping -c 1 -W 2 ${address} 2>/dev/null`) ?? '';
@@ -230,18 +243,19 @@ function instance_pid() {
 
 function running_config() {
   const active = instance();
-  return active?.pid ? checked_plan(active.id) : null;
+  return active && active.pid ? checked_plan(active.id) : null;
 }
 
 function running_clash_api() {
   const active = instance();
-  if (!active?.pid) return { error: 'not_running' };
+  if (!active || !active.pid) return { error: 'not_running' };
   const api = clash_api(checked_plan(active.id));
   if (!api) return { error: 'no_clash_api' };
   if (!owns_listener(active.pid, api.port)) return { error: 'unreachable' };
   return { api };
 }
 
+/** @param {string|null} value */
 function duration_ms(value) {
   const units = { ms: 1, s: 1000, m: 60000 };
   let total = 0, rest = value ?? '';
@@ -262,27 +276,39 @@ function duration_ms(value) {
 }
 
 // percent-encode a path segment, for group and outbound names
+/** @param {string} value */
 function escape_path(value) {
-  return join('', map(split(value, ''), (c) => match(c, /^[A-Za-z0-9._~-]$/) ? c : sprintf('%%%02X', ord(c))));
+  let path = '';
+  for (let i = 0; i < length(value); i++) {
+    const c = substr(value, i, 1);
+    path += match(c, /^[A-Za-z0-9._~-]$/) ? c : sprintf('%%%02X', ord(value, i));
+  }
+  return path;
 }
 
 // Policy and activity use the same test URL and timeout. URLTest groups
 // use their own URL in sing-box.
+/**
+ * @param {object} api
+ * @param {string} name
+ * @param {boolean} group
+ */
 function request_delay(api, name, group) {
-  const uci = cursor();
+  const uci = cursor() ?? die('settings_invalid');
   const url = uci.get('hako', 'latency', 'url');
   const timeout = min(duration_ms(uci.get('hako', 'latency', 'timeout')) || DELAY_TIMEOUT, DELAY_TIMEOUT_MAX);
-  if (!group && url && !match(url, /^https:\/\//))
+  if (url && (type(url) != 'string' || (!group && !match(url, /^https:\/\//))))
     return { status: 400, data: { message: '测速地址必须使用 HTTPS' } };
   let query = `timeout=${timeout}`;
-  if (url)
+  if (type(url) == 'string' && length(url))
     query += `&url=${escape_path(url)}`;
   return clash_request(api, 'GET', `/${group ? 'group' : 'proxies'}/${escape_path(name)}/delay?${query}`);
 }
 
+/** @param {{args: object}} req */
 function status(req) {
   const pid = instance_pid();
-  const uci = cursor();
+  const uci = cursor() ?? die('settings_invalid');
   const profile = req.args.running_profile || uci.get('hako', 'main', 'profile') || '';
   const config = pid ? running_config() : null;
   return {
@@ -292,6 +318,7 @@ function status(req) {
   };
 }
 
+/** @param {object} req */
 function overview(req) {
   const net = network_state();
   const leases = trim(readfile(DHCP_LEASES) ?? '');
@@ -306,7 +333,7 @@ function overview(req) {
     return result;
 
   const resp = clash_request(running.api, 'GET', '/connections');
-  if (resp?.status != 200)
+  if (!resp || resp.status != 200)
     return result;
 
   // the router's own addresses, and those of the tun it routes through
@@ -315,11 +342,12 @@ function overview(req) {
     own[address] = true;
   for (let inbound in running_config()?.inbounds ?? [])
     for (let address in inbound.address ?? [])
-      own[split(address, '/')[0]] = true;
+      if (type(address) == 'string') own[split(address, '/')[0]] = true;
 
   const devices = {};
   let router = 0;
-  for (let conn in resp.data?.connections ?? []) {
+  const connections = resp.data?.connections;
+  for (let conn in connections ?? []) {
     const source = conn.metadata?.sourceIP;
     if (!source || own[source])
       router++;
@@ -328,7 +356,7 @@ function overview(req) {
   }
 
   result.connections = {
-    count: length(resp.data?.connections ?? []),
+    count: type(connections) == 'array' ? length(connections) : 0,
     devices: length(keys(devices)),
     router: router,
     upload_total: resp.data?.uploadTotal ?? 0,
@@ -338,14 +366,16 @@ function overview(req) {
   return result;
 }
 
+/** @param {object} req */
 function latency(req) {
   const net = network_state();
   const config = running_config();
   // dns_ms uses an IPv4 socket.
-  const server = filter(upstream_dns(), (address) => index(address, ':') < 0)[0];
+  const server = filter(upstream_dns(), (address) => type(address) == 'string' && index(address, ':') < 0)[0];
 
+  const gateway = net.wan?.gateway;
   const result = {
-    gateway: net.wan?.gateway ? { address: net.wan.gateway, ms: ping_ms(net.wan.gateway) } : null,
+    gateway: type(gateway) == 'string' && gateway ? { address: gateway, ms: ping_ms(gateway) } : null,
     dns: server ? { server: server, ms: dns_ms(server, instance_pid() ? own_mark(config) : null) } : null,
     proxy: null
   };
@@ -363,20 +393,22 @@ function latency(req) {
     return result;
 
   const resp = request_delay(running.api, name, false);
-  result.proxy = { name: name, type: lc(proxies[name].type ?? ''), ms: resp?.status == 200 ? resp.data?.delay : null };
+  result.proxy = { name: name, type: lc(proxies[name].type ?? ''), ms: resp && resp.status == 200 ? resp.data?.delay : null };
 
   return result;
 }
 
+/** @param {object} req */
 function external_ip(req) {
-  const wan = network_state().wan;
-  if (wan?.address && !private_ipv4(wan.address))
-    return { address: wan.address, source: 'interface' };
+  const address = network_state().wan?.address;
+  if (type(address) == 'string' && address && !private_ipv4(address))
+    return { address, source: 'interface' };
 
   const out = trim(command_output(`uclient-fetch -q -T 5 -O - ${EXTERNAL_IP_URL} 2>/dev/null`) ?? '');
   return match(out, /^[0-9a-fA-F.:]+$/) ? { address: out, source: 'service' } : { error: 'unreachable' };
 }
 
+/** @param {{args: object}} req */
 function log_read(req) {
   const name = req.args?.name;
   if (!(name in LOG_NAMES))
@@ -409,20 +441,23 @@ function log_read(req) {
   return { content: content, size: size };
 }
 
+/** @param {object} req */
 function events(req) {
-  const content = trim(log_read({ args: { name: 'app' } }).content ?? '');
+  const text = log_read({ args: { name: 'app' } }).content;
+  const content = type(text) == 'string' ? trim(text) : '';
   const lines = length(content) ? split(content, '\n') : [];
 
   return { events: reverse(slice(lines, -EVENTS)) };
 }
 
+/** @param {object} req */
 function outbounds(req) {
   const running = running_clash_api();
   if (running.error)
     return { available: false, reason: running.error };
 
   const resp = clash_request(running.api, 'GET', '/proxies');
-  if (resp?.status != 200)
+  if (!resp || resp.status != 200)
     return { available: false, reason: 'unreachable' };
 
   const names = [], groups = {}, delays = {}, measuredAt = {};
@@ -432,8 +467,7 @@ function outbounds(req) {
     if (name == 'GLOBAL')
       continue;
 
-    const history = proxy.history ?? [];
-    const latest = history[length(history) - 1];
+    const latest = proxy.history?.[-1];
 
     push(names, name);
 
@@ -449,6 +483,7 @@ function outbounds(req) {
   return { available: true, names: names, groups: groups, delays: delays, measuredAt: measuredAt };
 }
 
+/** @param {{args: object}} req */
 function select(req) {
   const running = running_clash_api();
   if (running.error)
@@ -464,6 +499,7 @@ function select(req) {
   return { result: resp?.status == 204 };
 }
 
+/** @param {{args: object}} req */
 function delay(req) {
   const running = running_clash_api();
   if (running.error)
@@ -477,7 +513,7 @@ function delay(req) {
   const resp = request_delay(running.api, name, group != null);
   if (node && resp?.status in [ 503, 504 ])
     return { result: true, delays: {} };
-  if (resp?.status != 200)
+  if (!resp || resp.status != 200)
     return { result: false, error: resp?.data?.message ?? 'unreachable' };
 
   const delays = node ? {} : (resp.data ?? {});
@@ -486,6 +522,7 @@ function delay(req) {
   return { result: true, delays: delays };
 }
 
+/** @param {object} req */
 function core_latest(req) {
   const out = trim(command_output(`${CORE_INSTALL} latest 2>&1`) ?? '');
 
@@ -512,6 +549,10 @@ const methods = {
   router_options: () => ({ users: router_users(), groups: router_groups(), services: sort(keys(router_services())) }),
   wireguard_keypair, status, overview, latency, external_ip, events, log_read, outbounds, select, delay, core_latest };
 
+/**
+ * @param {string} method
+ * @param {object} args
+ */
 export function inspect(method, args) {
   if (!exists(methods, method)) return { error: 'invalid_request' };
   return methods[method]({ args });

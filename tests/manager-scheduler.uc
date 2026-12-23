@@ -5,6 +5,10 @@ import * as loop from 'uloop';
 import { application } from '../server/core/scheduler.uc';
 import { created } from '../server/network/takeover.uc';
 
+/**
+ * @param {boolean} ok
+ * @param {string} message
+ */
 function check(ok, message) { if (!ok) die(message); }
 const rules = {
   plan: { redirect: true, priority: 9000, route_table: 2022, fallback: 32768,
@@ -21,12 +25,19 @@ check(length(owned) == 1 && owned[0] === guard, 'claimed a foreign rule');
 
 loop.init();
 const store = { desired_generation: 1, installing: false };
-let task, app;
+let app;
 const log = [];
+/**
+ * @param {object} ctx
+ * @param {string} kind
+ * @param {{force: boolean}} args
+ * @param {function} done
+ */
 function worker(ctx, kind, args, done) {
   push(log, kind);
   const online = { pid: 123, applied: 1, profile: 'default', network: { managed: true } };
-  task = loop.timer(2, () => {
+  const task = loop.timer(2, () => {
+    if (!app) die('scheduler not initialized');
     if (kind == 'reconcile') {
       done(online);
       app.refresh('audit');
@@ -35,7 +46,7 @@ function worker(ctx, kind, args, done) {
       app.reload(false);
       done(online);
     } else if (kind == 'prepare') {
-      check(args.force, 'lost restart during audit');
+      check(!!args.force, 'lost restart during audit');
       done(online);
       store.installing = true;
       store.desired_generation++;
@@ -44,11 +55,11 @@ function worker(ctx, kind, args, done) {
       done({ stopped: true });
       loop.end();
     } else die('unexpected worker ' + kind);
-  });
+  }) ?? die('timer allocation failed');
   return () => task.cancel();
 }
 app = application({ live: true }, () => store, worker);
-const timeout = loop.timer(2500, () => loop.end());
+const timeout = loop.timer(2500, () => loop.end()) ?? die('timer allocation failed');
 app.observe(1, true);
 loop.run();
 check(join(',', log) == 'reconcile,network,prepare,halt', 'unexpected scheduling ' + join(',', log));

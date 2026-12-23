@@ -4,23 +4,30 @@
 import * as socket from 'socket';
 
 // the clash API of a config, null when it has none
+/** @param {object|null} config */
 function clash_api(config) {
   const api = config?.experimental?.clash_api;
-  if (!api?.external_controller)
-    return null;
-
-  const controller = api.external_controller;
-  const host = substr(controller, 0, rindex(controller, ':'));
+  const controller = api?.external_controller;
+  if (type(controller) != 'string') return null;
+  const colon = rindex(controller, ':');
+  if (colon == null || colon < 0) return null;
+  const host = substr(controller, 0, colon);
 
   return {
     host: host,
-    port: +substr(controller, rindex(controller, ':') + 1),
+    port: +substr(controller, colon + 1),
     secret: api.secret
   };
 }
 
 // a minimal HTTP/1.0 request: its status and JSON body, null when nothing
 // listens yet
+/**
+ * @param {{host: string, port: integer, secret: string}} api
+ * @param {string} method
+ * @param {string} path
+ * @param {string} [body]
+ */
 function clash_request(api, method, path, body) {
   let host = replace(api.host, /^\[|\]$/g, '');
   if (host in [ '', '0.0.0.0', '::' ])
@@ -46,14 +53,11 @@ function clash_request(api, method, path, body) {
 
   const status = +match(resp, /^HTTP\/1\.\d (\d+)/)?.[1];
   const content = substr(resp, index(resp, '\r\n\r\n') + 4);
-  let data = null;
-
   try {
-    data = length(content) ? json(content) : null;
+    return { status, data: length(content) ? json(content) : null };
+  } catch (e) {
+    return { status, data: null };
   }
-  catch (e) {}
-
-  return { status: status, data: data };
 }
 
 export { clash_api, clash_request };

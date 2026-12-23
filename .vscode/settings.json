@@ -1,0 +1,8 @@
+{
+  "ucode.targetVersion": "25.12",
+  "[ucode]": {
+    "editor.tabSize": 2,
+    "editor.insertSpaces": true,
+    "editor.formatOnSave": false
+  }
+}

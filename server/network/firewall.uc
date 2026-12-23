@@ -3,6 +3,10 @@
 import { dns_inbound, tun_route, tun_mac_filter, tun_route_params } from './tun.uc';
 import { router_users, router_groups, router_services, bypass_ids } from '../system/accounts.uc';
 
+/**
+ * @param {string|array|integer|null} value
+ * @returns {array}
+ */
 function list(value) {
   if (type(value) == 'array')
     return value;
@@ -10,20 +14,29 @@ function list(value) {
   return (value != null && value != '') ? [ value ] : [];
 }
 
+/**
+ * @param {object} running
+ * @param {{proxy: string, dns: string, bypass_user: array, bypass_group: array, bypass_service: array}} router
+ * @param {function} select_lan
+ * @param {string} table
+ * @param {object} service_ids
+ */
 export function firewall_plan(running, router, select_lan, table, service_ids) {
   if (table != 'hako') die('invalid_table');
   let script = '';
+  /** @param {string} text */
   function emit(text) { script += text; }
   const tun = tun_route(running);
   if (!tun) return '';
   const dnsPort = dns_inbound(running)?.port;
-  const isV6 = (address) => index(address, ':') >= 0;
+  /** @param {string} address */
+  const isV6 = (address) => type(address) == 'string' && index(address, ':') >= 0;
   const included = list(tun.include_interface);
   const excluded = list(tun.exclude_interface);
-  const lan = select_lan(included, excluded);
+  const lan = list(select_lan(included, excluded));
   const allowRouter = (!length(included) || 'lo' in included) && !('lo' in excluded);
   const ownMark = tun.auto_redirect ? tun_route_params(running)[3] : null;
-  if (ownMark && !match(ownMark, /^0x[0-9a-fA-F]{1,8}$/)) die('invalid_mark');
+  if (ownMark && (type(ownMark) != 'string' || !match(ownMark, /^0x[0-9a-fA-F]{1,8}$/))) die('invalid_mark');
   const routerProxy = allowRouter && router.proxy != '0';
   const routerDns = allowRouter && router.dns != '0';
   const uids = bypass_ids(router.bypass_user, router_users());
@@ -32,6 +45,7 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
 
   // Only use numeric IDs and service names verified against the cgroup tree.
   // The inode also changes the rendered rules when procd recreates a service.
+  /** @param {string} action */
   function exceptions(action) {
     let rules = '';
     if (length(uids))
@@ -52,6 +66,7 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
 
   const exempt = exceptions('return');
 
+  /** @param {array} values */
   function elements(values) {
     return length(values) ? `elements = { ${join(', ', values)} }` : '';
   }
@@ -111,20 +126,21 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
   // ones (DHCPv6 and the like), sing-box and the router bypass list.
   // Local connections are refused only when we can identify sing-box traffic.
   if (!length(filter(list(tun.address), isV6))) {
-    const excluded = filter(list(tun.route_exclude_address), isV6);
-    for (let subnet in excluded) {
+    const excludedV6 = filter(list(tun.route_exclude_address), isV6);
+    for (let subnet in excludedV6) {
+      if (type(subnet) != 'string') die('invalid_ipv6_prefix');
       const parts = split(subnet, '/');
-      if (length(parts) > 2 || length(iptoarr(parts[0])) != 16 ||
-          (length(parts) == 2 && (!match(parts[1], /^[0-9]+$/) || +parts[1] > 128)))
+      if (length(parts) > 2 || length(iptoarr(parts[0] ?? '')) != 16 ||
+          (length(parts) == 2 && (!match(parts[1] ?? '', /^[0-9]+$/) || +parts[1] > 128)))
         die('invalid_ipv6_prefix');
     }
-    if (length(excluded))
+    if (length(excludedV6))
       emit(`
   set tun_excluded6 {
     type ipv6_addr
     flags interval
     auto-merge
-    ${elements(excluded)}
+    ${elements(excludedV6)}
   }
 `);
 
@@ -133,7 +149,7 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
   chain forward_ipv6 {
     type filter hook forward priority filter; policy accept;
     iifname != @lan return${skipMac}
-    meta nfproto ipv6 meta l4proto { tcp, udp }${length(excluded) ? ' ip6 daddr != @tun_excluded6' : ''} reject with icmpx no-route
+    meta nfproto ipv6 meta l4proto { tcp, udp }${length(excludedV6) ? ' ip6 daddr != @tun_excluded6' : ''} reject with icmpx no-route
   }
 `);
 
@@ -144,7 +160,7 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
     meta nfproto != ipv6 return
     meta mark ${ownMark} return${exempt}${routerDns ? '' : '\n    meta l4proto { tcp, udp } th dport 53 return'}
     fib daddr type { local, multicast } return
-    ip6 daddr { fe80::/10, ff00::/8 } return${length(excluded) ? '\n    ip6 daddr @tun_excluded6 return' : ''}
+    ip6 daddr { fe80::/10, ff00::/8 } return${length(excludedV6) ? '\n    ip6 daddr @tun_excluded6 return' : ''}
     meta l4proto { tcp, udp } reject with icmpx no-route
   }
 `);

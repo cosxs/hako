@@ -1,6 +1,10 @@
 // Shared TUN, listener and bypass settings for rendering and network checks.
 'use strict';
 
+/**
+ * @param {object|null} config
+ * @param {function} wanted
+ */
 function first_inbound(config, wanted) {
   for (let inbound in config?.inbounds ?? [])
     if (wanted(inbound))
@@ -10,13 +14,17 @@ function first_inbound(config, wanted) {
 }
 
 // the (first) tun inbound that sets up routes and nftables rules
+/** @param {object|null} config */
 function tun_route(config) {
   return first_inbound(config, (inbound) => inbound.type == 'tun' && inbound.auto_route === true);
 }
 
 // Explicit DNS listeners must be usable by both redirect protocols.
+/** @param {object|null} config */
 function dns_listener(config) {
-  const matches = filter(config?.inbounds ?? [], (v) => v.tag == 'dns-in');
+  const inbounds = config?.inbounds;
+  if (type(inbounds) != 'array') return null;
+  const matches = filter(inbounds, (v) => v.tag == 'dns-in');
   if (!length(matches)) return null;
   const v = matches[0];
   const networks = type(v.network) == 'array' ? v.network : [ v.network ];
@@ -28,6 +36,7 @@ function dns_listener(config) {
 }
 
 // Gateway and loopback DNS redirection belongs only to a managed TUN.
+/** @param {object|null} config */
 function dns_inbound(config) {
   const tun = tun_route(config);
   if (!tun || tun.dns_mode == 'disabled') return null;
@@ -45,6 +54,7 @@ function dns_inbound(config) {
 
 // The TUN config and the firewall must use the same six-byte source MACs.
 // Validate again when reading a running config before emitting nft syntax.
+/** @param {object} tun */
 function tun_mac_filter(tun) {
   if (!tun)
     return null;
@@ -64,8 +74,8 @@ function tun_mac_filter(tun) {
         warn(`hako: invalid MAC address in ${key}\n`);
         exit(1);
       }
-      const hex = replace(mac, /[:.-]/g, '');
-      push(macs, join(':', map([ 0, 2, 4, 6, 8, 10 ], (offset) => substr(hex, offset, 2))));
+      const digits = replace(mac, /[:.-]/g, '');
+      push(macs, join(':', map([ 0, 2, 4, 6, 8, 10 ], (offset) => substr(digits, offset, 2))));
     }
     selection = { key: key, addresses: uniq(macs) };
   }
@@ -75,6 +85,7 @@ function tun_mac_filter(tun) {
 // the route table, rule priority, input and output marks and fallback rule
 // priority of that tun inbound, or sing-box's defaults; marks may be written
 // as numbers or hex strings, ip prints them in hex
+/** @param {object} config */
 function tun_route_params(config) {
   const tun = tun_route(config) ?? {};
 

@@ -6,23 +6,46 @@ import { item_view, settings, template_rules } from './editor.uc';
 import { render } from './render.uc';
 import { profile_key, cache_key, require_ok } from '../store/transaction.uc';
 
+/**
+ * @param {string|null} raw
+ * @returns {object}
+ */
 export function document(raw) {
+  if (raw == null) die('document_invalid');
   let doc;
   try { doc = json(raw); } catch (e) { die('document_invalid'); }
-  require_ok(type(doc) == 'object', 'document_invalid');
+  if (type(doc) != 'object') die('document_invalid');
   return doc;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @returns {string}
+ */
+export function active_profile(db) {
+  const name = db.get('hako', 'main', 'profile');
+  if (type(name) != 'string' || !length(name)) die('settings_invalid');
+  return name;
+};
+
+/** @param {uci.cursor} db */
 export function profiles(db) {
   const result = {};
   db.foreach('hako', 'profile', (s) => {
-    const id = substr(s['.name'], 8);
+    const section = s['.name'];
+    if (type(section) != 'string') die('invalid_scope');
+    const id = substr(section, 8);
     profile_key(id);
     result[id] = s;
   });
   return result;
 };
 
+/**
+ * @param {object} data
+ * @param {string} name
+ * @param {{kind: string, id: string, value: object, extra: object}} group
+ */
 export function cached(data, name, group) {
   const sub = group.extra.subscription;
   if (!sub?.policy_path) return null;
@@ -34,6 +57,12 @@ export function cached(data, name, group) {
 };
 
 // Read from one immutable input set. The renderer mutates only these copies.
+/**
+ * @param {uci.cursor} db
+ * @param {{device: string}} data
+ * @param {string} name
+ * @param {boolean} pending
+ */
 function documents(db, data, name, pending) {
   const remote = data[cache_key(name, '_remote')];
   const staged = pending && remote && db.get('hako','profile_' + name,'type') == 'remote' ? document(remote).pending : null;
@@ -41,6 +70,14 @@ function documents(db, data, name, pending) {
   return { profile, device, rows: read_items(db, name, profile), local: read_items(db, '@device', device) };
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {{profile: object, device: object, rows: array, local: array}} inputs
+ * @param {boolean} pending
+ * @param {{source: string}} [draft]
+ */
 function build(db, data, name, inputs, pending, draft) {
   const sources = {};
   for (let item in inputs.rows) {
@@ -55,10 +92,18 @@ function build(db, data, name, inputs, pending, draft) {
     { sources, draft, quiet: true, rows: inputs.rows, local: inputs.local });
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {boolean} pending
+ * @param {object} [draft]
+ */
 export function compile(db, data, name, pending, draft) {
   return build(db, data, name, documents(db, data, name, pending), pending, draft);
 };
 
+/** @param {array} items */
 function check_names(items) {
   const seen = {};
   for (let item in items) {
@@ -72,6 +117,13 @@ function check_names(items) {
 
 // One typed traversal serves both deletion previews and final validation.
 // Origin rules accept endpoints, but an ordinary outbound cannot replace one.
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {{config: object}} result
+ * @param {boolean} strict
+ */
 export function references(db, data, name, result, strict) {
   const config = result.config;
   const rows = read_items(null, name, config, true);
@@ -86,9 +138,15 @@ export function references(db, data, name, result, strict) {
     if (item.kind == 'outbound' && item.value.type in GROUPS) tags.group[tag] = true;
   }
   const refs = [];
+  /**
+   * @param {{kind: string, id: string, value: object, extra: object}} item
+   * @param {string} field
+   * @param {string} kind
+   * @param {string} tag
+   */
   function visit(item, field, kind, tag) {
     if (!tag || type(tag) != 'string') return;
-    const valid = exists(tags[kind], tag);
+    const valid = tag in tags[kind];
     const source = item.value.tag || item.kind;
     if (!strict) push(refs, { profile: name, source, field, kind, tag, valid });
     if (strict && !valid) die(source + ' 的 ' + field + ' 引用了不可用的 ' + tag);
@@ -104,6 +162,13 @@ export function references(db, data, name, result, strict) {
   return refs;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {boolean} pending
+ * @param {object} [edited]
+ */
 export function validate(db, data, name, pending, edited) {
   const inputs = edited ?? documents(db, data, name, pending);
   check_names(inputs.rows);
@@ -114,9 +179,15 @@ export function validate(db, data, name, pending, edited) {
   return result;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {{revision: string, desired_generation: integer}} current
+ */
 export function snapshot(db, data, name, current) {
   const inputs = documents(db, data, name, false);
-  const rows = inputs.rows, local = inputs.local;
+  const rows = array(inputs.rows), local = array(inputs.local);
   const ntp = filter(rows, (i) => i.kind == 'ntp');
   const items = map([...ntp, ...filter(rows, (i) => i.kind != 'ntp'),
     ...filter(local, (i) => i.kind != 'inbound')], item_view);
@@ -140,12 +211,24 @@ export function snapshot(db, data, name, current) {
   };
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {string} kind
+ */
 export function defaults(db, data, name, kind) {
   require_ok(kind in ['dns_rule', 'route_rule'], 'invalid_scope');
   return map(template_rules(kind, read_items(db, name, document(data[profile_key(name)]))), item_view);
 };
 
 // A shared inbound rename affects every document and the API listener.
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {array} before
+ * @param {object} after
+ */
 export function rewrite_listeners(db, data, before, after) {
   const local = read_items(db, '@device', after);
   // Process the shared listeners once, avoiding a second rename in a swap.

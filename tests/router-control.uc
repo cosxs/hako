@@ -4,12 +4,17 @@
 import * as fs from 'fs';
 import { connect } from 'ubus';
 if (ARGV[0] != '--disposable') die('requires --disposable');
-const bus = connect(null, 15);
+const bus = connect(null, 15) ?? die('ubus connection failed');
+/**
+ * @param {string} method
+ * @param {object} [params]
+ */
 function call(method, params) {
   const r = bus.call('luci.hako', method, params ?? {});
   if (!r || (r.error && !(method in ['apply_status','status']))) die(method + ' failed: ' + r?.error);
   return r;
 }
+/** @param {string} phase */
 function wait(phase) {
   for (let i=0; i<130; i++) {
     const state = call('apply_status');
@@ -18,6 +23,10 @@ function wait(phase) {
   }
   die('timeout ' + phase);
 }
+/**
+ * @param {string} method
+ * @param {object} args
+ */
 function edit(method, args) {
   const result = call(method, { ...args, revision: call('profile_list').revision });
   if (!result.saved) die(method);
@@ -25,7 +34,9 @@ function edit(method, args) {
 }
 const before = wait('applied');
 if (before.running_profile != 'default') die('requires active default');
-const doc = json(call('profile_export', {profile:'default'}).content);
+const content = call('profile_export', {profile:'default'}).content;
+let doc;
+try { doc = json(content); } catch (e) { die('invalid exported profile'); }
 doc.ntp.inet4_bind_address = 'invalid';
 const bad = edit('profile_import', {title:'Broken candidate',content:sprintf('%J',doc)}).name;
 edit('profile_use',{profile:bad});

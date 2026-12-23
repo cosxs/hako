@@ -3,6 +3,12 @@ import { array, GROUPS } from './native.uc';
 
 // Resolve each namespace independently, against the final result of the batch.
 // Only known references are rewritten. Transport headers and user maps are data.
+/**
+ * @param {array} previous
+ * @param {array} source
+ * @param {array} local
+ * @param {function} [visit]
+ */
 export function update_references(previous, source, local, visit) {
   const changes = { inbound: {}, outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
   const current = {};
@@ -23,35 +29,53 @@ export function update_references(previous, source, local, visit) {
   if (!changed && !visit) return;
 
   let owner, field;
+  /**
+   * @param {string} kind
+   * @param {string|number|boolean|object|array|null} value
+   */
   function ref(kind, value) {
     if (visit && type(value) == 'string' && length(value)) visit(owner, field, kind, value);
     const table = changes[kind];
-    if (type(value) != 'string' || !exists(table, value)) return value;
+    if (type(value) != 'string' || !(value in table)) return value;
     if (!table[value]) die(`仍有配置引用 ${value}，请先修改引用`);
     return table[value];
   }
+  /**
+   * @param {object} obj
+   * @param {string} key
+   * @param {string} kind
+   */
   function rewrite(obj, key, kind) {
     field = key;
     const v = obj?.[key];
     if (type(v) == 'string') obj[key] = ref(kind, v);
     else if (type(v) == 'array') obj[key] = map(v, (s) => ref(kind, s));
   }
+  /**
+   * @param {object} obj
+   * @param {string} key
+   */
   function resolver(obj, key) {
     if (type(obj[key]) == 'object') rewrite(obj[key], 'server', 'dns_server');
     else rewrite(obj, key, 'dns_server');
   }
+  /**
+   * @param {{action: string, inbound: array, rules: array}} rule
+   * @param {boolean} dns
+   */
   function rule_refs(rule, dns) {
     rewrite(rule, 'rule_set', 'rule_set');
     rewrite(rule, 'outbound', 'outbound');
     if (dns || rule.action == 'resolve') rewrite(rule, 'server', 'dns_server');
     for (let tag in array(rule.inbound))
-      if (exists(changes.endpoint, tag) && length(filter(local, (i) => i.kind == 'inbound' && i.value.tag === tag)))
+      if (tag in changes.endpoint && length(filter(local, (i) => i.kind == 'inbound' && i.value.tag === tag)))
         die('入站与端点共用标签 ' + tag + '，请先消除规则引用歧义');
     // A rule can name an inbound or an endpoint. Apply exactly one rename.
+    /** @param {string} tag */
     function from(tag) {
       if (visit) visit(owner, 'inbound', 'origin', tag);
-      const kind = exists(changes.inbound, tag) ? 'inbound' : 'endpoint';
-      return exists(changes[kind], tag) ? ref(kind, tag) : tag;
+      const kind = tag in changes.inbound ? 'inbound' : 'endpoint';
+      return tag in changes[kind] ? ref(kind, tag) : tag;
     }
     if (type(rule.inbound) == 'array') rule.inbound = map(rule.inbound, from);
     else if (type(rule.inbound) == 'string') rule.inbound = from(rule.inbound);
@@ -62,13 +86,17 @@ export function update_references(previous, source, local, visit) {
       const renamed = {};
       for (let tag, value in rule[key]) {
         const name = ref('dns_server', tag);
-        if (exists(renamed, name)) die('DNS 映射键重名');
+        if (name in renamed) die('DNS 映射键重名');
         renamed[name] = value;
       }
       rule[key] = renamed;
     }
     for (let child in rule.rules ?? []) rule_refs(child, dns);
   }
+  /**
+   * @param {object} obj
+   * @param {boolean} [listener]
+   */
   function dial(obj, listener) {
     if (type(obj) == 'array') {
       for (let v in obj) dial(v);
@@ -80,14 +108,19 @@ export function update_references(previous, source, local, visit) {
         if (!(key in [ 'headers', 'extra_headers', 'users', 'rule_set' ]) && type(v) in [ 'object', 'array' ]) dial(v);
     }
   }
+  /** @param {string} tag */
   function removed(tag) {
-    return exists(changes.outbound, tag) && changes.outbound[tag] == null;
+    return tag in changes.outbound && changes.outbound[tag] == null;
   }
+  /**
+   * @param {object} obj
+   * @param {string} key
+   */
   function members(obj, key) {
     if (obj[key] == null) return;
     const tags = array(obj[key]);
     if (visit) for (let name in tags) visit(owner, key, key == 'include_other_group' ? 'group' : 'outbound', name);
-    if (!length(filter(tags, (tag) => exists(changes.outbound, tag)))) return;
+    if (!length(filter(tags, (tag) => tag in changes.outbound))) return;
     obj[key] = map(filter(tags, (s) => !removed(s)), (s) => ref('outbound', s));
   }
   for (let item in [ ...source, ...local ]) {

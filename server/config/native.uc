@@ -3,10 +3,35 @@
 'use strict';
 import { readfile, realpath } from 'fs';
 
+/**
+ * @typedef {object} SingBoxConfig
+ * @property {object} [log]
+ * @property {array} [inbounds]
+ * @property {array} [services]
+ * @property {object} [experimental]
+ * @property {object} [dns]
+ * @property {object} [ntp]
+ * @property {array} [http_clients]
+ * @property {array} [outbounds]
+ * @property {array} [endpoints]
+ * @property {object} [route]
+ */
+
+/**
+ * @typedef {object} GroupOptions
+ * @property {array} [include_other_group]
+ * @property {string} [include_all_proxies]
+ * @property {string} [policy_regex_filter]
+ * @property {object} [members]
+ * @property {object} [subscription]
+ */
+
+/** @param {string} name */
 export function valid_name(name) {
   return type(name) == 'string' && match(name, /^[a-z0-9_]{1,32}$/);
 };
 
+/** @param {{policy_path: string, subscription_enabled: string}} section */
 function subscription_enabled(section) {
   return !!section?.policy_path && section.subscription_enabled == '1';
 }
@@ -19,11 +44,22 @@ const SUBSCRIPTION_KEYS = [ 'policy_path', 'update_interval', 'external_policy_n
 const EXTRA = [ ...MEMBER_KEYS, ...SUBSCRIPTION_KEYS, 'subscription_enabled', 'last_update' ];
 const GROUPS = [ 'selector', 'urltest' ];
 
+/**
+ * @param {string|number|boolean|object|array|null} v
+ * @returns {array}
+ */
 function array(v) {
-  return type(v) == 'array' ? v : (v == null || v === '' ? [] : [v]);
+  if (type(v) == 'array') return v;
+  return v == null || v === '' ? [] : [v];
 }
 
+/** @param {string} tag */
+export function valid_tag(tag) {
+  return type(tag) == 'string' && length(trim(tag)) && !match(tag, /[\r\n]/);
+};
+
 // An omitted or zero port would make sing-box allocate a temporary port.
+/** @param {{listen: string, listen_port: integer}} v */
 function has_api_listener(v) {
   return type(v.listen) == 'string' && length(trim(v.listen)) &&
     type(v.listen_port) == 'int' && v.listen_port >= 1 && v.listen_port <= 65535;
@@ -31,6 +67,7 @@ function has_api_listener(v) {
 
 // Resolve relative paths as sing-box does with -D /var/run/hako. Only
 // compare normalized paths; keep the user's original spelling in JSON.
+/** @param {string} [path] */
 function state_path(path) {
   if (path == null || path === '') path = 'tailscale';
   if (type(path) != 'string') die('state_directory 必须是路径');
@@ -51,31 +88,45 @@ function state_path(path) {
   return '/' + join('/', tail);
 }
 
+/** @param {string} profile */
 function tailscale_base(profile) {
   if (!valid_name(profile)) die('配置标识无效');
   return (getenv('HAKO_TAILSCALE_ROOT') || '/etc/hako/tailscale') + '/' + profile + '/';
 }
 
 // Never use a mutable display tag as the Tailscale identity directory.
+/**
+ * @param {string} profile
+ * @param {string} id
+ */
 function tailscale_directory(profile, id) {
   if (!valid_name(profile) || !match(id, /^[A-Za-z0-9_]{1,64}$/)) die('端点标识无效');
   return tailscale_base(profile) + id;
 }
 
+/** @param {string} id */
 function profile_file(id) {
   if (!valid_name(id)) die('配置标识无效');
   return `${PROFILES}/${id}.json`;
 }
 
+/**
+ * @param {string} path
+ * @returns {object}
+ */
 function load_document(path) {
   let data;
-  try { data = json(readfile(path)); } catch (e) {}
+  const raw = readfile(path);
+  if (raw != null) {
+    try { data = json(raw); } catch (e) {}
+  }
   if (type(data) != 'object') die(`无法读取 JSON 对象 ${path}`);
   return data;
 }
 
 // A compact local identity, never used for authentication. Duplicate rules
 // are disambiguated by occurrence. A reordered rule takes its metadata along.
+/** @param {string} text */
 function fingerprint(text) {
   let n = 5381;
   for (let i = 0; i < length(text); i++)
@@ -83,6 +134,7 @@ function fingerprint(text) {
   return sprintf('%08x', n);
 }
 
+/** @param {string|number|boolean|object|array|null} v */
 function canonical(v) {
   if (type(v) == 'array') return map(v, canonical);
   if (type(v) != 'object') return v;
@@ -91,6 +143,11 @@ function canonical(v) {
   return result;
 }
 
+/**
+ * @param {string} kind
+ * @param {{tag: string}} value
+ * @param {object} counts
+ */
 function identity(kind, value, counts) {
   let key = kind;
   if (kind in [ 'dns_rule', 'route_rule' ])
@@ -102,6 +159,7 @@ function identity(kind, value, counts) {
   return occurrence ? `${key}_${occurrence}` : key;
 }
 
+/** @param {string} kind */
 function extension_keys(kind) {
   const fields = [ 'builtin', 'hidden' ];
   if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set', 'service' ])
@@ -112,6 +170,7 @@ function extension_keys(kind) {
 
 // Keep UCI options flat and stable. The editor and generator deal in
 // separate members and subscription objects, not provider fields on nodes.
+/** @param {GroupOptions} extra */
 function group_extra(extra) {
   const members = {
     include_other_group: array(extra.include_other_group),
@@ -127,6 +186,7 @@ function group_extra(extra) {
   return extra;
 }
 
+/** @param {{members: object, subscription: object}} extra */
 function storage_extra(extra) {
   if (!extra?.subscription) return extra ?? {};
   const sub = extra.subscription;
@@ -139,6 +199,10 @@ function storage_extra(extra) {
   return fields;
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {string} owner
+ */
 function extensions(uci, owner) {
   const result = {};
   uci.foreach('hako', 'extension', (s) => {
@@ -147,6 +211,13 @@ function extensions(uci, owner) {
   return result;
 }
 
+/**
+ * @param {uci.cursor|null} uci
+ * @param {string} owner
+ * @param {SingBoxConfig} doc
+ * @param {boolean} [runtime]
+ * @returns {array}
+ */
 function read_items(uci, owner, doc, runtime) {
   const items = [], counts = {}, records = uci ? extensions(uci, owner) : {};
   // An edited rule may still own its former content-derived ID when the
@@ -154,6 +225,10 @@ function read_items(uci, owner, doc, runtime) {
   const used = {}, reserved = {};
   for (let key, record in records)
     if (record.id) reserved[record.id] = true;
+  /**
+   * @param {string} kind
+   * @param {object|null} value
+   */
   function add(kind, value) {
     if (value == null) return;
     if (type(value) != 'object') die(`${kind} 必须是对象`);
@@ -200,10 +275,19 @@ function read_items(uci, owner, doc, runtime) {
 
 // Store only non-native properties. An item's id survives tag edits, so
 // subscriber cache names and bindings never depend on a display name.
+/**
+ * @param {uci.cursor} uci
+ * @param {object} prior
+ */
 function require_delete(uci, prior) {
   if (!uci.delete('hako', prior['.name'])) die('无法删除扩展记录');
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {string} owner
+ * @param {array} items
+ */
 function save_extras(uci, owner, items) {
   const existing = extensions(uci, owner);
   // Delete and recreate only changed bindings. A normal field edit leaves
@@ -222,11 +306,11 @@ function save_extras(uci, owner, items) {
     if (!length(keys(extra)) && item.id == key) continue;
     const prior = existing[key];
     const binding = { owner, key, id: item.id, ...extra };
-    if (prior) {
+    if (type(prior) == 'object') {
       delete existing[key];
-      const fields = filter(keys(prior), name => substr(name, 0, 1) != '.');
-      if (length(fields) == length(keys(binding)) &&
-          !length(filter(fields, name => sprintf('%J', prior[name]) !== sprintf('%J', binding[name])))) continue;
+      const names = filter(keys(prior), name => type(name) == 'string' && substr(name, 0, 1) != '.');
+      if (length(names) == length(keys(binding)) &&
+          !length(filter(names, name => sprintf('%J', prior[name]) !== sprintf('%J', binding[name])))) continue;
       require_delete(uci, prior);
     }
     const id = uci.add('hako', 'extension');
@@ -237,6 +321,7 @@ function save_extras(uci, owner, items) {
   for (let key, prior in existing) require_delete(uci, prior);
 }
 
+/** @param {object} v */
 function without_tag(v) {
   const data = { ...v };
   delete data.tag;
@@ -245,6 +330,10 @@ function without_tag(v) {
 
 // Raw JSON carries no IDs. A tag-only rename or a unique, unchanged
 // Tailscale state directory identifies a removed endpoint across a reorder.
+/**
+ * @param {array} previous
+ * @param {array} next
+ */
 function match_endpoints(previous, next) {
   const old = filter(previous, (s) => s.kind == 'endpoint');
   const rows = filter(next, (s) => s.kind == 'endpoint');
@@ -254,6 +343,7 @@ function match_endpoints(previous, next) {
   for (let row in added) {
     const candidates = filter(missing, (s) => s.value.type == row.value.type);
     if (!length(candidates)) continue;
+    /** @param {{kind: string, id: string, value: object, extra: object}} s */
     const key = (s) => s.value.type == 'tailscale' && s.value.state_directory
       ? state_path(s.value.state_directory) : without_tag(s.value);
     const signature = key(row);
@@ -270,6 +360,11 @@ function match_endpoints(previous, next) {
 
 // Device JSON has no IDs. Match unchanged tags first, then only unambiguous
 // tag-only edits. Never pair listeners by their position in an array.
+/**
+ * @param {uci.cursor} uci
+ * @param {object} current
+ * @param {object} next
+ */
 function save_device_items(uci, current, next) {
   const items = read_items(uci, '@device', next);
   const old = filter(read_items(uci, '@device', current), (i) => i.kind == 'inbound');
@@ -280,8 +375,8 @@ function save_device_items(uci, current, next) {
   for (let row in rows) {
     const v = row.value;
     if (v.tag) {
-      if (type(v.tag) != 'string' || !length(trim(v.tag)) || match(v.tag, /[\r\n]/)) die('入站标签无效');
-      if (exists(tags, v.tag)) die('重复的入站标签：' + v.tag);
+      if (!valid_tag(v.tag)) die('入站标签无效');
+      if (v.tag in tags) die('重复的入站标签：' + v.tag);
       tags[v.tag] = true;
     }
     const previous = filter(old, (i) => i.value.tag === v.tag && i.value.type == v.type)[0];
@@ -319,6 +414,12 @@ function save_device_items(uci, current, next) {
   save_extras(uci, '@device', items);
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {string} name
+ * @param {string} title
+ * @param {{url: string, interval: string}} [source]
+ */
 function set_profile(uci, name, title, source) {
   if (!valid_name(name)) die('配置标识无效');
   const id = 'profile_' + name;
@@ -333,12 +434,18 @@ function set_profile(uci, name, title, source) {
 }
 
 // Only the bundled template is marked. A user's identical rule stays editable.
+/** @param {{action: string, clash_mode: string}} rule */
 function route_marker(rule) {
   if (rule.action == 'sniff') return 'sniff';
   if (rule.action == 'hijack-dns') return 'hijack_dns';
   if (rule.clash_mode in [ 'Direct', 'Global' ]) return 'mode_' + lc(rule.clash_mode);
 }
 
+/**
+ * @param {object} doc
+ * @param {boolean} device
+ * @returns {array}
+ */
 function template_items(doc, device) {
   const items = read_items(null, device ? '@device' : '@template', doc);
   const dnsMarks = [ 'service_binding', 'fakeip' ];
@@ -359,6 +466,11 @@ function template_items(doc, device) {
   return items;
 }
 
+/**
+ * @param {uci.cursor} uci
+ * @param {string} owner
+ * @param {object} doc
+ */
 function seed(uci, owner, doc) {
   const items = template_items(doc, owner == '@device');
   save_extras(uci, owner, items);
@@ -371,8 +483,19 @@ export { ROOT, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, p
 
 // Reassemble the arrays owned by the editor. All other keys, including new
 // core features, stay on the original object. Preserve absent sections.
+/**
+ * @param {SingBoxConfig} doc
+ * @param {array} items
+ * @param {boolean} device
+ */
 function assemble(doc, items, device) {
+  /** @param {string} k */
   function entries(k) { return map(filter(items, (i) => i.kind == k), (i) => i.value); }
+  /**
+   * @param {object} obj
+   * @param {string} name
+   * @param {array} values
+   */
   function put(obj, name, values) {
     if (length(values) || exists(obj, name)) obj[name] = values;
   }

@@ -2,20 +2,40 @@
 'use strict';
 import { array, GROUPS } from './native.uc';
 
+/**
+ * @typedef {object} PolicyGroup
+ * @property {string} id
+ * @property {object} value
+ * @property {object} extra
+ */
+
+/** @param {{external_policy_name_prefix: string}} section */
 function subscription_prefix(section) {
-  return trim(section?.external_policy_name_prefix ?? '');
+  const prefix = section?.external_policy_name_prefix;
+  return type(prefix) == 'string' ? trim(prefix) : '';
 }
 
+/**
+ * @param {string} prefix
+ * @param {string} tag
+ */
 function subscription_node(prefix, tag) {
   return length(prefix) ? prefix + ' · ' + tag : tag;
 }
 
+/**
+ * @param {array} profileItems
+ * @param {array} items
+ * @param {{draft: object, quiet: boolean, sources: object}} options
+ */
 export function expand_groups(profileItems, items, options) {
   const disabled = map(filter(profileItems, (i) => i.kind in [ 'outbound', 'endpoint' ] && i.extra.enabled == '0'), (i) => i.value.tag);
+  /** @param {string|boolean|integer|null} value */
   function bool(value) {
     return value in [ '1', 'true', 'yes', 'on' ];
   }
 
+  /** @param {PolicyGroup} item */
   function tag(item) {
     return item.value.tag || item.id;
   }
@@ -28,6 +48,7 @@ export function expand_groups(profileItems, items, options) {
   const draft = options.draft;
   const draftNodes = [];
   const issues = [];
+  /** @param {string} message */
   function group_issue(message) {
     push(issues, message);
     if (!options.quiet) warn('hako: ' + message + '\n');
@@ -103,24 +124,31 @@ export function expand_groups(profileItems, items, options) {
 
   // A paused source can be the group's only member source. Keep the group in
   // the editable profile but omit it from the runtime if no members remain.
+  /** @param {PolicyGroup} group */
   function paused(group) {
     return !!group.extra.subscription?.policy_path && !group.extra.subscription.enabled;
   }
 
   // A provider can still be waiting for its first successful download.
   groups = filter(groups, (g) => !g.extra.subscription.enabled || hasMembers[g.id] ||
-    length(array(g.value.outbounds)) || length(g.extra.members.include_other_group) || g.extra.members.include_all_proxies);
+    length(array(g.value.outbounds)) || length(array(g.extra.members.include_other_group)) || g.extra.members.include_all_proxies);
 
+  /**
+   * @param {array} candidates
+   * @param {string} ref
+   */
   function find(candidates, ref) {
     for (let o in candidates)
       if (o.value.tag == ref) return o;
     return null;
   }
 
+  /** @param {string} ref */
   function resolve(ref) {
     return find(groups, ref) || find(proxies, ref) || external[ref] || length(filter(items, (v) => v.kind == 'endpoint' && v.value.tag == ref)) ? ref : null;
   }
 
+  /** @param {PolicyGroup} group */
   function global_group(group) {
     return group.id == 'global';
   }
@@ -129,6 +157,7 @@ export function expand_groups(profileItems, items, options) {
     return filter(groups, (g) => !global_group(g) && !bool(g.extra.hidden));
   }
 
+  /** @param {PolicyGroup} group */
   function group_refs(group) {
     const refs = [];
     for (let ref in [ ...array(group.value.outbounds), ...array(group.extra.members.include_other_group) ]) {
@@ -145,8 +174,13 @@ export function expand_groups(profileItems, items, options) {
     groupRefs[group.id] = group_refs(group);
 
   // the way from a group to another through the groups they take, or null
+  /**
+   * @param {PolicyGroup} from
+   * @param {PolicyGroup} to
+   * @param {object} [seen]
+   */
   function group_path(from, to, seen) {
-    if (from == to)
+    if (from.id === to.id)
       return [ from ];
 
     seen ??= {};
@@ -166,6 +200,7 @@ export function expand_groups(profileItems, items, options) {
   // Cache expanded members by section ID. Explicit group references stay
   // nested; include_other_group copies the referenced group's resolved list.
   const expanded = {};
+  /** @param {PolicyGroup} group */
   function group_members(group) {
     const id = group.id;
     if (expanded[id] != null)
@@ -174,9 +209,10 @@ export function expand_groups(profileItems, items, options) {
     const members = [];
     const seen = {};
     let pattern = null;
-    if (group.extra.members.policy_regex_filter) {
+    const expression = group.extra.members.policy_regex_filter;
+    if (type(expression) == 'string' && length(expression)) {
       try {
-        pattern = regexp(group.extra.members.policy_regex_filter, 'i');
+        pattern = regexp(expression, 'i');
       }
       catch (e) {
         if (id == '@draft') group.filter_error = '正则表达式无效';
@@ -184,12 +220,21 @@ export function expand_groups(profileItems, items, options) {
         pattern = false;
       }
     }
+    /**
+     * @param {string} name
+     * @param {boolean} [dynamic]
+     * @param {string} [original]
+     */
     function add(name, dynamic, original) {
-      if (seen[name] || (dynamic && (pattern === false || (pattern && !match(original ?? external[name]?.original ?? name, pattern)))))
-        return;
+      if (seen[name] || (dynamic && pattern === false)) return;
+      if (dynamic && type(pattern) == 'regexp') {
+        const label = original ?? external[name]?.original ?? name;
+        if (type(label) != 'string' || !match(label, pattern)) return;
+      }
       seen[name] = true;
       push(members, name);
     }
+    /** @param {PolicyGroup} other */
     function loop(other) {
       if (!other || !group_path(other, group))
         return false;
@@ -267,7 +312,7 @@ export function expand_groups(profileItems, items, options) {
   if (draft) {
     const group = { id: '@draft', value: { outbounds: draft.outbounds }, extra: { members: draft.members ?? {} } };
     const prefix = subscription_prefix(draft);
-    sourceNodes[group.id] = map(sourceNodes[draft.source] ?? draftNodes, (n) =>
+    sourceNodes[group.id] = map(array(sourceNodes[draft.source] ?? draftNodes), (n) =>
       ({ type: n.type, original: n.original, tag: subscription_node(prefix, n.original) }));
     const choices = group_members(group);
     const cached = map(draftNodes, (n) => ({ tag: n.tag, name: n.original }));
@@ -275,7 +320,7 @@ export function expand_groups(profileItems, items, options) {
   } else {
     const nodes = {};
     for (let id, entries in sourceNodes)
-      nodes[id] = map(entries, (n) => n.endpoint
+      nodes[id] = map(array(entries), (n) => n.endpoint
         ? { tag: n.tag, name: n.original, endpoint: n.type } : n.type == 'shadowtls'
         ? { tag: n.tag, name: n.original, hidden: true } : { tag: n.tag, name: n.original });
     report = { members: expanded, nodes, issues };

@@ -4,19 +4,69 @@ import * as loop from 'uloop';
 import * as fs from 'fs';
 import { discard, uuid } from './process.uc';
 
+/**
+ * @typedef {object} ManagerContext
+ * @property {string} dir
+ * @property {string} root
+ * @property {string} app
+ * @property {string} worker
+ * @property {boolean} live
+ * @property {string|null} [log]
+ * @property {object} tasks
+ */
+
+/**
+ * @typedef {object} ApplyTarget
+ * @property {integer} generation
+ * @property {string} [id]
+ * @property {boolean} [force]
+ * @property {string} [digest]
+ * @property {string} [profile]
+ * @property {object} [router]
+ * @property {string} kind
+ * @property {function} [cancel]
+ */
+
+/**
+ * @typedef {object} ApplyResult
+ * @property {string} [network_error]
+ * @property {string} [error]
+ * @property {boolean} [stale]
+ * @property {object} [network]
+ * @property {boolean} [stopped]
+ * @property {object} [failure]
+ * @property {boolean} [prepared]
+ * @property {string} [digest]
+ * @property {string} [profile]
+ * @property {object} [router]
+ * @property {boolean} [unchanged]
+ * @property {object} [mode]
+ * @property {integer} [pid]
+ * @property {integer} [applied]
+ */
+
 function millis() {
   const t = clock(true);
   return t[0] * 1000 + int(t[1] / 1000000);
 }
 
+/**
+ * @param {ManagerContext} ctx
+ * @param {function} store
+ * @param {function} dispatch
+ */
 export function application(ctx, store, dispatch) {
   const stats = { prepared: 0, discarded: 0, switches: 0, unchanged: 0, recoveries: 0 };
-  let desired, enabled = false, phase = 'recovering', live = {}, failure;
+  const desired = { enabled: false };
+  let phase = 'recovering', live = {}, failure;
   let job, prepared, timer, first, due, queued = false, closed, interrupted, reconcile = true;
   let restarts = [], force = false;
+  /** @param {string} message */
   function log(message) {
     if (!ctx.log) return;
-    const t = localtime(), file = fs.open(ctx.log, 'a', 0600);
+    const t = localtime();
+    if (!t) return;
+    const file = fs.open(ctx.log, 'a', 0600);
     if (!file) return;
     file.write(sprintf('%04d-%02d-%02d %02d:%02d:%02d %s\n', t.year, t.mon, t.mday, t.hour, t.min, t.sec, message));
     file.close();
@@ -25,18 +75,27 @@ export function application(ctx, store, dispatch) {
   stats.network_checks = 0;
   stats.network_changes = 0;
 
+  /** @param {object|null} active */
+  function network_status(active) {
+    return {
+      ...(net ?? { managed: false, services: [], lan: [] }),
+      error: netError ?? null, last_event: lastEvent ?? null, updated_at: lastRefresh ?? null,
+      refreshing: networkPending || active?.kind == 'network'
+    };
+  }
+
   function status() {
     return {
-      enabled, running: !!live.pid, core_pid: live.pid ?? null, clash_api: live.mode ?? null,
-      running_profile: live.profile ?? null, desired_generation: desired, applied_generation: live.applied ?? null,
+      enabled: desired.enabled, running: !!live.pid, core_pid: live.pid ?? null, clash_api: live.mode ?? null,
+      running_profile: live.profile ?? null, desired_generation: desired.generation, applied_generation: live.applied ?? null,
       active_generation: job?.generation ?? prepared?.generation ?? null,
       apply_state: phase, error: failure ?? null, rollback: failure?.rollback ?? null,
-      network: { ...(net ?? { managed: false, services: [], lan: [] }), error: netError ?? null, last_event: lastEvent ?? null,
-        updated_at: lastRefresh ?? null, refreshing: networkPending || job?.kind == 'network' },
+      network: network_status(job),
       stats
     };
   }
 
+  /** @param {boolean} immediate */
   function schedule(immediate) {
     const now = millis();
     // Configuration generations do not change for reload/restart. Remember
@@ -46,40 +105,49 @@ export function application(ctx, store, dispatch) {
     due = immediate ? now : min(now + 500, first + 2000);
     if (!job) {
       phase = 'pending';
-      timer.set(max(1, due - now));
+      timer?.set(max(1, due - now));
     }
   }
 
+  /**
+   * @param {integer} generation
+   * @param {boolean} on
+   */
   function observe(generation, on) {
-    if (generation === desired && on === enabled) return;
-    const startup = desired == null;
-    desired = generation;
-    enabled = on;
+    if (generation === desired.generation && on === desired.enabled) return;
+    const startup = desired.generation == null;
+    desired.generation = generation;
+    desired.enabled = on;
     failure = null;
-    if (!enabled) force = false;
+    if (!desired.enabled) force = false;
     // Private test buses never control the installed procd service.
     if (!ctx.live) { phase = 'stopped'; return; }
     // A save while already stopped only advances the stored generation.
-    if (!enabled && phase == 'stopped' && !job && !live.pid) return;
+    if (!desired.enabled && phase == 'stopped' && !job && !live.pid) return;
     if (prepared) {
       discard(prepared.id);
       prepared = null;
       stats.discarded++;
     }
-    schedule(startup || !enabled);
+    schedule(startup || !desired.enabled);
   }
 
+  /**
+   * @param {string} kind
+   * @param {ApplyTarget} target
+   * @param {ApplyResult} result
+   */
   function finish(kind, target, result) {
     job = null;
     if (closed) return;
-    const newer = target.generation != desired || queued;
+    const newer = target.generation != desired.generation || queued;
     if (kind == 'network') {
       lastRefresh = time();
       netError = result.network_error ?? result.error;
       if (!newer && (netError || result.stale)) {
         if (!netError) netError = 'input_changed';
         if (!failure || failure.stage == 'network') {
-          failure = { generation: desired, stage: 'network', code: netError };
+          failure = { generation: desired.generation, stage: 'network', code: netError };
           phase = 'failed';
         }
         return;
@@ -89,25 +157,25 @@ export function application(ctx, store, dispatch) {
       net = result.network;
       netError = null;
       lastRefresh = time();
-      if (net.changed) stats.network_changes++;
+      if (net?.changed) stats.network_changes++;
     }
     if (result.stopped || result.failure?.rollback == 'failed') { net = null; netError = null; }
     if ((kind == 'prepare' && newer) || (result.stale && kind in ['prepare', 'activate'])) {
-      if (target.force && enabled) force = true;
-      discard(target.id);
+      if (target.force && desired.enabled) force = true;
+      if (target.id) discard(target.id);
       stats.discarded++;
     } else if (result.prepared && result.digest && kind == 'prepare') {
       target.digest = result.digest;
       target.profile = result.profile;
       target.router = result.router;
       prepared = target;
-      timer.set(1);
+      timer?.set(1);
       return;
     } else if (result.error) {
       if (kind == 'activate' || kind == 'reconcile') live = {};
       // procd can have accepted a switch even if its worker never replied.
       // Inspect the durable receipt and actual instance before reporting it.
-      if (kind == 'activate' && enabled && result.error in ['worker_failed', 'timeout']) {
+      if (kind == 'activate' && desired.enabled && result.error in ['worker_failed', 'timeout']) {
         interrupted = target.generation;
         reconcile = true;
         schedule(true);
@@ -126,31 +194,35 @@ export function application(ctx, store, dispatch) {
     if (newer) {
       failure = null;
       phase = 'pending';
-      timer.set(max(1, due - millis()));
+      timer?.set(max(1, due - millis()));
       return;
     }
     if (result.stale) {
-      failure = { generation: desired, stage: kind, code: 'input_changed' };
+      failure = { generation: desired.generation, stage: kind, code: 'input_changed' };
     }
     if (result.network_error) {
       netError = result.network_error;
-      failure = { generation: desired, stage: 'network', code: netError };
+      failure = { generation: desired.generation, stage: 'network', code: netError };
     }
     if (kind != 'network' || result.network?.changed) {
-      if (failure) log(sprintf('第 %d 代应用失败 (%s, %s)', desired, failure.code, failure.rollback));
+      if (failure) log(sprintf('第 %d 代应用失败 (%s, %s)', target.generation, failure.code, failure.rollback));
       else if (result.stopped) log('代理已停止，已清理接管规则');
-      else if (live.pid && live.applied === desired) log(sprintf('第 %d 代已生效，PID %d', desired, live.pid));
+      else if (live.pid && live.applied === desired.generation) log(sprintf('第 %d 代已生效，PID %d', target.generation, live.pid));
     }
     if (failure) phase = 'failed';
-    else if (!enabled) phase = 'stopped';
-    else if (live.pid && live.applied === desired) phase = 'applied';
+    else if (!desired.enabled) phase = 'stopped';
+    else if (live.pid && live.applied === desired.generation) phase = 'applied';
     else if (kind == 'reconcile') schedule(true);
     else {
       phase = 'failed';
-      failure = { generation: desired, stage: kind, code: 'unconfirmed' };
+      failure = { generation: desired.generation, stage: kind, code: 'unconfirmed' };
     }
   }
 
+  /**
+   * @param {string} kind
+   * @param {ApplyTarget} target
+   */
   function execute(kind, target) {
     target.kind = kind;
     job = target;
@@ -161,18 +233,18 @@ export function application(ctx, store, dispatch) {
   function advance() {
     if (closed || job || !ctx.live) return;
     const config = store();
-    if (enabled && config.installing) { timer.set(300); return; }
-    if (enabled && (config.saving || config.queued)) { timer.set(20); return; }
+    if (desired.enabled && config.installing) { timer?.set(300); return; }
+    if (desired.enabled && (config.saving || config.queued)) { timer?.set(20); return; }
     queued = false;
-    if (enabled && (config.error || config.desired_generation !== desired)) {
-      failure = { generation: desired, stage: 'prepare', code: 'input_changed' };
+    if (desired.enabled && (config.error || config.desired_generation !== desired.generation)) {
+      failure = { generation: desired.generation, stage: 'prepare', code: 'input_changed' };
       phase = 'failed';
       return;
     }
-    const target = prepared ?? { id: uuid(), generation: desired };
+    const target = prepared ?? { id: uuid(), generation: desired.generation };
     prepared = null;
     first = null;
-    if (!enabled) {
+    if (!desired.enabled) {
       phase = 'stopping';
       interrupted = null;
       reconcile = false;
@@ -196,49 +268,51 @@ export function application(ctx, store, dispatch) {
     }
   }
 
+  /** @param {string} reason */
   function refresh(reason) {
-    if (!enabled || closed || !ctx.live) return false;
+    if (!desired.enabled || closed || !ctx.live) return false;
     lastEvent = reason;
     networkPending = true;
-    networkTimer.set(300);
+    networkTimer?.set(300);
     return true;
   }
 
   networkTimer = loop.timer(-1, function() {
-    if (closed || !enabled || !ctx.live) { networkPending = false; return; }
-    if (job || prepared || store().installing || store().saving || phase == 'pending') { networkTimer.set(250); return; }
+    if (closed || !desired.enabled || !ctx.live) { networkPending = false; return; }
+    if (job || prepared || store().installing || store().saving || phase == 'pending') { networkTimer?.set(250); return; }
     networkPending = false;
     if (!live.pid || !net?.managed) return;
     stats.network_checks++;
-    execute('network', { generation: desired });
-  });
-  timer = loop.timer(-1, advance);
+    execute('network', { generation: desired.generation });
+  }) ?? die('timer_failed');
+  timer = loop.timer(-1, advance) ?? die('timer_failed');
   const watch = loop.interval(1000, function() {
-    if (!enabled || job || !live.pid || store().installing) return;
+    if (!desired.enabled || job || !live.pid || store().installing) return;
     if (fs.readlink('/proc/' + live.pid + '/exe') == '/usr/bin/sing-box') return;
     live = {};
     const now = millis();
     restarts = filter(restarts, (t) => now - t < 60000);
     if (length(restarts) >= 3) {
       phase = 'failed';
-      failure = { generation: desired, stage: 'recover', code: 'restart_limit' };
+      failure = { generation: desired.generation, stage: 'recover', code: 'restart_limit' };
       return;
     }
     stats.recoveries++;
     push(restarts, now);
     reconcile = true;
     schedule(true);
-  });
+  }) ?? die('timer_failed');
 
   return {
     status, observe, refresh,
     stop: function() {
-      if (!ctx.live || enabled) return;
+      if (!ctx.live || desired.enabled) return;
       failure = null;
       schedule(true);
     },
+    /** @param {boolean} [restart] */
     reload: function(restart) {
-      if (!enabled || !ctx.live) return;
+      if (!desired.enabled || !ctx.live) return;
       force = force || !!restart;
       if (prepared) {
         discard(prepared.id);
@@ -248,9 +322,10 @@ export function application(ctx, store, dispatch) {
       failure = null;
       schedule(true);
     },
+    /** @param {{args: object, reply: function, defer: function}} req */
     retry: function(req) {
-      if (!ctx.live || !enabled || phase != 'failed') return req.reply({ error: 'not_retryable' });
-      if (req.args.desired_generation !== desired) return req.reply({ error: 'revision_conflict' });
+      if (!ctx.live || !desired.enabled || phase != 'failed') return req.reply({ error: 'not_retryable' });
+      if (req.args.desired_generation !== desired.generation) return req.reply({ error: 'revision_conflict' });
       failure = null;
       restarts = [];
       schedule(true);
@@ -261,7 +336,7 @@ export function application(ctx, store, dispatch) {
       networkTimer.cancel();
       timer.cancel();
       watch.cancel();
-      if (job?.cancel) job.cancel();
+      if (job && job.cancel) job.cancel();
       if (prepared) discard(prepared.id);
     }
   };

@@ -5,11 +5,27 @@ import * as network from '../network/takeover.uc';
 import * as core from './process.uc';
 import { contents, hashes, lock_store, recover, replace, require_ok, state } from '../store/transaction.uc';
 import { settings } from '../store/profile.uc';
-import { validate } from '../config/model.uc';
+import { active_profile, document, validate } from '../config/model.uc';
+
+/**
+ * @typedef {object} ApplyRequest
+ * @property {integer} generation
+ * @property {integer} [interrupted]
+ * @property {string} [id]
+ * @property {boolean} [force]
+ * @property {string} [digest]
+ * @property {object} [router]
+ * @property {string} [profile]
+ */
 
 const root = '/etc/hako';
 const history = 'recovery.json';
 
+/**
+ * @param {integer} generation
+ * @param {boolean} enabled
+ * @param {boolean} read
+ */
 function target(generation, enabled, read) {
   const lock = lock_store(root);
   recover();
@@ -38,6 +54,7 @@ export function shutdown() {
   lock.close();
 };
 
+/** @param {exception|string} err */
 function error_code(err) {
   const code = '' + err;
   return code in ['mode_failed','network_conflict','network_state','invalid_policy','invalid_mark','invalid_ipv6_prefix',
@@ -47,16 +64,21 @@ function error_code(err) {
     ? code : 'storage_error';
 }
 
+/**
+ * @param {string} kind
+ * @param {ApplyRequest} request
+ * @param {string} job
+ */
 export function apply_job(kind, request, job) {
   const lock = core.switch_lock();
   const generation = request.generation;
   if (kind == 'halt') {
     // Check the stop intent alone. A damaged JSON document must never
     // prevent an owned proxy from being stopped.
-    const lock = lock_store(root);
+    const storeLock = lock_store(root);
     recover();
     const control = state();
-    lock.close();
+    storeLock.close();
     if (control?.enabled || control?.desired_generation !== generation) return { stale: true };
     stop();
     core.prune(null);
@@ -64,9 +86,14 @@ export function apply_job(kind, request, job) {
   }
   const input = target(generation, true, kind == 'prepare');
   if (!input) return { stale: true };
-  const record = fs.stat(history) ? json(fs.readfile(history)) : {};
+  const record = fs.stat(history) ? document(fs.readfile(history)) : {};
   let active = core.instance();
   let good = record.good, net, mode;
+  /**
+   * @param {object} plan
+   * @param {{mode: string}} router
+   * @param {string} id
+   */
   function install(plan, router, id) {
     stop();
     network.begin(plan, id);
@@ -76,8 +103,9 @@ export function apply_job(kind, request, job) {
     net = network.activate(plan, router, active);
   }
   function live() {
-    return active?.pid && active.id === good?.id ? { pid: active.pid, id: active.id, applied: good.generation, profile: good.profile, network: net, mode } : {};
+    return active && active.pid && good && active.id === good.id ? { pid: active.pid, id: active.id, applied: good.generation, profile: good.profile, network: net, mode } : {};
   }
+  /** @param {{good: object, failure: object}} next */
   function publish(next) {
     // One durable pointer for the complete good plan and any rejected target.
     // It never overwrites a user's newer store revision.
@@ -101,6 +129,11 @@ export function apply_job(kind, request, job) {
     good = { ...good, id };
     return true;
   }
+  /**
+   * @param {string} stage
+   * @param {object|string} reason
+   * @param {string} [rollback]
+   */
   function fail(stage, reason, rollback) {
     const failure = { generation, stage, code: error_code(reason), rollback };
     publish({ good, failure });
@@ -141,8 +174,9 @@ export function apply_job(kind, request, job) {
   const id = request.id;
   if (kind == 'prepare') {
     try {
+      if (type(input) != 'object') die('storage_error');
       const db = settings(job, input.settings);
-      const profile = db.get('hako', 'main', 'profile');
+      const profile = active_profile(db);
       const generated = validate(db, input, profile, true);
       const plan = generated.config;
       const router = db.get_all('hako', 'router') ?? {};
@@ -173,6 +207,8 @@ export function apply_job(kind, request, job) {
 
   // Recheck under the file lock before switching. The lock is released for
   // startup and readiness, so another save can proceed during this operation.
+  const router = request.router ?? die('invalid_run');
+  if (!id) die('invalid_run');
   if (core.digest(id) !== request.digest) {
     core.discard(id);
     return fail('check', 'invalid_run', 'not_needed');
@@ -180,12 +216,12 @@ export function apply_job(kind, request, job) {
   if (!target(generation, true, false)) return { stale: true };
   try {
     const plan = core.checked_plan(id);
-    install(plan, request.router, id);
+    install(plan, router, id);
     if (!state()?.enabled || fs.stat(core.base + '/stopping')) {
       stop();
       return { stopped: true };
     }
-    publish({ good: { generation, id, profile: request.profile, plan, router: request.router } });
+    publish({ good: { generation, id, profile: request.profile, plan, router } });
     return live();
   } catch (e) {
     let rollback = good ? 'failed' : 'unavailable';

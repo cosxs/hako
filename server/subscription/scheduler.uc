@@ -4,11 +4,32 @@ import * as loop from 'uloop';
 import * as fs from 'fs';
 import { run } from '../tasks.uc';
 
+/**
+ * @typedef {object} ManagerContext
+ * @property {string} dir
+ * @property {string} root
+ * @property {string} app
+ * @property {string} worker
+ * @property {boolean} live
+ * @property {string|null} [log]
+ * @property {object} tasks
+ */
+
 // One network worker, independent of both the commit queue and application
 // worker. Task records never include URLs, request headers or node data.
+/**
+ * @param {ManagerContext} ctx
+ * @param {{status: function}} apply
+ * @param {function} submit
+ */
 export function subscriptions(ctx, apply, submit) {
   const tasks = {}, queue = [], pending = {}, retries = {};
   let working, scan, closed = false;
+  /**
+   * @param {{task: object, key: string, req: object, generation: integer}} item
+   * @param {string|null} error
+   * @param {object} [result]
+   */
   function finish(item, error, result) {
     ctx.tasks.finish(item.task, error, result);
     delete tasks[item.task.task_id];
@@ -18,6 +39,12 @@ export function subscriptions(ctx, apply, submit) {
     fs.unlink(ctx.dir + '/source-' + item.task.task_id);
     delete item.req;
   }
+  /**
+   * @param {{task: object, key: string, req: object, generation: integer}} item
+   * @param {object} source
+   * @param {string|null} checked
+   * @param {integer} retries
+   */
   function publish(item, source, checked, retries) {
     const input = { ...item.req, task: item.task.task_id, source, checked };
     item.task.state = 'publishing';
@@ -57,6 +84,10 @@ export function subscriptions(ctx, apply, submit) {
       publish(item, reply.source, null, 0);
     });
   }
+  /**
+   * @param {{method: string, title: string, profile: string, id: string}} req
+   * @param {boolean} [replaced]
+   */
   function enqueue(req, replaced) {
     const key = req.method == 'remote' ? 'new:' + req.title : req.profile + '/' + (req.id ?? '');
     if (pending[key] && !replaced) return { task_id: pending[key], state: tasks[pending[key]].task.state };
@@ -99,9 +130,9 @@ export function subscriptions(ctx, apply, submit) {
       }
     });
   }
-  const timer = loop.interval(200, tick);
-  const initial = loop.timer(1500, due);
-  const periodic = loop.interval(60000, due);
+  const timer = loop.interval(200, tick) ?? die('timer_failed');
+  const initial = loop.timer(1500, due) ?? die('timer_failed');
+  const periodic = loop.interval(60000, due) ?? die('timer_failed');
   return {
     enqueue,
     close: function() {

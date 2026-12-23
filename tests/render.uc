@@ -1,15 +1,17 @@
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
+import { load_document } from '../server/config/native.uc';
 import { render } from '../server/config/render.uc';
 
 const root = ARGV[0];
-const db = cursor(root, root + '/.uci');
+const db = cursor(root, root + '/.uci') ?? die('UCI cursor failed');
 const profile = db.get('hako', 'main', 'profile');
+if (type(profile) != 'string') die('missing profile');
 const folder = root + '/subscriptions/' + profile;
 const sources = {};
 for (let file in fs.lsdir(folder) ?? [])
-  sources[substr(file, 0, -5)] = json(fs.readfile(folder + '/' + file));
-const result = render(db, profile, json(fs.readfile(root + '/profile.json')),
-  json(fs.readfile(root + '/sing-box.json')), { sources });
+  sources[substr(file, 0, -5)] = load_document(folder + '/' + file);
+const result = render(db, profile, load_document(root + '/profile.json'),
+  load_document(root + '/sing-box.json'), { sources });
 printf("%.J\n", result.config);

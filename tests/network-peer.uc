@@ -2,11 +2,11 @@
 'use strict';
 import * as socket from 'socket';
 const address = ARGV[0];
-const c = socket.connect(address, '53', null, 2000);
-if (!c) die(socket.error());
+const c = socket.connect(address, '53', null, 2000) ?? die(socket.error());
 const query = '\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00' +
   '\x03tcp\x04hako\x04test\x00\x00\x01\x00\x01';
 c.send(chr(0, length(query)) + query);
+/** @param {integer} size */
 function read(size) {
   let data = '';
   while (length(data) < size) {

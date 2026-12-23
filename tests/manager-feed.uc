@@ -2,8 +2,8 @@
 import * as fs from 'fs';
 import * as socket from 'socket';
 
-const server = socket.listen('127.0.0.1', '0');
-fs.writefile(ARGV[0] + '/port', '' + server.sockname().port);
+const server = socket.listen('127.0.0.1', '0') ?? die(socket.error());
+fs.writefile(ARGV[0] + '/port', '' + (server.sockname() ?? die(socket.error())).port);
 while (true) {
   const stream = server.accept();
   if (!stream) continue;

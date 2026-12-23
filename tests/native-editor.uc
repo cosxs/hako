@@ -1,12 +1,11 @@
 // Exercise the native editor on disposable documents, including fields that a
 // particular core build may not implement. No real UCI file is ever committed.
 'use strict';
-import { readfile } from 'fs';
 import { cursor } from 'uci';
-import { read_items, load_document, seed, TEMPLATES } from '../server/config/native.uc';
+import { array, read_items, load_document, seed, TEMPLATES } from '../server/config/native.uc';
 import { change_profile, change_settings, settings, item_view, template_rules } from '../server/config/editor.uc';
 
-const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
+const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR')) ?? die('UCI cursor failed');
 const name = 'editor_test';
 const doc = load_document(TEMPLATES + '/default.json');
 const site = load_document(TEMPLATES + '/sing-box.json');
@@ -18,16 +17,25 @@ function view() {
   return { revision, items: map([ ...read_items(db, name, doc), ...filter(read_items(db, '@device', site), i => i.kind != 'inbound') ], item_view) };
 }
 
+/** @param {string} kind */
 function items(kind) {
   return filter(view().items, (row) => row.kind == kind);
 }
 
+/**
+ * @param {array} ops
+ * @param {integer} [rev]
+ */
 function edit(ops, rev) {
   const result = change_profile(db, name, doc, site, { revision: rev ?? revision, ops }, revision);
   revision++;
   return result;
 }
 
+/**
+ * @param {object} op
+ * @param {integer} [revision]
+ */
 function rejected(op, revision) {
   let failed = false;
   const before = sprintf('%J', [ site, doc, view() ]);
@@ -42,7 +50,7 @@ if (length(outbounds) != 2 || outbounds[0].id != 'direct' || outbounds[1].id != 
     !outbounds[0].extra.hidden || !outbounds[1].extra.hidden ||
     outbounds[0].value.tag != 'DIRECT' || join(',', outbounds[1].value.outbounds) != 'DIRECT')
   die('new profiles should contain only built-in DIRECT and Global');
-const controllers = json(readfile(sourcepath(0, true) + '/clash-controller.json'));
+const controllers = load_document(sourcepath(0, true) + '/clash-controller.json');
 const clash = items('clash_api')[0];
 if (clash.value.external_controller !== '127.0.0.1:9090') die('missing default Clash API address');
 const changeController = { kind: 'clash_api', action: 'set', id: clash.id };
@@ -52,7 +60,7 @@ rejected({ ...changeController, unset: [ 'external_controller' ] });
 for (let address in controllers.valid)
   edit([ { ...changeController, value: { external_controller: address } } ]);
 edit([ { ...changeController, value: { external_controller: '127.0.0.1:9090' }, unset: [ 'secret' ] } ]);
-if (exists(site.experimental.clash_api, 'secret')) die('Clash API secret must remain optional');
+if (('secret' in site.experimental.clash_api)) die('Clash API secret must remain optional');
 
 if (items('dns')[0].value.rules || items('dns')[0].value.servers || items('route')[0].value.rule_set ||
     items('route')[0].value.rules || length(items('inbound')) || length(items('route_rule')) != 6)
@@ -72,7 +80,7 @@ edit([
 ]);
 if (site.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
     site.experimental.cache_file.buffer_size !== 2097152 || items('service')[0].extra.enabled !== false ||
-    exists(site.services[0], 'enabled')) die('native primitive types or metadata');
+    ('enabled' in site.services[0])) die('native primitive types or metadata');
 rejected({ action: 'set', kind: 'ntp', id: 'ntp', value: { enabled: true } }, stale);
 rejected({ action: 'set', kind: 'route', id: 'route', value: { rules: [] } });
 rejected({ action: 'set', kind: 'dns', id: 'dns', value: { servers: [] } });
@@ -85,7 +93,7 @@ rejected({ action: 'add', kind: 'outbound', id: 'group', value: {
   type: 'selector', tag: 'Group', outbounds: [ 'DIRECT' ], policy_path: 'forbidden' } });
 rejected({ action: 'set', kind: 'dns_rule', id: dns[0].id, extra: { builtin: 'fakeip' } });
 for (let rule in [ dns[0], route[4] ]) {
-  if (exists(rule.extra, 'comment')) die('unexpected rule comment in template');
+  if (('comment' in rule.extra)) die('unexpected rule comment in template');
   rejected({ action: 'set', kind: rule.kind, id: rule.id, extra: { comment: 'retired' } });
 }
 
@@ -123,7 +131,7 @@ const ordered = items('route_rule'), custom = items('dns_rule')[0];
 if (ordered[0].id != route[0].id || ordered[4].id != 'manual_rule' || ordered[6].id != old.id ||
     ordered[6].extra.enabled !== false || !ordered[4].extra.enabled ||
     custom.extra.enabled !== false || custom.value.rules[0].query_type[0] !== 28 ||
-    custom.value.rules[1].rules[0].domain != 'x.test' || exists(custom.value, 'comment'))
+    custom.value.rules[1].rules[0].domain != 'x.test' || ('comment' in custom.value))
   die('native rules lost order or metadata');
 
 edit([ { kind: 'dns_rule', action: 'restore' } ]);
@@ -195,7 +203,7 @@ if (doc.ntp.domain_resolver != 'lan' || doc.route.default_domain_resolver.server
     doc.route.default_domain_resolver.rewrite_ttl !== 0 || doc.dns.final != 'lan' ||
     doc.http_clients[0].domain_resolver.server != 'lan' || doc.dns.rules[2].server != 'lan' ||
     doc.dns.rules[2].preferred_by != 'lan' || doc.dns.rules[2].dns_search_domain.lan != 'home' ||
-    doc.dns.rules[2].dns_server_address.lan[0] != '192.0.2.1' || exists(doc.dns.rules[2].dns_search_domain, 'custom') ||
+    doc.dns.rules[2].dns_server_address.lan[0] != '192.0.2.1' || ('custom' in doc.dns.rules[2].dns_search_domain) ||
     doc.route.default_http_client != 'changed-client' || site.services[0].dashboard.http_client != 'changed-client' ||
     site.services[0].dashboard.extra_test_key !== false || doc.http_clients[0].headers.http_client != 'HTTP Client')
   die('native DNS and client references');
@@ -209,7 +217,7 @@ edit([ { action: 'delete', kind: 'service', id: 'api' } ]);
 if (length(site.services) != 1 || site.services[0].listen_port != 9001 || !items('service')[0].extra.enabled)
   die('deleting one API must keep the other service and its metadata');
 edit([ { action: 'delete', kind: 'service', id: 'second' } ]);
-if (exists(site, 'services') || length(items('service'))) die('deleted API survived in the device file');
+if (('services' in site) || length(items('service'))) die('deleted API survived in the device file');
 rejected({ action: 'delete', kind: 'log', id: log.id });
 change_settings(db, { logs: { retention_days: '12' }, router: { bypass_user: [ 'dnsmasq', 'nobody' ] } });
 const prefs = settings(db);
@@ -236,7 +244,7 @@ for (let patch in [ { type: 'unknown' }, { tag: 'tun-in' }, { address: [] }, { a
   { peers: [ { ...peer, allowed_ips: [] } ] }, { enabled: true } ])
   rejected({ ...wg, action: 'add', value: { ...tunnel, ...patch }, extra: { enabled: false } });
 edit([ { ...wg, action: 'add', value: tunnel, extra: { enabled: false } } ]);
-if (items('endpoint')[0].extra.enabled || exists(doc.endpoints[0], 'enabled')) die('endpoint switch scope');
+if (items('endpoint')[0].extra.enabled || ('enabled' in doc.endpoints[0])) die('endpoint switch scope');
 edit([
   { ...wg, action: 'set', extra: { enabled: true } },
   { kind: 'route_rule', action: 'add', id: 'wg_match', value: { type: 'logical', mode: 'or',
@@ -248,8 +256,8 @@ edit([
   { kind: 'dns_rule', action: 'set', id: 'lookup', value: { inbound: [ 'lan' ] } }
 ]);
 edit([ { ...wg, action: 'set', value: { tag: 'office' } } ]);
-const via = filter(doc.outbounds, (v) => v.tag == 'via')[0];
-const matchRule = filter(doc.route.rules, (v) => v.outbound == 'office')[0];
+const via = filter(array(doc.outbounds), (v) => v.tag == 'via')[0];
+const matchRule = filter(array(doc.route.rules), (v) => v.outbound == 'office')[0];
 if (items('endpoint')[0].id != 'wg' || !items('endpoint')[0].extra.enabled || doc.endpoints[0].domain_resolver != 'lan' ||
     doc.http_clients[0].detour != 'office' || doc.route.final != 'office' || doc.dns.rules[2].inbound[0] != 'office' ||
     doc.dns.rules[2].preferred_by != 'lan' || matchRule.rules[0].inbound != 'office' ||

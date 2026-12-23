@@ -4,8 +4,48 @@ import * as loop from 'uloop';
 import { run } from '../tasks.uc';
 import { subscriptions } from '../subscription/scheduler.uc';
 
+/**
+ * @typedef {object} ManagerContext
+ * @property {string} dir
+ * @property {string} root
+ * @property {string} app
+ * @property {string} worker
+ * @property {boolean} live
+ * @property {string|null} [log]
+ * @property {object} tasks
+ */
+
+/**
+ * @typedef {object} RpcRequest
+ * @property {object} args
+ * @property {function} reply
+ * @property {function} defer
+ */
+
+/**
+ * @typedef {object} ApplyScheduler
+ * @property {function} status
+ * @property {function} observe
+ * @property {function} reload
+ * @property {function} stop
+ */
+
+/**
+ * @typedef {object} ConfigDelta
+ * @property {array} changed
+ * @property {object} [settings]
+ * @property {string} [name]
+ * @property {object} [row]
+ * @property {string} revision
+ * @property {integer} desired_generation
+ */
+
 // The active profile. The manager publishes complete snapshots only.
 // Disk reads, UCI parsing, write transactions and recovery run in children.
+/**
+ * @param {ManagerContext} ctx
+ * @param {ApplyScheduler} apply
+ */
 export function configuration(ctx, apply) {
   const readers = [], writes = [];
   let view, revision, generation, error, building, writing, closed = false;
@@ -22,6 +62,11 @@ export function configuration(ctx, apply) {
     };
   }
 
+  /**
+   * @param {array} queue
+   * @param {RpcRequest} req
+   * @param {object} [data]
+   */
   function wait(queue, req, data) {
     if (length(queue) >= 16) return req.reply({ error: 'busy' });
     req.defer();
@@ -35,13 +80,16 @@ export function configuration(ctx, apply) {
     push(queue, entry);
   }
 
+  /** @param {array} queue */
   function take(queue) {
     const entry = shift(queue);
     entry.timer.cancel();
     return entry;
   }
 
+  /** @param {{profile: string, scope: string}} args */
   function project(args) {
+    if (!view) return { error: error || 'snapshot_invalid' };
     if (args.profile && args.profile != view.name) return { error: 'revision_conflict', revision };
     if (args.scope == 'inbound') return { revision, items: view.inbounds };
     if (args.scope == 'settings') return { revision, settings: view.settings };
@@ -53,7 +101,7 @@ export function configuration(ctx, apply) {
   function deliver() {
     while (length(readers)) {
       const req = take(readers).req;
-      req.reply(view ? project(req.args) : { error: error || 'snapshot_invalid' });
+      req.reply(project(req.args));
     }
   }
 
@@ -64,6 +112,7 @@ export function configuration(ctx, apply) {
     retries = 0;
   }
 
+  /** @param {boolean} audit */
   function build(audit) {
     if (closed || writing || building || length(writes)) return;
     const base = epoch;
@@ -71,7 +120,7 @@ export function configuration(ctx, apply) {
       building = null;
       if (closed) return;
       if (base != epoch || writing) {
-        if (!view) warm.set(1);
+        if (!view) warm?.set(1);
         return;
       }
       if (reply.unchanged && view && reply.revision === revision) return;
@@ -85,7 +134,7 @@ export function configuration(ctx, apply) {
       if (!valid) {
         view = null;
         error = reply.error || 'snapshot_invalid';
-        if ((!reply.error || reply.error == 'worker_failed') && !retries++) { warm.set(50); return; }
+        if ((!reply.error || reply.error == 'worker_failed') && !retries++) { warm?.set(50); return; }
       } else {
         view = next;
         revision = next.revision;
@@ -103,6 +152,10 @@ export function configuration(ctx, apply) {
 
   // Apply only projections from a confirmed commit on the current view.
   // Batch edits, reorders and metadata changes always rebuild the snapshot.
+  /**
+   * @param {{revision: string, scope: string}} input
+   * @param {ConfigDelta} reply
+   */
   function rebase(input, reply) {
     if (!view || input.revision !== view.revision || length(reply.changed) != 1) return false;
     if (input.scope == 'settings' && reply.changed[0] == 'settings' && reply.settings) {
@@ -110,9 +163,12 @@ export function configuration(ctx, apply) {
     } else if (input.scope == 'profile' && view.name === reply.name &&
                type(reply.row?.value) == 'object' && reply.changed[0] != 'settings') {
       const row = reply.row;
-      const i = index(map(view.items, item => item.kind == row.kind ? item.id : null), row.id);
+      if (!row) return false;
+      const items = view.items;
+      if (type(items) != 'array') return false;
+      const i = index(map(items, item => item.kind == row.kind ? item.id : null), row.id);
       if (i < 0) return false;
-      view.items[i] = row;
+      items[i] = row;
     } else return false;
     epoch++;
     view.revision = reply.revision;
@@ -148,10 +204,10 @@ export function configuration(ctx, apply) {
           if (entry.data.action == 'stop' && apply.status().apply_state == 'failed') apply.stop();
           if (entry.data.action == 'start' && apply.status().apply_state == 'failed') apply.reload(true);
           for (let id in reply.downloads ?? [])
-            sources.enqueue({ method: 'group_update', profile: reply.name, id }, true);
-          const status = apply.status();
-          reply.apply_state = status.apply_state;
-          reply.applied_generation = status.applied_generation;
+            sources?.enqueue({ method: 'group_update', profile: reply.name, id }, true);
+          const applied = apply.status();
+          reply.apply_state = applied.apply_state;
+          reply.applied_generation = applied.applied_generation;
         } else if (!reply.recheck && (!reply.error || reply.error in ['worker_failed','storage_error','revision_conflict','timeout','recovery_failed'])) {
           invalidate();
           revision = reply.revision;
@@ -163,19 +219,25 @@ export function configuration(ctx, apply) {
       });
       return;
     }
-    if (!view && !error) warm.set(length(readers) ? 1 : 50);
+    if (!view && !error) warm?.set(length(readers) ? 1 : 50);
   }
 
+  /**
+   * @param {string} kind
+   * @param {object} data
+   * @param {function} reply
+   */
   function submit(kind, data, reply) {
     wait(writes, { reply, defer: function() {} }, { ...data, job: kind });
     drain();
   }
   sources = subscriptions(ctx, apply, submit);
-  warm = loop.timer(1, () => build(false));
-  const audit = loop.interval(30000, () => build(true));
+  warm = loop.timer(1, () => build(false)) ?? die('timer_failed');
+  const audit = loop.interval(30000, () => build(true)) ?? die('timer_failed');
 
   return {
     status,
+    /** @param {RpcRequest} req */
     control: function(req) {
       const action = req.args.action;
       if (action in ['reload','restart']) {
@@ -189,6 +251,7 @@ export function configuration(ctx, apply) {
       wait(writes, req, { job: 'control', action, desired_generation: req.args.desired_generation });
       drain();
     },
+    /** @param {RpcRequest} req */
     read: function(req) {
       if (view) {
         hits++;
@@ -196,14 +259,19 @@ export function configuration(ctx, apply) {
       }
       if (error) return req.reply({ error });
       wait(readers, req);
-      if (!building && !writing) warm.set(1);
+      if (!building && !writing) warm?.set(1);
     },
+    /** @param {RpcRequest} req */
     reload: function(req) {
       if (writing || length(writes)) return req.reply({ error: 'busy' });
       invalidate();
       wait(readers, req);
-      warm.set(1);
+      warm?.set(1);
     },
+    /**
+     * @param {RpcRequest} req
+     * @param {string} method
+     */
     save: function(req, method) {
       const data = { ...req.args, method, job: 'save' };
       delete data.ubus_rpc_session;
@@ -214,11 +282,19 @@ export function configuration(ctx, apply) {
       wait(writes, req, data);
       drain();
     },
+    /**
+     * @param {RpcRequest} req
+     * @param {string} method
+     */
     fetch: function(req, method) {
       const data = { ...req.args, method };
       delete data.ubus_rpc_session;
       req.reply(sources.enqueue(data));
     },
+    /**
+     * @param {RpcRequest} req
+     * @param {string} method
+     */
     query: function(req, method) {
       if (length(keys(lookups)) >= 8) return req.reply({ error: 'busy' });
       const data = { ...req.args, method };
@@ -234,7 +310,7 @@ export function configuration(ctx, apply) {
       closed = true;
       sources.close();
       for (let id, cancel in lookups) if (cancel) cancel();
-      warm.cancel();
+      warm?.cancel();
       audit.cancel();
       if (building) building();
       if (writing) writing();

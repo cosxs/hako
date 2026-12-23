@@ -13,12 +13,14 @@ const state_file = base + '/network.json';
 const table = 'hako';
 const families = ['-4', '-6'];
 
+/** @param {string} cmd */
 function output(cmd) {
   const p = fs.popen(cmd + ' 2>/dev/null', 'r');
   const text = p?.read('all');
   return p && p.close() == 0 ? (text ?? '') : null;
 }
 
+/** @param {object} state */
 function record(state) {
   const text = sprintf('%J', state);
   require_ok(fs.writefile(state_file + '.new', text) === length(text) &&
@@ -27,7 +29,9 @@ function record(state) {
 
 function previous() {
   if (!fs.stat(state_file)) return null;
-  const state = json(fs.readfile(state_file));
+  const raw = fs.readfile(state_file) ?? die('network_state');
+  let state;
+  try { state = json(raw); } catch (e) { die('network_state'); }
   require_ok(state.ns === fs.readlink('/proc/self/ns/net'), 'isolation_unavailable');
   return state;
 }
@@ -36,29 +40,34 @@ function rules() {
   const result = {};
   for (let family in families) {
     const text = output('/sbin/ip -o ' + family + ' rule show');
-    require_ok(text, 'policy_failed');
+    if (!text) die('policy_failed');
     result[family] = split(trim(text), '\n');
   }
   return result;
 }
 
+/**
+ * @param {string|array|integer|null} value
+ * @returns {array}
+ */
 function list(value) {
-  return type(value) == 'array' ? value : value == null ? [] : [value];
+  if (type(value) == 'array') return value;
+  return value == null ? [] : [value];
 }
 
+/** @param {{bypass_service: array}} router */
 function service_ids(router) {
   const ids = {};
   if (!length(list(router.bypass_service))) return ids;
-  const bus = connect(null, 2);
-  require_ok(bus, 'procd_unavailable');
+  const bus = connect(null, 2) ?? die('procd_unavailable');
   for (let name in uniq(list(router.bypass_service))) {
-    if (!match(name, /^[a-zA-Z0-9_][a-zA-Z0-9_.@+-]*$/)) continue;
+    if (type(name) != 'string' || !match(name, /^[a-zA-Z0-9_][a-zA-Z0-9_.@+-]*$/)) continue;
     // procd may retain an empty cgroup after the last instance exits.
     const instances = bus.call('service', 'list', { name })?.[name]?.instances;
     require_ok(!bus.error(), 'procd_unavailable');
-    if (!instances || !length(filter(keys(instances), key => instances[key].running))) continue;
+    if (type(instances) != 'object' || !length(filter(keys(instances), key => instances[key].running))) continue;
     const info = fs.stat('/sys/fs/cgroup/services/' + name);
-    if (info?.type == 'directory') ids[name] = info.inode;
+    if (info && info.type == 'directory') ids[name] = info.inode;
   }
   bus.disconnect();
   return ids;
@@ -66,9 +75,13 @@ function service_ids(router) {
 
 // Prefer netifd's lan over the whole LAN zone, which can include VPNs.
 // TUN may explicitly select trusted devices, never a WAN or default route.
+/**
+ * @param {array} include
+ * @param {array} exclude
+ */
 function devices(include, exclude) {
-  const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
-  const ubus = connect();
+  const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR')) ?? die('settings_invalid');
+  const ubus = connect() ?? die('procd_unavailable');
   const dump = ubus.call('network.interface', 'dump');
   ubus.disconnect();
   uci.load('network');
@@ -78,10 +91,12 @@ function devices(include, exclude) {
     const device = item.l3_device || item.device;
     if (!device)
       continue;
-    byName[item.interface] = device;
-    if (match(item.interface, /^wan/i) || length(filter(item.route ?? [], (r) => r.mask == 0)))
+    const name = item.interface;
+    byName[name] = device;
+    if ((type(name) == 'string' && match(name, /^wan/i)) || length(filter(list(item.route), (r) => r.mask == 0)))
       push(uplinks, device);
   }
+  /** @param {string} name */
   function resolve(name) {
     return byName[name] || uci.get('network', name, 'device');
   }
@@ -90,13 +105,14 @@ function devices(include, exclude) {
   const trusted = lan ? [lan] : [];
   if (uci.load('firewall')) {
     uci.foreach('firewall', 'zone', (zone) => {
-      const wan = match(zone.name ?? '', /^wan/i);
+      const name = zone.name;
+      const wan = type(name) == 'string' && match(name, /^wan/i);
       if (!wan && lan && !length(include)) return;
       if (!wan && zone.name != 'lan' && !(length(include) && uc(zone.input ?? '') == 'ACCEPT'))
         return;
       const target = wan ? uplinks : trusted;
-      for (let name in list(zone.network))
-        push(target, resolve(name));
+      for (let network in list(zone.network))
+        push(target, resolve(network));
       for (let device in list(zone.device))
         push(target, device);
     });
@@ -107,6 +123,10 @@ function devices(include, exclude) {
     !(device in uplinks) && !(device in exclude) && (!length(include) || device in include));
 }
 
+/**
+ * @param {object} config
+ * @param {{proxy: string, dns: string, bypass_user: array, bypass_group: array, bypass_service: array}} router
+ */
 export function candidate(config, router) {
   const tun = tun_route(config);
   const dns = dns_inbound(config);
@@ -119,6 +139,10 @@ export function candidate(config, router) {
   for (let id in uids)
     require_ok(type(id) == 'int' && id >= 0 && id < 4294967295, 'invalid_policy');
   let lan = [];
+  /**
+   * @param {array} include
+   * @param {array} exclude
+   */
   function select_lan(include, exclude) {
     lan = devices(include, exclude);
     return lan;
@@ -129,11 +153,15 @@ export function candidate(config, router) {
     route_table: params[0], priority: params[1], fallback: params[4], redirect: !!tun.auto_redirect,
     input_mark: params[2], output_mark: params[3], reset_mark: sprintf('0x%x', +(tun.auto_redirect_reset_mark ?? 0x2025)),
     services: list(router.bypass_service),
-    v4: !!length(filter(list(tun.address), a => index(a, ':') < 0)),
-    v6: !!length(filter(list(tun.address), a => index(a, ':') >= 0))
+    v4: !!length(filter(list(tun.address), a => type(a) == 'string' && index(a, ':') < 0)),
+    v6: !!length(filter(list(tun.address), a => type(a) == 'string' && index(a, ':') >= 0))
   };
 };
 
+/**
+ * @param {string} script
+ * @param {boolean} check
+ */
 function nft(script, check) {
   if (!script) return;
   const path = base + '/batch.nft';
@@ -144,12 +172,20 @@ function nft(script, check) {
   require_ok(rc == 0, check ? 'firewall_check' : 'firewall_apply');
 }
 
+/**
+ * @param {object} config
+ * @param {object} router
+ */
 export function preflight(config, router) {
   nft(candidate(config, router).script, true);
 };
 
 // Save the exact policy baseline before starting the core. A crash leaves
 // auto_redirect's nft table, marks and a randomly numbered loopback table.
+/**
+ * @param {object} config
+ * @param {string} id
+ */
 export function begin(config, id) {
   const plan = candidate(config, {});
   if (!plan.managed) return;
@@ -163,15 +199,34 @@ export function begin(config, id) {
 
 // The priority range is shared. Claim only the exact rules generated by
 // this plan and the UID guards that this process actually installed.
+/**
+ * @param {string} row
+ * @param {string} family
+ */
 function loopback_table(row, family) {
   const id = match(row, /^1:[[:space:]]+from all lookup ([0-9]+)$/)?.[1];
   if (!id || +id in [0,253,254,255]) return null;
-  const routes = json(output('ip -j ' + family + ' route show table ' + id) || '[]');
+  const raw = output('ip -j ' + family + ' route show table ' + id);
+  if (!raw) return null;
+  let routes;
+  try { routes = json(raw); } catch (e) { return null; }
+  if (type(routes) != 'array') return null;
   const address = family == '-4' ? '127.0.0.1' : '::1';
   if (!length(routes) || length(filter(routes, r => r.type != 'local' || r.dst != address || !r.dev))) return null;
   return { id, routes };
 }
 
+/** @param {string} row */
+function rule_body(row) {
+  return trim(substr(row, index(row, ':') + 1));
+}
+
+/**
+ * @param {{plan: object, baseline: object}} state
+ * @param {string} family
+ * @param {array} current
+ * @param {array} [added]
+ */
 export function created(state, family, current, added) {
   const p = state.plan;
   const outputMark = p.output_mark + '/' + p.reset_mark;
@@ -179,10 +234,10 @@ export function created(state, family, current, added) {
   const jump = p.priority + 2;
   const jumpRow = 'from all fwmark ' + outputMark + ' goto ' + jump;
   const newRows = filter(current, row => !(row in state.baseline[family]));
-  const hasJump = length(filter(newRows, r => int(r) == p.priority && trim(substr(r, index(r, ':') + 1)) == jumpRow));
+  const hasJump = length(filter(newRows, r => int(r) == p.priority && rule_body(r) == jumpRow));
   return filter(newRows, row => {
     const priority = int(row);
-    const rule = trim(substr(row, index(row, ':') + 1));
+    const rule = rule_body(row);
     for (let spec in added ?? []) {
       if (spec[0] == family && priority == +spec[1] && rule == 'from all uidrange ' + spec[2] + ' unreachable') return true;
     }
@@ -196,6 +251,10 @@ export function created(state, family, current, added) {
   });
 };
 
+/**
+ * @param {string} family
+ * @param {string} row
+ */
 function remove_rule(family, row) {
   const parts = split(row, /[[:space:]]+/);
   const priority = int(shift(parts));
@@ -211,7 +270,7 @@ export function before_stop() {
   const now = rules(), saved = {};
   for (let family in families) {
     const owned = state.owned?.[family] ?? created(state, family, now[family]);
-    saved[family] = filter(now[family], row => {
+    saved[family] = filter(list(now[family]), row => {
       const pref = int(row);
       return pref >= state.plan.priority && pref <= state.plan.priority + 10 &&
         !(row in owned);
@@ -220,21 +279,32 @@ export function before_stop() {
   if (length(saved['-4']) || length(saved['-6'])) record({ ...state, protected: saved });
 };
 
+/**
+ * @param {string} family
+ * @param {array} saved
+ * @param {array} current
+ * @param {{priority: integer}} plan
+ */
 function restore_rules(family, saved, current, plan) {
   for (let row in saved ?? []) {
     const pref = int(row);
     if (pref < plan.priority || pref > plan.priority + 10 || row in current) continue;
+    if (type(row) != 'string') die('policy_restore');
     const args = split(row, /[[:space:]]+/);
     shift(args);
     require_ok(system(['/sbin/ip', family, 'rule', 'add', 'pref', '' + pref, ...args]) == 0, 'policy_restore');
   }
 }
 
+/**
+ * @param {string} family
+ * @param {string} row
+ */
 function remove_loopback(family, row) {
-  const table = loopback_table(row, family);
-  if (!table) return;
-  for (let route in table.routes)
-    require_ok(system(['/sbin/ip', family, 'route', 'del', 'table', table.id, 'local', route.dst, 'dev', route.dev]) == 0, 'policy_cleanup');
+  const loopback = loopback_table(row, family);
+  if (!loopback) return;
+  for (let route in loopback.routes)
+    require_ok(system(['/sbin/ip', family, 'route', 'del', 'table', loopback.id, 'local', route.dst, 'dev', route.dev]) == 0, 'policy_cleanup');
 }
 
 export function down() {
@@ -262,6 +332,10 @@ export function down() {
   require_ok(fs.unlink(state_file), 'network_state');
 };
 
+/**
+ * @param {integer} pid
+ * @param {integer} port
+ */
 function owns_dns(pid, port) {
   const sockets = {};
   for (let fd in fs.lsdir('/proc/' + pid + '/fd') ?? [])
@@ -280,14 +354,18 @@ function owns_dns(pid, port) {
   return true;
 }
 
+/**
+ * @param {{tun: string, dns_port: integer, redirect: boolean, v4: boolean, v6: boolean, route_table: integer}} plan
+ * @param {integer} pid
+ */
 function check_core(plan, pid) {
-  const devices = [];
+  const interfaces = [];
   for (let fd in fs.lsdir('/proc/' + pid + '/fdinfo') ?? []) {
     const text = fs.readfile('/proc/' + pid + '/fdinfo/' + fd) ?? '';
     const name = match(text, /iff:[[:space:]]+([^[:space:]]+)/)?.[1];
-    if (name && (!plan.tun || name === plan.tun)) push(devices, name);
+    if (name && (!plan.tun || name === plan.tun)) push(interfaces, name);
   }
-  let names = uniq(devices);
+  let names = uniq(interfaces);
   require_ok(length(names), 'tun_not_ready');
   if (plan.dns_port) require_ok(owns_dns(pid, plan.dns_port), 'dns_not_ready');
   if (plan.redirect) require_ok(output('nft list table inet sing-box') != null, 'redirect_missing');
@@ -302,6 +380,11 @@ function check_core(plan, pid) {
   plan.tun = names[0];
 }
 
+/**
+ * @param {object} config
+ * @param {object} router
+ * @param {{id: string, pid: integer}} instance
+ */
 export function activate(config, router, instance) {
   const plan = candidate(config, router);
   if (!plan.managed) return { managed: false, lan: [], services: [] };
@@ -315,7 +398,7 @@ export function activate(config, router, instance) {
     for (let family in families) {
       for (let row in state.owned[family]) {
         if (row in current[family]) continue;
-        if (index(row, 'uidrange ') < 0) die('tun_route_missing');
+        if (type(row) != 'string' || index(row, 'uidrange ') < 0) die('tun_route_missing');
       }
     }
   }
@@ -328,7 +411,7 @@ export function activate(config, router, instance) {
       for (let uid in plan.uids) {
         const pair = uid + '-' + uid;
         const pref = '' + (plan.fallback - 1);
-        if (length(filter(current[family], r => index(r, pref + ':') == 0 && index(r, 'uidrange ' + pair + ' unreachable') >= 0))) continue;
+        if (length(filter(list(current[family]), r => type(r) == 'string' && index(r, pref + ':') == 0 && index(r, 'uidrange ' + pair + ' unreachable') >= 0))) continue;
         require_ok(system(['/sbin/ip', family, 'rule', 'add', 'pref', pref, 'uidrange', pair, 'unreachable']) == 0, 'policy_failed');
         push(added, [family, pref, pair]);
       }
@@ -340,15 +423,19 @@ export function activate(config, router, instance) {
     if (changed || length(added) || !state.owned) {
       const owned = state.owned ?? {};
       for (let family in families) {
-        if (!owned[family]) owned[family] = created(state, family, after[family], added);
-        else for (let spec in added) {
+        const rows = list(after[family]);
+        const known = owned[family];
+        const claimed = known ?? created(state, family, rows, added);
+        if (type(claimed) != 'array') die('network_state');
+        owned[family] = claimed;
+        if (known) for (let spec in added) {
           if (spec[0] != family) continue;
-          const guard = filter(after[family], row => int(row) == +spec[1] &&
-            trim(substr(row, index(row, ':') + 1)) == 'from all uidrange ' + spec[2] + ' unreachable')[0];
-          if (guard && !(guard in owned[family])) push(owned[family], guard);
+          const guard = filter(rows, row => int(row) == +spec[1] &&
+            rule_body(row) == 'from all uidrange ' + spec[2] + ' unreachable')[0];
+          if (guard && !(guard in claimed)) push(claimed, guard);
         }
         if (family == '-4' ? plan.v4 : plan.v6)
-          require_ok(length(filter(owned[family], r => index(r, 'lookup ' + plan.route_table) >= 0)), 'tun_route_missing');
+          require_ok(length(filter(claimed, r => type(r) == 'string' && index(r, 'lookup ' + plan.route_table) >= 0)), 'tun_route_missing');
       }
       // A killed sing-box may leave its fw4 fragment behind. Remember only
       // a new fragment actually installed during this launch.

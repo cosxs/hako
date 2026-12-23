@@ -2,29 +2,53 @@
 import { update_references } from '../config/references.uc';
 
 import * as fs from 'fs';
-import { read_items, save_extras, save_device_items, seed, set_profile, match_endpoints,
+import { array, read_items, save_extras, save_device_items, seed, set_profile, match_endpoints,
   state_path, tailscale_directory, GROUPS, without_tag } from '../config/native.uc';
 import { change_profile, change_inbounds, change_settings, check_dns_servers,
   check_clash_controller } from '../config/editor.uc';
 import { profile_key, cache_key, require_ok } from './transaction.uc';
-import { profiles, document, cached, rewrite_listeners, validate } from '../config/model.uc';
+import { active_profile, profiles, document, cached, rewrite_listeners, validate } from '../config/model.uc';
 import { validate_ntp } from '../config/ntp.uc';
 
+/**
+ * @typedef {object} ProfileMutation
+ * @property {string} method
+ * @property {string} [mode]
+ * @property {string} [profile]
+ * @property {string} [title]
+ * @property {string} [scope]
+ * @property {object} [changes]
+ * @property {string} [content]
+ * @property {array} [ops]
+ */
+
+/** @param {object} value */
 function format(value) { return sprintf('%.J\n', value); }
+/**
+ * @param {uci.cursor} db
+ * @param {string|null} name
+ * @param {string|null} value
+ */
 export function check_title(db, name, value) {
-  require_ok(type(value) == 'string' && length(trim(value)) && length(value) <= 128 && !match(value, /[\r\n]/), 'invalid_title');
+  if (type(value) != 'string') die('invalid_title');
+  const title = trim(value);
+  require_ok(length(title) && length(value) <= 128 && !match(value, /[\r\n]/), 'invalid_title');
   for (let id, row in profiles(db))
-    require_ok(id === name || row.title !== trim(value), 'exists');
-  return trim(value);
+    require_ok(id === name || row.title !== title, 'exists');
+  return title;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ */
 export function list_profiles(db, data) {
   const list = [];
   for (let name, rec in profiles(db)) {
     const doc = document(data[profile_key(name)]);
     const rows = read_items(db, name, doc);
     push(list, { name, type: rec.type, title: rec.title, summary: {
-      rules: length(doc.route?.rules ?? []),
+      rules: length(array(doc.route?.rules)),
       nodes: length(filter(rows, (r) => r.kind == 'outbound' && !(r.value.type in GROUPS) && r.value.type != 'direct')),
       subscriptions: length(filter(rows, (r) => r.extra.subscription?.enabled))
     } });
@@ -32,6 +56,7 @@ export function list_profiles(db, data) {
   return { profile: db.get('hako', 'main', 'profile'), profiles: list };
 };
 
+/** @param {string|null} text */
 function parse(text) {
   require_ok(type(text) == 'string' && length(text) <= 1048576, 'invalid_file');
   const doc = document(text);
@@ -44,12 +69,19 @@ function parse(text) {
   return doc;
 }
 
+/** @param {uci.cursor} db */
 function new_name(db) {
-  const name = 'p_' + substr(trim(fs.readfile('/proc/sys/kernel/random/uuid')), 0, 8);
+  const name = 'p_' + substr(trim(fs.readfile('/proc/sys/kernel/random/uuid') ?? die('storage_error')), 0, 8);
   require_ok(!db.get('hako', 'profile_' + name), 'exists');
   return name;
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {{title: string, method: string, source: string, content: string, url: string, interval: string}} req
+ * @param {string} app
+ */
 export function create(db, data, req, app) {
   const name = new_name(db);
   const title = check_title(db, null, req.title);
@@ -75,6 +107,14 @@ export function create(db, data, req, app) {
   return name;
 };
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {object} original
+ * @param {object} site
+ * @param {string|null} text
+ */
 function raw_profile(db, data, name, original, site, text) {
   const next = parse(text);
   const old = read_items(db, name, original), rows = read_items(db, name, next);
@@ -91,12 +131,13 @@ function raw_profile(db, data, name, original, site, text) {
   for (let prior in missing) {
     if (prior.kind == 'outbound' && prior.id in ['direct','global']) die('请保留内置出站');
     const signature = without_tag(prior.value);
+    /** @param {{kind: string, id: string, value: object, extra: object}} row */
     const same = row => row.kind == prior.kind && without_tag(row.value) === signature;
     const matches = filter(added, same);
     if (length(matches) == 1 && length(filter(missing, same)) == 1) {
       matches[0].id = prior.id;
       matches[0].extra = prior.extra;
-    } else if (length(matches) && length(keys(prior.extra))) die('无法确认条目身份，请在表单中单独改名');
+    } else if (length(matches) && length(prior.extra)) die('无法确认条目身份，请在表单中单独改名');
   }
   check_dns_servers(old, rows);
   for (let row in old) {
@@ -110,6 +151,11 @@ function raw_profile(db, data, name, original, site, text) {
   data[profile_key(name)] = before === format(next) ? text : format(next);
 }
 
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ */
 function remove(db, data, name) {
   require_ok(db.get('hako', 'main', 'profile') != name, 'in_use');
   const last = fs.stat('recovery.json') ? document(fs.readfile('recovery.json')).good : null;
@@ -122,6 +168,13 @@ function remove(db, data, name) {
 
 // Source identity is changed on every enable/disable or URL/UA change.
 // A previous response cannot become current again after an A -> B -> A edit.
+/**
+ * @param {uci.cursor} db
+ * @param {object} data
+ * @param {string} name
+ * @param {array} old
+ * @param {array} next
+ */
 function reconcile_sources(db, data, name, old, next) {
   const changed = [];
   for (let item in next) {
@@ -130,11 +183,12 @@ function reconcile_sources(db, data, name, old, next) {
     const previous = filter(old, v => v.id === item.id && v.kind == 'outbound')[0];
     const was = previous?.extra.subscription;
     const key = cache_key(name, item.id);
-    if (sub.enabled && !match(sub.update_interval, /^(0|[0-9]+([.][0-9]+)?[hmsd])$/)) die('订阅更新间隔无效');
+    const interval = sub.update_interval;
+    if (sub.enabled && (type(interval) != 'string' || !match(interval, /^(0|[0-9]+([.][0-9]+)?[hmsd])$/))) die('订阅更新间隔无效');
     const cache = cached(data, name, item);
     if (!cache || was?.enabled !== sub.enabled || item.extra.enabled !== previous?.extra.enabled) {
       const record = {
-        url: sub.policy_path, agent: sub.user_agent ?? '', epoch: trim(fs.readfile('/proc/sys/kernel/random/uuid')),
+        url: sub.policy_path, agent: sub.user_agent ?? '', epoch: trim(fs.readfile('/proc/sys/kernel/random/uuid') ?? die('storage_error')),
         active: cache?.active
       };
       data[key] = format(record);
@@ -149,16 +203,24 @@ function reconcile_sources(db, data, name, old, next) {
 
 // Both document and form editors stage in memory. No file is published until
 // the complete affected set (including shared device references) is valid.
+/**
+ * @param {uci.cursor} db
+ * @param {{device: string}} data
+ * @param {ProfileMutation} request
+ * @param {string} app
+ * @param {{revision: string}} current
+ */
 export function modify(db, data, request, app, current) {
-  const active = db.get('hako', 'main', 'profile');
+  const active = active_profile(db);
   const method = request.method;
   if (method == 'mode_set') {
     const profile = document(data[profile_key(active)]);
     const api = document(data.device).experimental?.clash_api;
     const rules = [ ...(profile.route?.rules ?? []), ...(profile.dns?.rules ?? []) ];
     const allowed = [api?.default_mode || 'Rule', ...map(rules, rule => rule.clash_mode)];
-    require_ok(request.mode && request.mode in allowed && !match(request.mode, /[\r\n]/), 'invalid_field:mode');
-    require_ok(db.set('hako', 'main', 'mode', request.mode));
+    const mode = request.mode;
+    require_ok(type(mode) == 'string' && mode && mode in allowed && !match(mode, /[\r\n]/), 'invalid_field:mode');
+    require_ok(db.set('hako', 'main', 'mode', mode));
     return { name: active, runtime: true };
   }
   if (method in ['profile_create','profile_import','profile_copy','remote'])
@@ -177,7 +239,7 @@ export function modify(db, data, request, app, current) {
     const scope = request.scope;
     if (scope == 'settings') {
       change_settings(db, request.changes);
-      return { name, runtime: !!request.changes.router };
+      return { name, runtime: !!request.changes?.router };
     }
     const originalDevice = data.device;
     const site = document(data.device), doc = document(data[key]);
