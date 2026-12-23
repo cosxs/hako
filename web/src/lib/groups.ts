@@ -2,7 +2,7 @@ import { queryOptions } from '@tanstack/react-query'
 
 import { call } from '@/lib/ubus'
 
-type SourceNode = { tag: string; name: string; hidden?: boolean }
+type SourceNode = { tag: string; name: string; hidden?: boolean; endpoint?: string }
 export type GroupState = {
   members: Record<string, string[]>
   nodes: Record<string, SourceNode[]>

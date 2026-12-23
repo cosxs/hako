@@ -7,8 +7,9 @@ import { MacAddressPicker } from '@/components/mac-address-picker'
 import { MultiSelect } from '@/components/multi-select'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { devicesQuery } from '@/lib/hako'
+import { prefixErrors } from '@/lib/ip-prefix'
 import type { Profile } from '@/lib/policy'
-import { ruleSetChoices, tunAddressErrors, type TunErrors, type TunValues } from '@/pages/takeover/tun/config'
+import { ruleSetChoices, type TunErrors, type TunValues } from '@/pages/takeover/tun/config'
 
 const ADDRESS_FIELDS = {
   tunAddress: 'address',
@@ -56,7 +57,7 @@ export function TunFields({ tab, value, errors, submitted, profile, onChange }: 
     return (
       <InboundField id={id} label={name}>
         <ListInput id={id} itemLabel={key === 'tunAddress' ? '地址' : '地址段'} value={value[key]}
-          errors={submitted || blurred.includes(key) ? tunAddressErrors(value[key], name) : undefined}
+          errors={submitted || blurred.includes(key) ? prefixErrors(value[key], name) : undefined}
           onBlur={() => setBlurred((keys) => keys.includes(key) ? keys : [...keys, key])}
           onChange={(next) => change(key, next)} />
       </InboundField>

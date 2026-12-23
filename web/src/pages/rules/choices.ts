@@ -13,19 +13,27 @@ export function implicitFinalLabel(profile: Profile, state?: GroupState) {
 export function outboundChoices(profile: Profile, state?: GroupState, allowEmpty = false): ChoiceGroup[] {
   const builtin: ChoiceGroup = { title: '', items: [] }
   const nodes: ChoiceGroup = { title: '节点', items: [] }
+  const endpoints: ChoiceGroup = { title: '端点', items: [] }
   const groups: ChoiceGroup = { title: '策略组', items: [] }
   if (allowEmpty) builtin.items.push(['', '不指定'])
-  for (const item of profile.outbounds) {
+  for (const item of profile.destinations) {
     const { tag, type } = item.value
     if (!tag || type === 'shadowtls' || !activeOutbound(item, state)) continue
-    if (isGroup(item)) groups.items.push([tag, tag])
+    if (item.kind === 'endpoint') endpoints.items.push([tag, tag])
+    else if (isGroup(item)) groups.items.push([tag, tag])
     else if (item.extra.hidden) builtin.items.push([tag, tag])
     else nodes.items.push([tag, tag])
   }
   // Subscription references use the final tag, including the configured prefix.
-  for (const source of Object.values(state?.nodes ?? {}))
-    for (const { tag, hidden } of source) if (!hidden) nodes.items.push([tag, tag])
-  return [builtin, nodes, groups].filter(group => group.items.length)
+  const known = new Set(endpoints.items.map(([tag]) => tag))
+  for (const source of Object.values(state?.nodes ?? {})) {
+    for (const { tag, hidden, endpoint } of source) {
+      if (hidden || known.has(tag)) continue
+      if (endpoint) endpoints.items.push([tag, tag])
+      else nodes.items.push([tag, tag])
+    }
+  }
+  return [builtin, nodes, endpoints, groups].filter(group => group.items.length)
 }
 
 export function initialRuleOutbound(profile: Profile) {

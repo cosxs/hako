@@ -15,8 +15,8 @@ export function ExperimentalTab({ profile }: { profile: Profile }) {
 function ExperimentalForm({ profile, values }: { profile: Profile; values: ExperimentalValues }) {
   const save = useSave((next: ExperimentalValues) => saveExperimental(profile, next), '已保存实验性设置')
   const outbounds = Object.fromEntries(
-    profile.outbounds
-      .filter((section) => !section.extra.hidden || section.value.type === 'direct')
+    profile.destinations
+      .filter((section) => section.kind === 'endpoint' ? section.extra.enabled : !section.extra.hidden || section.value.type === 'direct')
       .map((section) => [label(section), label(section)]),
   )
   const form = useForm({

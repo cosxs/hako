@@ -3,7 +3,7 @@ import { lazy, Suspense, type ReactNode } from 'react'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import type { GroupState } from '@/lib/groups'
 import { isGroup, type OutboundItem, type Profile } from '@/lib/policy'
-import { DeleteOutboundDialog } from '@/pages/policy/delete-outbound-dialog'
+import { DeleteOutboundDialog } from '@/components/delete-outbound-dialog'
 import { loaders } from '@/pages/policy/dialog-loaders'
 
 const NodeDialog = lazy(() => loaders.node().then((module) => ({ default: module.NodeDialog })))

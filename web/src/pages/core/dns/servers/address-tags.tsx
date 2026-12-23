@@ -14,7 +14,7 @@ export function DnsAddressTags({ server }: { server: ConfigValues['dns_server'] 
     retry: false,
   })
   const addresses = local ? upstreams.data ?? []
-    : server.type === 'fakeip' ? [server.inet4_range, server.inet6_range].filter(Boolean) : [server.server].filter(Boolean)
+    : server.type === 'fakeip' ? [server.inet4_range, server.inet6_range].filter(Boolean) : [server.type === 'tailscale' ? server.endpoint : server.server].filter(Boolean)
 
   if (!addresses.length) return local ? '系统 DNS' : '—'
   return (

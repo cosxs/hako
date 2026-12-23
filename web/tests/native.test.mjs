@@ -40,12 +40,18 @@ const nodeFields = await import('@/pages/policy/nodes/fields')
 const nodes = await import('@/pages/policy/nodes/config')
 const { nodeInput, nodePatch } = await import('@/pages/policy/nodes/draft')
 const device = await import('@/pages/takeover/config')
+const { saveEndpoint } = await import('@/pages/endpoints/config')
+const wireguard = await import('@/pages/endpoints/wireguard/config')
+const tailscale = await import('@/pages/endpoints/tailscale/config')
+const { loginURL } = await import('@/pages/endpoints/tailscale/session')
+const { outboundUsers } = await import('@/lib/outbounds')
 const { primaryMixed } = await import('@/lib/takeover')
 const fixture = JSON.parse(readFileSync(new URL('../../tests/cases/node-options/expected.json', import.meta.url)))
 const testNodes = fixture.outbounds.filter(v => Object.hasOwn(policy.NODE_PROTOCOLS, v.type))
 
 const item = (kind, id, value, extra = {}) => ({ kind, id, value, extra: { enabled: true, ...extra } })
-const source = (...items) => policy.profileFrom({ name: 'test', revision: 'test-revision', items })
+const source = (...items) => policy.profileFrom({ name: 'test', revision: 'test-revision', items,
+  tailscale_base: '/etc/hako/tailscale/test/', inbound_tags: [], subscription_endpoints: [] })
 const writes = []
 globalThis.fetch = async (url, options) => {
   const [session, object, method, payload] = JSON.parse(options.body).params
@@ -1350,4 +1356,271 @@ test('DNS final lists concrete servers and timeouts display in hours and seconds
   const [edit] = await submitted(() => dns.saveDns(imported, { ...previous, reverse_mapping: true }))
   assert.deepEqual(edit.value, { reverse_mapping: true })
   assert.deepEqual(edit.unset, [])
+})
+
+const emptyWireGuard = { general: {}, peers: {}, udpNat: {}, dial: {} }
+function writeWireGuard(profile, section, value) {
+  return saveEndpoint({ profile, section, id: section?.id ?? 'wg' },
+    wireguard.wireguardOptions(wireguard.wireguardValues(section)), wireguard.wireguardOptions(value))
+}
+function writeTailscale(profile, id, section, value) {
+  return saveEndpoint({ profile, section, id },
+    tailscale.tailscaleOptions(tailscale.tailscaleValues(profile, id, section), section), tailscale.tailscaleOptions(value, section))
+}
+
+const wgPeer = {
+  public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=',
+  allowed_ips: ['10.0.0.0/24', 'fd00::/64'],
+}
+const wgEndpoint = {
+  type: 'wireguard', tag: 'Office', private_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=',
+  address: '10.0.0.1/32', peers: [wgPeer],
+}
+
+test('WireGuard creates a native endpoint with passive peers, UDP NAT and dial options', async () => {
+  const profile = source()
+  const v = wireguard.wireguardValues(null)
+  assert.equal(v.mtu, '1408')
+  assert.equal(v.udpNat.udp_timeout, '300')
+  const initial = wireguard.wireguardErrors(profile, null, v)
+  assert.deepEqual(Object.keys(initial.general), ['tag', 'private_key', 'address'])
+  assert.ok(initial.peers.peers)
+  const passive = wireguard.peerValues(wgPeer)
+  assert.deepEqual(wireguard.peerErrors(passive), {})
+  Object.assign(v, { tag: ' Office ', address: ['10.0.0.1/32', ' '], private_key: wgEndpoint.private_key,
+    peers: [wireguard.savePeer(null, passive)], dial: { bind_interface: 'wan', detour: 'via' } })
+  v.udpNat.udp_timeout = '75'
+  v.udpNat.udp_mapping = 'address_dependent'
+  v.udpNat.udp_nat_max = '800'
+  assert.deepEqual(wireguard.wireguardErrors(profile, null, v), emptyWireGuard)
+  const [op] = await submitted(() => writeWireGuard(profile, null, v))
+  assert.equal(op.kind, 'endpoint')
+  assert.deepEqual(op.value, { ...wgEndpoint, mtu: 1408, address: [wgEndpoint.address],
+    bind_interface: 'wan', detour: 'via', udp_timeout: '75s', udp_nat_max: 800, udp_mapping: 'address_dependent' })
+  assert.ok(wireguard.wireguardErrors(profile, null, v, new Set(['Office'])).general.tag)
+  assert.ok(wireguard.wireguardErrors(source(item('outbound', 'n', { tag: 'Office' })), null, v).general.tag)
+})
+
+test('WireGuard checks keys, prefixes, ports and all three reserved bytes before saving', () => {
+  const v = { ...wireguard.wireguardValues(null), tag: 'home', private_key: 'invalid', mtu: '-1',
+    workers: '1.5', listen_port: '65536', address: ['10.0.0.2/33'], peers: [wgPeer] }
+  const errors = wireguard.wireguardErrors(source(), null, v).general
+  for (const key of ['private_key', 'mtu', 'listen_port', 'workers', 'address']) assert.ok(errors[key])
+  const peer = { ...wireguard.peerValues(wgPeer), address: 'example.org', reserved: ['0', '128', '255'], port: '51820' }
+  assert.deepEqual(wireguard.peerErrors(peer), {})
+  assert.ok(wireguard.peerErrors(peer, [wgPeer]).public_key)
+  for (const [key, input] of [['public_key', 'invalid'], ['pre_shared_key', 'bad'], ['port', '1.5'],
+    ['address', 'invalid host'], ['address', '1.2.3.999'], ['allowed_ips', []], ['allowed_ips', ['::/129']],
+    ['reserved', ['1', '', '3']], ['reserved', ['1', '256', '2']], ['persistent_keepalive_interval', '65536']])
+    assert.ok(wireguard.peerErrors({ ...peer, [key]: input })[key], key)
+  assert.deepEqual(wireguard.savePeer(null, peer).reserved, [0, 128, 255])
+})
+
+test('peer edits preserve untouched JSON, unknown fields and base64 reserved values', async () => {
+  const p = { ...wgPeer, port: 1234, reserved: 'AAH/', future: false, pre_shared_key: wgEndpoint.private_key }
+  const second = { ...wgPeer, public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=' }
+  const native = { ...wgEndpoint, peers: [p, second], system: false, udp_timeout: '5m30s', other: { feature: true } }
+  const section = item('endpoint', 'home', native)
+  const profile = source(section)
+  const v = wireguard.wireguardValues(section)
+  const count = writes.length
+  await writeWireGuard(profile, section, v)
+  assert.equal(writes.length, count)
+  assert.equal(v.udpNat.udp_timeout, '330')
+  const peer = wireguard.peerValues(v.peers[0])
+  assert.deepEqual(peer.reserved, ['0', '1', '255'])
+  peer.pre_shared_key = ''
+  peer.port = '1235'
+  v.peers = [wireguard.savePeer(v.peers[0], peer), v.peers[1]]
+  const [op] = await submitted(() => writeWireGuard(profile, section, v))
+  const changed = { ...p, port: 1235 }
+  delete changed.pre_shared_key
+  assert.deepEqual(op.value, { peers: [changed, second] })
+  assert.deepEqual(op.unset, [])
+  assert.equal(native.peers[0].port, 1234)
+})
+
+test('endpoints are explicit, separate destinations and cannot select themselves as detours', () => {
+  const wg = item('endpoint', 'office', wgEndpoint)
+  const off = item('endpoint', 'paused', { ...wgEndpoint, tag: 'Off' }, { enabled: false })
+  const group = item('outbound', 'group', { type: 'selector', tag: 'Group', outbounds: ['Office'] })
+  const profile = source(wg, off, group, item('dns_rule', 'dns', { preferred_by: 'Office' }),
+    item('route_rule', 'r', { type: 'logical', rules: [{ inbound: ['Office'] }] }))
+  assert.deepEqual(profile.outbounds, [group])
+  assert.deepEqual(profile.endpoints, [wg, off])
+  assert.deepEqual(choices.outboundChoices(profile).find(g => g.title === '端点').items, [['Office', 'Office']])
+  // Query cache updates can return separate objects for the same saved row.
+  const opened = structuredClone(wg)
+  assert.deepEqual(wireguard.wireguardErrors(profile, opened, wireguard.wireguardValues(opened)), emptyWireGuard)
+  assert.deepEqual(dialChoices(profile, opened).outbounds, { Group: 'Group' })
+  assert.deepEqual(dialChoices(profile, group).outbounds, { Office: 'Office' })
+  assert.deepEqual(outboundUsers(profile, wg).groups, [group])
+  assert.equal(outboundUsers(profile, wg).blockers.length, 1)
+})
+
+test('Tailscale instances have stable separate state directories and no implicit API or DNS writes', async () => {
+  const p = source()
+  const fresh = tailscale.tailscaleValues(p, 'id1', null)
+  assert.equal(fresh.state_directory, '/etc/hako/tailscale/test/id1')
+  assert.equal(fresh.udp_timeout, '300')
+  assert.equal(fresh.ssh_server, false)
+  assert.notEqual(tailscale.tailscaleValues(p, 'id2', null).state_directory, fresh.state_directory)
+  assert.notEqual(tailscale.stateDirectory({ ...p, tailscale_base: '/etc/hako/tailscale/other/' }, 'id1'), fresh.state_directory)
+  fresh.tag = 'LAN'
+  const ops = await submitted(() => writeTailscale(p, 'id1', null, fresh))
+  assert.deepEqual(ops, [{ action: 'add', kind: 'endpoint', id: 'id1', value: {
+    type: 'tailscale', tag: 'LAN', state_directory: fresh.state_directory,
+  } }])
+  const s = item('endpoint', 'id1', { ...ops[0].value, auth_key: 'example', system_interface: false,
+    udp_timeout: '2m30s', relay_server_port: 0, ssh_server: { enabled: true, disable_pty: true, custom: 1 },
+    advertise_tags: 'tag:router', domain_resolver: { server: 'LAN', extra: 7 } })
+  const active = source(s)
+  const v = tailscale.tailscaleValues(active, s.id, s)
+  assert.equal(v.relay_server_port, '0')
+  assert.equal(v.udp_timeout, '150')
+  assert.ok(tailscale.tailscaleErrors(active, null, { ...v, tag: 'different' }).general.state_directory)
+  assert.deepEqual(tailscale.tailscaleErrors(active, s, v), { general: {}, routes: {}, network: {}, services: {}, dial: {} })
+  v.tag = 'New LAN'
+  v.ssh_server = false
+  const [op] = await submitted(() => writeTailscale(active, s.id, s, v))
+  assert.deepEqual(op.value, { tag: 'New LAN', ssh_server: { enabled: false, disable_pty: true, custom: 1 } })
+  assert.deepEqual(op.unset, [])
+  v.auth_key = ''
+  v.relay_server_port = ''
+  const [clear] = await submitted(() => writeTailscale(active, s.id, s, v))
+  assert.deepEqual(clear.unset.sort(), ['auth_key', 'relay_server_port'])
+})
+
+test('Tailscale full form keeps network lists, seconds, SSH controls and native dial options', async () => {
+  const p = source()
+  const v = { ...tailscale.tailscaleValues(p, 'ts', null), tag: 'Mesh', hostname: 'hako-test',
+    state_directory: '/etc/mesh', control_url: 'https://control.example.net', ephemeral: true, on_demand: true,
+    accept_routes: true, exit_node: 'peer', exit_node_allow_lan_access: true, advertise_tags: ['tag:gateway', ''],
+    advertise_routes: ['192.0.2.0/24', 'fd00::/64'], listen_port: '42123', relay_server_port: '0',
+    relay_server_static_endpoints: ['192.0.2.5:4040', '[2001:db8::1]:5050'], system_interface: true,
+    system_interface_name: 'ts-test', system_interface_mtu: '1280', udp_timeout: '50', ssh_server: true,
+    disable_pty: true, disable_sftp: true, disable_forwarding: true, taildrop_directory: '/mnt/files',
+    dial: { bind_interface: 'eth0', domain_resolver: 'System' } }
+  assert.deepEqual(tailscale.tailscaleErrors(p, null, v), { general: {}, routes: {}, network: {}, services: {}, dial: {} })
+  const [{ value }] = await submitted(() => writeTailscale(p, 'ts', null, v))
+  assert.deepEqual(value.ssh_server, { enabled: true, disable_pty: true, disable_sftp: true, disable_forwarding: true })
+  assert.deepEqual(value.advertise_tags, ['tag:gateway'])
+  assert.equal(value.udp_timeout, '50s')
+  assert.equal(value.relay_server_port, 0)
+  assert.equal(value.listen_port, 42123)
+  assert.equal(value.domain_resolver, 'System')
+  assert.equal(value.dial, undefined)
+  assert.equal(value.disable_sftp, undefined)
+  const bad = tailscale.tailscaleErrors(p, null, { ...v, control_url: 'invalid', advertise_exit_node: true,
+    advertise_routes: ['::/0'], listen_port: '65536', relay_server_static_endpoints: ['bad:23'], udp_timeout: '-1' })
+  assert.ok(bad.general.control_url && bad.routes.exit_node && bad.routes.advertise_routes)
+  assert.ok(bad.network.listen_port && bad.network.relay_server_static_endpoints && bad.network.udp_timeout)
+})
+
+test('Tailscale DNS uses only native endpoint options and follows server capability checks', async () => {
+  const ep = item('endpoint', 'ts', { type: 'tailscale', tag: 'Home' })
+  const wg = item('endpoint', 'wg', wgEndpoint)
+  const other = item('endpoint', 'off', { type: 'tailscale', tag: 'Disabled' }, { enabled: false })
+  const p = source(ep, wg, other)
+  const v = { ...servers.dnsServerValues(null), tag: 'MagicDNS', type: 'tailscale', endpoint: 'Home',
+    accept_default_resolvers: true, accept_search_domain: true, server: '192.0.2.1',
+    dial: { detour: 'Office', connect_timeout: 'bad' }, tls: { enabled: true } }
+  assert.deepEqual(servers.dnsServerTabs(v.type), ['basic'])
+  assert.equal(servers.dnsServerErrors(p, null, v).first, undefined)
+  for (const endpoint of ['', 'Office', 'Disabled', 'unknown'])
+    assert.ok(servers.dnsServerErrors(p, null, { ...v, endpoint }).errors.basic.endpoint)
+  const [{ value }] = await submitted(() => servers.saveDnsServer(p, null, v))
+  assert.deepEqual(value, { type: 'tailscale', tag: 'MagicDNS', endpoint: 'Home', accept_default_resolvers: true, accept_search_domain: true })
+  const dns = item('dns_server', 'tsdns', value)
+  const binding = source(ep, wg, other, dns)
+  assert.ok(servers.dnsServerErrors(binding, null, { ...v, tag: 'duplicate' }).errors.basic.endpoint)
+  assert.deepEqual(dnsConfigServerChoices(binding), { MagicDNS: 'MagicDNS' })
+  assert.equal(outboundUsers(binding, ep).blockers.length, 1)
+  assert.deepEqual(domainResolverChoices(binding), { MagicDNS: 'MagicDNS' })
+  assert.equal(dnsRulesError(binding, [{ enabled: true, rule: { preferred_by: 'MagicDNS', server: 'MagicDNS' } }]), undefined)
+  assert.match(dnsRulesError(binding, [{ enabled: true, rule: { preferred_by: 'Home', server: 'MagicDNS' } }]), /preferred_by/)
+  const row = item('dns_rule', 'rule', { preferred_by: 'MagicDNS', server: 'MagicDNS' })
+  assert.throws(() => servers.saveDnsServer(source(ep, dns, row), dns, { ...v, type: 'udp' }), /preferred_by/)
+})
+
+test('preferred_by selects enabled endpoints for both route rule forms, independently of DNS tags', async () => {
+  const p = source(item('endpoint', 'ts', { type: 'tailscale', tag: 'Home' }), item('endpoint', 'wg', wgEndpoint),
+    item('endpoint', 'off', { type: 'tailscale', tag: 'Gone' }, { enabled: false }), item('dns_server', 'dns', { type: 'local', tag: 'System' }))
+  assert.deepEqual(policy.endpointChoices(p), { Home: 'Home', Office: 'Office' })
+  assert.deepEqual(policy.endpointChoices(p, 'tailscale'), { Home: 'Home' })
+  const pref = { preferred_by: ['Home', 'Office'] }
+  assert.deepEqual(matches.routeMatches.matchRows(pref), [pref])
+  const draft = rules.ruleValues(p, null)
+  const [plain] = await submitted(() => rules.saveRule(p, null, 'standard', { ...draft, conditions: [pref] }))
+  assert.deepEqual(plain.value.preferred_by, pref.preferred_by)
+  const logical = { type: 'logical', mode: 'and', rules: [pref, { network: 'tcp' }] }
+  const [child] = await submitted(() => rules.saveRule(p, null, 'logical', { ...draft, conditions: [logical] }))
+  assert.deepEqual(child.value.rules[0], logical)
+  for (const name of ['System', 'Gone']) assert.throws(() => rules.saveRule(p, null, 'logical',
+    { ...draft, conditions: [{ ...logical, rules: [{ preferred_by: name }] }] }), /preferred_by/)
+})
+
+test('the Tailscale login dialog accepts web sign-in URLs only', () => {
+  assert.equal(loginURL('https://login.example.org/auth/token'), 'https://login.example.org/auth/token')
+  assert.equal(loginURL('http://127.0.0.1:8888/auth/abc'), 'http://127.0.0.1:8888/auth/abc')
+  for (const url of ['javascript:alert(1)', 'file:///a', '//host/login', 'https://user@example.org/login', 'https://', null])
+    assert.equal(loginURL(url), undefined)
+})
+
+test('subscription endpoints appear in native reference pickers without becoming editable profile items', async () => {
+  const tags = [
+    { type: 'wireguard', tag: 'Lab · WG', source: 'provider' },
+    { type: 'tailscale', tag: 'Lab · TS', source: 'provider' },
+  ]
+  const p = policy.profileFrom({ ...source(), subscription_endpoints: tags })
+  assert.equal(p.endpoints.length, 0)
+  assert.equal(p.items.length, 0)
+  assert.deepEqual(policy.endpointChoices(p), { 'Lab · WG': 'Lab · WG', 'Lab · TS': 'Lab · TS' })
+  assert.deepEqual(policy.endpointChoices(p, 'tailscale'), { 'Lab · TS': 'Lab · TS' })
+  assert.deepEqual(conditions.inboundChoices(p.endpointRefs), policy.endpointChoices(p))
+  assert.deepEqual(dialChoices(p).outbounds, policy.endpointChoices(p))
+  const state = { nodes: { provider: [...tags.map(s => ({ tag: s.tag, endpoint: s.type })), { tag: 'Other' }] } }
+  assert.deepEqual(choices.outboundChoices(p, state), [
+    { title: '节点', items: [['Other', 'Other']] },
+    { title: '端点', items: [['Lab · WG', 'Lab · WG'], ['Lab · TS', 'Lab · TS']] },
+  ])
+  const dns = { ...servers.dnsServerValues(null), type: 'tailscale', tag: 'Magic', endpoint: 'Lab · TS' }
+  assert.equal(servers.dnsServerErrors(p, null, dns).first, undefined)
+  assert.equal(servers.dnsServerErrors(p, null, { ...dns, endpoint: 'Lab · WG' }).first, 'basic')
+  const [op] = await submitted(() => rules.saveRule(p, null, 'standard', {
+    ...rules.ruleValues(p, null), conditions: [{ preferred_by: ['Lab · WG'] }],
+  }))
+  assert.deepEqual(op.value.preferred_by, ['Lab · WG'])
+})
+
+test('endpoints and listeners reject tags in either direction, including inactive entries', () => {
+  const ep = item('endpoint', 'wg', wgEndpoint, { enabled: false })
+  const p = { ...source(ep), inbound_tags: ['Guest'] }
+  const mixed = { ...device.inboundValues({ items: [] }, null), tag: 'Office' }
+  assert.ok(device.inboundErrors({ items: [] }, null, mixed, p).tag)
+  const draft = { ...wireguard.wireguardValues(ep), tag: 'Guest' }
+  assert.match(wireguard.wireguardErrors(p, ep, draft).general.tag, /入站/)
+  const ts = { ...tailscale.tailscaleValues(p, 'ts', null), tag: 'Guest' }
+  assert.match(tailscale.tailscaleErrors(p, null, ts).general.tag, /入站/)
+})
+
+test('the server owns the Tailscale directory prefix and lexical aliases share one identity', () => {
+  const ts = item('endpoint', 'ts', { type: 'tailscale', tag: 'home', state_directory: '/mnt/test/home/' })
+  const p = { ...source(ts), tailscale_base: '/mnt/test/' }
+  const v = tailscale.tailscaleValues(p, 'new', null)
+  assert.equal(v.state_directory, '/mnt/test/new')
+  for (const path of ['/mnt/test/./home', '//mnt/test/a/../home//', '/mnt//test/home']) {
+    assert.ok(tailscale.tailscaleErrors(p, null, { ...v, state_directory: path }).general.state_directory)
+  }
+  assert.equal(tailscale.tailscaleErrors(p, null, v).general.state_directory, undefined)
+})
+
+test('Tailscale authentication distinguishes timeout, confirmed challenge and completion', async t => {
+  const { requestAuth } = await import('@/pages/endpoints/tailscale/session')
+  const replies = [{ error: 'API 请求超时' }, { pending: true }, { result: true }, { pending: true }]
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ result: [0, replies.shift()] }))
+  await assert.rejects(requestAuth('test', 'ts', 'reauthenticate'), /超时/)
+  assert.equal(await requestAuth('test', 'ts', 'reauthenticate'), 'pending')
+  assert.equal(await requestAuth('test', 'ts', 'reauthenticate'), 'done')
+  await assert.rejects(requestAuth('test', 'ts', 'logout'))
 })

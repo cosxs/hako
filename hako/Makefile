@@ -67,6 +67,7 @@ define Package/hako/install
 	$(INSTALL_DATA) ./files/ucode/firewall.uc $(1)/usr/share/hako/ucode/firewall.uc
 	$(INSTALL_DATA) ./files/ucode/migrate.uc $(1)/usr/share/hako/ucode/migrate.uc
 	$(INSTALL_DATA) ./files/ucode/mode.uc $(1)/usr/share/hako/ucode/mode.uc
+	$(INSTALL_DATA) ./files/ucode/tailscale.uc $(1)/usr/share/hako/ucode/tailscale.uc
 	$(INSTALL_DATA) ./files/ucode/inspect.uc $(1)/usr/share/hako/ucode/inspect.uc
 
 	# modules shared with luci-app-hako: import ... from 'hako.clash'

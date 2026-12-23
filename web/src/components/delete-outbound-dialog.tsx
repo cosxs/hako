@@ -12,7 +12,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
 import { applyEdits, deleteItem } from '@/lib/config'
 import { outboundUsers } from '@/lib/outbounds'
-import { label, type OutboundItem, type Profile } from '@/lib/policy'
+import { label, type Destination, type Profile } from '@/lib/policy'
 
 // deleting a group or a node: the groups listing it no longer do; one still
 // used anywhere else is not deleted, and the dialog says where
@@ -23,12 +23,12 @@ export function DeleteOutboundDialog({
   onOpenChange,
 }: {
   profile: Profile | undefined
-  section: OutboundItem | null
-  kind: '策略组' | '节点'
+  section: Destination | null
+  kind: '策略组' | '节点' | '端点'
   onOpenChange: (open: boolean) => void
 }) {
   const mutation = useSave(
-    (target: OutboundItem) => applyEdits(profile!, deleteItem(target)),
+    (target: Destination) => applyEdits(profile!, deleteItem(target)),
     (target) => '已删除 ' + label(target),
     () => onOpenChange(false),
     { failure: '无法删除 ' + (section ? label(section) : ''), outbounds: true },
@@ -53,7 +53,7 @@ export function DeleteOutboundDialog({
             </p>
             {(blocked || users.groups.length > 0) && (
               <ul className="list-disc pl-5 text-foreground">
-                {blocked ? users.blockers.map((text) => <li key={text}>{text}</li>) : users.groups.map((group) => <li key={group.id}>策略组：{label(group)}</li>)}
+                {blocked ? users.blockers.map((text, index) => <li key={index}>{text}</li>) : users.groups.map((group) => <li key={group.id}>策略组：{label(group)}</li>)}
               </ul>
             )}
           </AlertDialogDescription>

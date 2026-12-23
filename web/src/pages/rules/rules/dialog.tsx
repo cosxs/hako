@@ -10,7 +10,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
 import { dnsConfigServerChoices } from '@/lib/dns-choices'
-import type { Profile } from '@/lib/policy'
+import { endpointChoices, type Profile } from '@/lib/policy'
 import { routeActionErrors, type RouteActionValues } from '@/lib/route-actions'
 import { routeMatches, type RouteItem, type RuleKind } from '@/lib/rule-matches'
 import { ruleValues, saveRule, type RouteRuleValues } from '@/pages/rules/rules/config'
@@ -87,7 +87,7 @@ export function RuleDialog({
                   {(field) => {
                     const props = {
                       profile,
-                      choices: { dns_server_address: servers, dns_search_domain: servers },
+                      choices: { dns_server_address: servers, dns_search_domain: servers, preferred_by: endpointChoices(profile) },
                       value: field.state.value,
                       invalid: field.state.meta.isTouched && !field.state.meta.isValid,
                       onChange: field.handleChange,

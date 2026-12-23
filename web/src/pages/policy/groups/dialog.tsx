@@ -35,7 +35,8 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
   const subscribed = useMemo(() => subscriptionTags(state, editing?.id), [state, editing?.id])
   const [value, setValue] = useState(() => groupFields(section, copy && section ? copyName(profile, label(section), subscribed) : section ? label(section) : ''))
   const [submitted, setSubmitted] = useState(false)
-  const others = profile.outbounds.filter((other) => other.id !== editing?.id)
+  const others = profile.destinations.filter(other => other.id !== editing?.id &&
+    !(editing && other.kind === 'endpoint' && other.subscriptionId === editing.id))
   const taken = others.map(label)
   const draft = memberDraft(value, section)
   const preview = useMemberChoices(profile, draft, value.type)
@@ -46,7 +47,7 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
   if (preview.data?.filter_error) validation.policy_regex_filter = preview.data.filter_error
   const errors = submitted ? validation : { external_policy_name_prefix: duplicate }
   const containers = groupContainers(profile, editing?.id ?? null)
-  const available = others.filter((other) => activeOutbound(other, state) && other.id !== 'global' && other.value.type !== 'shadowtls' && !containers.has(other))
+  const available = others.filter((other) => activeOutbound(other, state) && other.id !== 'global' && other.value.type !== 'shadowtls' && !containers.has(other.id))
   const { members, subscription } = value
   const defaults = defaultChoices(preview.data?.choices ?? value.outbounds)
   const inputs = { ...value, ...members, ...subscription }

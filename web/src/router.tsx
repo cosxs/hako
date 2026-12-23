@@ -56,6 +56,7 @@ const pageRoutes = [
   pageRoute('/activity', lazyRouteComponent(() => import('@/pages/activity'), 'ActivityPage')),
   pageRoute('/takeover', lazyRouteComponent(() => import('@/pages/takeover'), 'TakeoverPage')),
   pageRoute('/policy', lazyRouteComponent(() => import('@/pages/policy'), 'PolicyPage')),
+  pageRoute('/endpoints', lazyRouteComponent(() => import('@/pages/endpoints'), 'EndpointsPage')),
   pageRoute('/rules', lazyRouteComponent(() => import('@/pages/rules'), 'RulesPage')),
   pageRoute('/core', lazyRouteComponent(() => import('@/pages/core'), 'CorePage')),
   pageRoute('/profiles', lazyRouteComponent(() => import('@/pages/profiles'), 'ProfilesPage')),

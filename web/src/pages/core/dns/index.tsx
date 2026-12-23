@@ -18,8 +18,8 @@ export function DnsTab({ profile }: { profile: Profile }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   return (
     <div className="flex w-full max-w-[1120px] flex-col gap-6">
-      <DnsServers key={profile.name} profile={profile} onSettings={() => setSettingsOpen(true)} />
-      <DnsRules key={profile.name} profile={profile} />
+      <DnsServers key={'servers-' + profile.name} profile={profile} onSettings={() => setSettingsOpen(true)} />
+      <DnsRules key={'rules-' + profile.name} profile={profile} />
       {settingsOpen && <DnsSettingsDialog key={profile.name} profile={profile} onClose={() => setSettingsOpen(false)} />}
     </div>
   )

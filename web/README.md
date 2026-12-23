@@ -77,6 +77,16 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读
 
 `runtime/` 管理 Clash API 的成员切换、测速和轮询。节点和策略组共用菜单操作及延迟展示，运行时操作独立于配置保存。
 
+### 端点配置
+
+`src/pages/endpoints/` 使用公共卡片和菜单管理当前配置的端点。`wireguard/` 负责 WireGuard 草稿、对等方表格和原生字段转换。编辑对等方时先对这一项做差量合并，再更新 `peers`，保留其他项和未展示字段。密钥由 `wireguard_keypair` 调用设备上的 sing-box 生成，本机公钥只用于展示。
+
+`profile.destinations` 供出站引用选择器共用。手动端点保留在 `profile.endpoints`，`profile.endpointRefs` 还包含来自启用订阅的只读引用。订阅只提供来源 ID、类型和最终标签，不进入编辑器的可写条目。端点和出站共享标签，分别保存在 `endpoints` 和 `outbounds` 中。只将用户显式选择的手动端点加入策略组。
+
+`dialog.tsx` 负责页签与统一提交。协议目录中的 `use-draft.tsx` 各自保留草稿，按页签提供字段错误和保存前后的原生对象。公共 `saveEndpoint` 只提交变化，默认状态目录前缀由后端提供。`tailscale/` 管理端点字段与登录状态。状态弹窗只在打开时通过 `tailscale_status` 读取所选端点，重新认证和退出登录单独调用 `tailscale_auth`。登录链接不写入配置。原生 `ssh_server` 接受布尔值和对象，关闭时保留已有子选项。
+
+路由规则的 `preferred_by` 引用端点，DNS 规则的 `preferred_by` 引用 DNS 服务器。普通与嵌套规则共用候选项和引用检查。Tailscale DNS 的 `endpoint` 只能选择已启用的 Tailscale 端点。
+
 ### 入站配置
 
 `src/pages/takeover/` 的 `index.tsx` 管理卡片和删除确认，`inbound-dialog.tsx` 管理页签。TUN 使用 `tun/`，Mixed 和 TProxy 共用 `listeners/`。各目录的 `config.ts` 负责原生字段转换、校验，`fields.tsx` 保留表单布局。入站表单按编辑前后投影生成差量，保留未修改的属性、单位、单值或数组形式。
@@ -85,13 +95,13 @@ DNS 基础设置、服务器和规则共用 `useSave`，配置冲突后重新读
 
 ## 读取与保存
 
-入站配置、出站策略、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它负责等待配置生效、提示结果和刷新相关缓存。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
+入站配置、出站策略、端点配置、路由规则和内核设置表单复用 `src/hooks/use-save.ts`。它负责等待配置生效、提示结果和刷新相关缓存。拖动排序在刷新完成前使用本次提交的顺序，写入失败自动回到原快照。
 
 `lib/ubus.ts` 处理 LuCI 会话和 JSON-RPC。`lib/config.ts` 调用 `config_read` 读取快照，调用 `config_write` 提交修改。
 
 | 读取范围 | 内容 |
 | --- | --- |
-| `native:profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
+| `native:profile` | 当前配置的 DNS、NTP、HTTP 客户端、出站、端点、路由和规则集，加上本机日志、sing-box API、Clash API 和缓存文件 |
 | `native:profile:<name>` | 指定配置的同类数据，用于跨配置引用检查 |
 | `native:inbound` | 全部入站，供入站配置页、运行状态页、规则集引用检查和本机接管设置共用 |
 | `native:inbound-users:<id>` | 指定入站被其他入站、API 监听、各配置的 DNS 和路由规则引用的位置 |

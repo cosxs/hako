@@ -63,7 +63,7 @@ export function ConditionDialog({
           const items = choices?.[key]
           if (!validCondition(profile, key, value) || (items && value.some((v) => !Object.hasOwn(items, v)))) {
             const message = key === 'response_rcode' ? RCODE_ERROR
-              : key === 'preferred_by' ? '请选择支持 preferred_by 的 DNS 服务器'
+              : key === 'preferred_by' ? '请选择支持 preferred_by 的有效项'
               : key === 'default_interface_address' ? '请填写有效的 IP 地址或 CIDR 前缀' : '请填写有效的匹配值'
             ctx.addIssue({ code: 'custom', path: ['value'], message })
           }
@@ -88,7 +88,7 @@ export function ConditionDialog({
   const status = useQuery({ ...statusQuery, enabled: key === 'inbound' || key === 'clash_mode', staleTime: 5000 })
   const dynamicChoices = { ...choices }
   if (key === 'inbound' && inbounds.data) {
-    dynamicChoices.inbound = inboundChoices(inbounds.data.items, status.data?.takeover.dns?.tag)
+    dynamicChoices.inbound = inboundChoices([...inbounds.data.items, ...profile.endpointRefs.filter(s => s.extra.enabled)], status.data?.takeover.dns?.tag)
   }
   if (key === 'clash_mode' && status.data) {
     const modes = status.data.clash_api?.modes ?? []

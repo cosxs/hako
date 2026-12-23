@@ -3,12 +3,14 @@
 'use strict';
 import { lsdir } from 'fs';
 import { PROFILES, profile_file, read_items, save_extras, assemble, array, fingerprint, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
-  template_items, load_document, TEMPLATES, has_api_listener } from 'hako.native';
+  template_items, load_document, TEMPLATES, has_api_listener, tailscale_directory, cached_endpoints, match_endpoints } from 'hako.native';
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
-const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'route', 'route_rule', 'rule_set' ];
+const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set' ];
 const SINGLE = [ 'log', 'cache_file', 'clash_api', 'dns', 'ntp', 'route' ];
 const RULES = [ 'dns_rule', 'route_rule' ];
+const ENDPOINTS = [ 'wireguard', 'tailscale' ];
+const CONFIG_DNS = [ 'local', 'tailscale' ];
 const UCI_KEYS = {
   logs: [ 'auto_clean', 'retention_days' ],
   latency: [ 'url', 'timeout' ],
@@ -77,9 +79,9 @@ function check_dns_servers(previous, source) {
     if (is_fakeip_server(old)) {
       if (!length(pools) || old.extra.enabled !== pools[0].extra.enabled)
         die('内置 FakeIP 服务器不能删除或停用');
-    } else if (old.value.type == 'local') {
+    } else if (old.value.type in CONFIG_DNS) {
       const next = tags[old.value.tag] ?? filter(servers, (s) => s.id == old.id)[0];
-      if (!next || next.value.type == 'local') continue;
+      if (!next || next.value.type in CONFIG_DNS) continue;
       for (let row in source)
         if (row.kind in RULES) check_rule(row.value, old.value.tag, row.kind == 'dns_rule');
     }
@@ -224,23 +226,24 @@ function reorder(items, ids, selected) {
   return map(items, (item) => selected(item) ? byId[ids[n++]] : item);
 }
 
+function referenced_inbound(rule, tags) {
+  for (let tag in array(rule.inbound))
+    if (tag in tags) return tag;
+  for (let child in rule.rules ?? []) {
+    const found = referenced_inbound(child, tags);
+    if (found) return found;
+  }
+}
+
 // Both the delete dialog and the commit path use the same reference scan.
 // Only listener detours refer to inbounds. Dial detours name outbounds.
-function inbound_users(uci, site, tags) {
+function inbound_users(uci, site, tags, added) {
   const users = [];
-  if (!length(tags)) return users;
+  if (!length(tags) && !length(added)) return users;
   for (let listener in [ ...(site.inbounds ?? []), ...(site.services ?? []) ]) {
     if (!(listener.detour in tags)) continue;
     const title = listener.type == 'api' ? 'sing-box API' : '入站 ' + (listener.tag || listener.type);
     push(users, title + ' 的 detour 引用了 ' + listener.detour);
-  }
-  function referenced(rule) {
-    for (let tag in array(rule.inbound))
-      if (tag in tags) return tag;
-    for (let child in rule.rules ?? []) {
-      const found = referenced(child);
-      if (found) return found;
-    }
   }
   const files = lsdir(PROFILES);
   if (!files) die('无法读取配置列表');
@@ -249,11 +252,17 @@ function inbound_users(uci, site, tags) {
     if (!owner) continue;
     const doc = load_document(profile_file(owner));
     const title = uci.get('hako', 'profile_' + owner, 'title') || owner;
+    if (length(added)) {
+      const cached = cached_endpoints(owner, read_items(uci, owner, doc));
+      for (let ep in [ ...(doc.endpoints ?? []), ...cached ])
+        if (ep.tag in added) push(users, '配置「' + title + '」的端点已使用入站标签 ' + ep.tag);
+    }
+    if (!length(tags)) continue;
     for (let kind in [ 'dns', 'route' ]) {
       let index = 0;
       for (let rule in doc[kind]?.rules ?? []) {
         index++;
-        const tag = referenced(rule);
+        const tag = referenced_inbound(rule, tags);
         if (tag) push(users, '配置「' + title + '」的' + (kind == 'dns' ? ' DNS 规则' : '路由规则') +
           ' #' + index + ' 引用了 ' + tag);
       }
@@ -349,8 +358,8 @@ function change_inbounds(uci, name, site, data) {
 
 // Resolve each namespace independently, against the final result of the batch.
 // Only known references are rewritten. Transport headers and user maps are data.
-function update_references(previous, source, local, endpoints) {
-  const changes = { outbound: {}, dns_server: {}, rule_set: {}, http_client: {} };
+function update_references(previous, source, local) {
+  const changes = { outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
   const current = {};
   for (let item in source)
     if (changes[item.kind]) current[item.kind + '/' + item.id] = item.value.tag;
@@ -361,6 +370,9 @@ function update_references(previous, source, local, endpoints) {
     const next = current[item.kind + '/' + item.id];
     if (next === tag) continue;
     changes[item.kind][tag] = next ?? null;
+    // Endpoints share the outbound namespace, but ordinary outbounds never
+    // rename an identically tagged inbound.
+    if (item.kind == 'endpoint') changes.outbound[tag] = next ?? null;
     changed = true;
   }
   if (!changed) return;
@@ -384,7 +396,11 @@ function update_references(previous, source, local, endpoints) {
     rewrite(rule, 'rule_set', 'rule_set');
     rewrite(rule, 'outbound', 'outbound');
     if (dns || rule.action == 'resolve') rewrite(rule, 'server', 'dns_server');
-    if (dns) rewrite(rule, 'preferred_by', 'dns_server');
+    for (let tag in array(rule.inbound))
+      if (exists(changes.endpoint, tag) && length(filter(local, (i) => i.kind == 'inbound' && i.value.tag === tag)))
+        die('入站与端点共用标签 ' + tag + '，请先消除规则引用歧义');
+    rewrite(rule, 'inbound', 'endpoint');
+    rewrite(rule, 'preferred_by', dns ? 'dns_server' : 'endpoint');
     for (let key in [ 'dns_server_address', 'dns_search_domain' ]) {
       if (type(rule[key]) != 'object' || !length(keys(changes.dns_server))) continue;
       const renamed = {};
@@ -433,6 +449,7 @@ function update_references(previous, source, local, endpoints) {
       members(v, 'outbounds');
       members(item.extra.members, 'include_other_group');
     } else {
+      if (k == 'dns_server' && v.type == 'tailscale') rewrite(v, 'endpoint', 'endpoint');
       if (k == 'inbound') {
         rewrite(v, 'route_address_set', 'rule_set');
         rewrite(v, 'route_exclude_address_set', 'rule_set');
@@ -440,7 +457,11 @@ function update_references(previous, source, local, endpoints) {
       dial(v, k in [ 'inbound', 'service' ]);
     }
   }
-  dial(endpoints);
+}
+
+function reconcile_endpoints(previous, next, local) {
+  const renamed = match_endpoints(previous, next);
+  if (length(renamed)) update_references(renamed, next, local);
 }
 
 // Both device JSON and visual edits must keep Hako's control endpoint usable.
@@ -468,6 +489,42 @@ function check_clash_controller(address) {
   }
 }
 
+// A stopped endpoint does not reach sing-box check. Validate the required
+// interface and peer fields without copying secrets into error messages.
+function check_wireguard(v) {
+  function prefixes(values, field) {
+    if (!length(values)) die(field + ' 至少需要一个地址段');
+    for (let value in array(values)) {
+      const parts = type(value) == 'string' ? match(value, /^(.+)\/([0-9]+)$/) : null;
+      const ip = parts ? iptoarr(parts[1]) : null;
+      if (!ip || +parts[2] > length(ip) * 8) die(field + ' 请填写有效的 IPv4 或 IPv6 地址及前缀长度');
+    }
+  }
+  function key(value, field) {
+    if (type(value) != 'string' || !match(value, /^[A-Za-z0-9+\/]{43}=$/))
+      die(field + ' 请填写 Base64 编码的 32 字节密钥');
+  }
+  function port(value, field) {
+    if (value != null && (type(value) != 'int' || value < 0 || value > 65535)) die(field + ' 范围为 0–65535');
+  }
+  prefixes(v.address, 'address');
+  key(v.private_key, 'private_key');
+  port(v.listen_port, 'listen_port');
+  if (type(v.peers) != 'array' || !length(v.peers)) die('请至少添加一个对等方');
+  for (let peer in v.peers) {
+    if (type(peer) != 'object') die('对等方格式错误');
+    key(peer.public_key, 'public_key');
+    if (peer.pre_shared_key) key(peer.pre_shared_key, 'pre_shared_key');
+    prefixes(peer.allowed_ips, 'allowed_ips');
+    port(peer.port, 'port');
+    port(peer.persistent_keepalive_interval, 'persistent_keepalive_interval');
+    const r = peer.reserved;
+    if (r != null && !(type(r) == 'string' && match(r, /^[A-Za-z0-9+\/]{4}$/)) &&
+        !(type(r) == 'array' && length(r) == 3 && !length(filter(r, (n) => type(n) != 'int' || n < 0 || n > 255))))
+      die('reserved 必须包含 3 个字节');
+  }
+}
+
 function check_value(kind, item, old) {
   const v = item.value;
   if (kind == 'clash_api') check_clash_controller(v.external_controller);
@@ -475,9 +532,9 @@ function check_value(kind, item, old) {
     if (v.type != 'api') die('设备服务仅支持 API');
     if (!has_api_listener(v)) die('请填写监听地址和端口（1–65535）');
   }
-  if (kind in [ 'outbound', 'rule_set', 'http_client', 'dns_server' ] && (!old || old.tag !== v.tag)) {
+  if (kind in [ 'outbound', 'endpoint', 'rule_set', 'http_client', 'dns_server' ] && (!old || old.tag !== v.tag)) {
     if (type(v.tag) != 'string' || !length(trim(v.tag)) || match(v.tag, /[\r\n]/) ||
-        (kind == 'outbound' && v.tag == 'GLOBAL')) die('标签无效');
+        (kind in [ 'outbound', 'endpoint' ] && v.tag == 'GLOBAL')) die('标签无效');
   }
   if (kind == 'outbound') {
     if (!v.type || (old && (old.type in GROUPS) != (v.type in GROUPS))) die('出站类型无效');
@@ -537,6 +594,7 @@ function change_profile(uci, name, doc, site, data) {
       if (is_fakeip_server(old) && (op.action == 'delete' || (op.value?.type ?? 'fakeip') != 'fakeip' ||
           'type' in (op.unset ?? []) || op.extra?.enabled === false))
         die('内置 DNS 服务器不能删除、停用或更换类型');
+      if (kind == 'endpoint' && !(old.value.type in ENDPOINTS)) die('暂不支持编辑此类型的端点');
       if (kind == 'route_rule' && old.extra.builtin) die('固定的内置路由规则不可修改');
       if (op.action == 'delete') {
         if (kind in SINGLE || old.extra.builtin) die('内置配置不可删除');
@@ -567,6 +625,18 @@ function change_profile(uci, name, doc, site, data) {
       }
     }
     check_value(kind, next, old?.value);
+    if (kind == 'endpoint') {
+      if (!(next.value.type in ENDPOINTS) || (old && old.value.type != next.value.type))
+        die('端点类型无效或已更改');
+      if (next.value.tag !== old?.value.tag && (next.value.tag == 'dns-in' ||
+          length(filter(device, (i) => i.kind == 'inbound' && i.value.tag == next.value.tag))))
+        die('端点标签已被入站使用');
+      if (next.value.type == 'wireguard') {
+        if (op.action == 'add' || op.value || op.unset) check_wireguard(next.value);
+      } else if (!next.value.state_directory && (!old || old.value.state_directory)) {
+        next.value.state_directory = tailscale_directory(name, id);
+      }
+    }
     if (old) items[at] = next;
     else if (kind == 'route_rule') {
       // New rules take priority over existing custom rules, never over the built-ins.
@@ -580,7 +650,7 @@ function change_profile(uci, name, doc, site, data) {
   if (profileChanged) {
     if (length(filter(data.ops, (op) => op.kind == 'dns_server')))
       check_dns_servers(previous, source);
-    update_references(previous, source, local, doc.endpoints);
+    update_references(previous, source, local);
     assemble(doc, source, false);
     save_extras(uci, name, source);
   }
@@ -592,4 +662,4 @@ function change_profile(uci, name, doc, site, data) {
   return { profileChanged, deviceChanged, previous, subscriptions, source };
 }
 
-export { check_dns_servers, inbound_users, inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { referenced_inbound, reconcile_endpoints, check_dns_servers, inbound_users, inbound_snapshot, snapshot, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

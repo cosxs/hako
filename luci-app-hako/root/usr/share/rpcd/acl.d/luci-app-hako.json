@@ -4,12 +4,12 @@
     "read": {
       "uci": [ "hako" ],
       "ubus": {
-        "luci.hako": [ "status", "router_options", "outbounds", "applied", "core_latest", "core_install_status", "log_read", "profiles", "config_read", "profile_view", "profile_export", "dns_rule_defaults", "route_rule_defaults", "group_state", "overview", "latency", "external_ip", "events" ]
+        "luci.hako": [ "status", "router_options", "outbounds", "applied", "core_latest", "core_install_status", "log_read", "profiles", "config_read", "tailscale_status", "profile_view", "profile_export", "dns_rule_defaults", "route_rule_defaults", "group_state", "overview", "latency", "external_ip", "events" ]
       }
     },
     "write": {
       "ubus": {
-        "luci.hako": [ "control", "mode_set", "select", "delay", "core_install", "profile_create", "config_write", "profile_delete", "profile_use", "profile_rename", "profile_import", "group_update" ]
+        "luci.hako": [ "control", "mode_set", "select", "delay", "core_install", "profile_create", "config_write", "wireguard_keypair", "tailscale_auth", "profile_delete", "profile_use", "profile_rename", "profile_import", "group_update" ]
       },
       "file": {
         "/tmp/hako-core-upload.apk": [ "write" ]

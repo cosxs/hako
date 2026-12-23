@@ -6,21 +6,19 @@ import { cursor } from 'uci';
 import { readfile, writefile } from 'fs';
 import { current_profile, subscription_file, subscription_prefix, subscription_node } from 'hako.profile';
 import { dns_listener, router_users, bypass_ids, tun_mac_filter, tun_route } from 'hako.config';
-import { array, GROUPS, DEVICE_FILE, profile_file, load_document, read_items, assemble, has_api_listener } from 'hako.native';
+import { array, GROUPS, DEVICE_FILE, profile_file, load_document, read_items, assemble, has_api_listener, state_path } from 'hako.native';
 
 const uci = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR'));
 uci.load('hako');
 const profile = current_profile(uci);
 const config = load_document(profile_file(profile));
 const device = load_document(DEVICE_FILE);
-function active(owner, doc) {
-  return filter(read_items(uci, owner, doc), (item) => item.extra.enabled != '0');
-}
+const deviceItems = read_items(uci, '@device', device);
 const profileItems = read_items(uci, profile, config);
-const disabled = map(filter(profileItems, (i) => i.kind == 'outbound' && i.extra.enabled == '0'), (i) => i.value.tag);
+const disabled = map(filter(profileItems, (i) => i.kind in [ 'outbound', 'endpoint' ] && i.extra.enabled == '0'), (i) => i.value.tag);
 const items = filter(profileItems, (i) => i.extra.enabled != '0');
 assemble(config, items, false);
-assemble(device, active('@device', device), true);
+assemble(device, filter(deviceItems, (i) => i.extra.enabled != '0'), true);
 
 if (device.log) config.log = device.log;
 config.inbounds = device.inbounds ?? [];
@@ -81,8 +79,9 @@ const sourceNodes = {};
 const hasMembers = {};
 const taken = {};
 // Disabled nodes still own their tags but are never expanded as members.
-const localTags = map(filter(profileItems, (i) => i.kind == 'outbound'), (i) => i.value.tag);
-for (let name in [ ...localTags, ...map(config.endpoints ?? [], (e) => e.tag) ]) {
+for (let item in profileItems) {
+  if (!(item.kind in [ 'outbound', 'endpoint' ])) continue;
+  const name = item.value.tag;
   if (!name) continue;
   if (taken[name]) group_issue('重复的出站标签：' + name);
   taken[name] = true;
@@ -150,6 +149,43 @@ for (let group in groups) {
       group_issue(message);
   }
 }
+
+// Check the final subscription overlay, including the staged download.
+// A paused local endpoint still owns its label and identity directory.
+function check_endpoints() {
+  const inbound = { 'dns-in': true }, targets = {}, directories = {}, dns = {};
+  for (let item in deviceItems)
+    if (item.kind == 'inbound' && item.value.tag) inbound[item.value.tag] = true;
+
+  function register(v, enabled) {
+    if (v.tag && exists(inbound, v.tag)) group_issue('端点标签已被入站使用：' + v.tag);
+    if (v.type == 'tailscale') {
+      const dir = state_path(v.state_directory);
+      if (exists(directories, dir)) group_issue('Tailscale 端点必须使用独立的 state_directory');
+      directories[dir] = true;
+    }
+    if (enabled && v.tag) targets[v.tag] = v.type;
+  }
+  for (let item in profileItems)
+    if (item.kind == 'endpoint') register(item.value, item.extra.enabled != '0');
+  for (let entry in subNodes)
+    if (entry.endpoint) register(entry.node, true);
+
+  function check_rule(rule) {
+    for (let tag in array(rule.preferred_by))
+      if (!exists(targets, tag)) group_issue('路由规则 preferred_by 引用的端点 ' + tag + ' 不存在或已停用');
+    for (let child in rule.rules ?? []) check_rule(child);
+  }
+  for (let rule in config.route?.rules ?? []) check_rule(rule);
+  for (let server in config.dns?.servers ?? []) {
+    if (server.type != 'tailscale') continue;
+    const tag = server.endpoint;
+    if (!tag || targets[tag] != 'tailscale') group_issue('DNS 服务器 ' + server.tag + ' 需要一个已启用的 Tailscale 端点');
+    else if (exists(dns, tag)) group_issue('Tailscale 端点 ' + tag + ' 只能绑定一个 DNS 服务器');
+    else dns[tag] = true;
+  }
+}
+check_endpoints();
 
 // A paused source can be the group's only member source. Keep the group in
 // the editable profile but omit it from the runtime if no members remain.
@@ -324,7 +360,8 @@ if (draft) {
 } else if (report) {
   const nodes = {};
   for (let id, entries in sourceNodes)
-    nodes[id] = map(entries, (n) => n.type == 'shadowtls'
+    nodes[id] = map(entries, (n) => n.endpoint
+      ? { tag: n.tag, name: n.original, endpoint: n.type } : n.type == 'shadowtls'
       ? { tag: n.tag, name: n.original, hidden: true } : { tag: n.tag, name: n.original });
   writefile(report, sprintf('%J', { members: expanded, nodes: nodes, issues: issues }));
 }

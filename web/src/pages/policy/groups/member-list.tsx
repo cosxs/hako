@@ -5,20 +5,21 @@ import { Sortable, SortableItem, SortableItemHandle } from '@/components/reui/so
 import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { findOutbound } from '@/lib/outbounds'
-import { isGroup, label, type OutboundItem, type Profile } from '@/lib/policy'
+import { isGroup, label, type Destination, type Profile } from '@/lib/policy'
 
 export function MemberList({ profile, name, items, available, error, onChange }: {
   profile: Profile
   name: 'outbounds' | 'include_other_group'
   items: string[]
-  available: OutboundItem[]
+  available: Destination[]
   error?: string
   onChange: (items: string[]) => void
 }) {
   const options = available.filter((section) => !items.includes(label(section)))
   const choices = [
     { title: '策略组', items: options.filter(isGroup) },
-    { title: '节点', items: options.filter((item) => !isGroup(item)) },
+    { title: '节点', items: options.filter((item) => item.kind === 'outbound' && !isGroup(item)) },
+    { title: '端点', items: options.filter((item) => item.kind === 'endpoint') },
   ].filter((choice) => choice.items.length)
   return (
     <div id={`group-${name}`} tabIndex={-1} className="scroll-my-4 py-2 outline-none">
@@ -57,7 +58,7 @@ export function MemberList({ profile, name, items, available, error, onChange }:
                   <GripVerticalIcon className="size-4" />
                 </SortableItemHandle>
                 <span className="min-w-0 flex-1 truncate">{ref}</span>
-                <Badge variant="secondary">{!section ? '订阅节点 / 外部引用' : isGroup(section) ? '策略组' : section.value.type === 'direct' ? '直连' : '节点'}</Badge>
+                <Badge variant="secondary">{!section ? '订阅节点 / 外部引用' : section.kind === 'endpoint' ? '端点' : isGroup(section) ? '策略组' : section.value.type === 'direct' ? '直连' : '节点'}</Badge>
                 <Button type="button" variant="ghost" size="icon-sm" aria-label={`移除 ${ref}`} onClick={() => onChange(items.filter((item) => item !== ref))}>
                   <XIcon />
                 </Button>

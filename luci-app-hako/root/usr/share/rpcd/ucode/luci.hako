@@ -7,7 +7,7 @@ import { cursor } from 'uci';
 import { clash_api, clash_request, config_modes } from 'hako.clash';
 import { dns_inbound, tun_route, tun_route_params, router_users, router_groups, router_services } from 'hako.config';
 import { valid_name, subscription_enabled, subscription_file } from 'hako.profile';
-import { PROFILES, DEVICE_FILE, profile_file, load_document, read_items, GROUPS, fingerprint } from 'hako.native';
+import { PROFILES, DEVICE_FILE, profile_file, load_document, read_items, cached_endpoints, tailscale_base, GROUPS, fingerprint } from 'hako.native';
 import { inbound_users, settings, snapshot, item_view, template_rules, inbound_snapshot } from 'hako.editor';
 
 const GENERATOR = '/usr/share/hako/ucode/generate.uc';
@@ -196,7 +196,9 @@ function read_config(config) {
     if (!profile_exists(name)) return { error: '找不到配置文件' };
     const source = read_items(db, name, load_document(profile_file(name)));
     const local = read_items(db, '@device', load_document(DEVICE_FILE));
-    return { ...snapshot(name, source, local), mode: db.get('hako', 'main', 'mode') ?? '' };
+    return { ...snapshot(name, source, local), mode: db.get('hako', 'main', 'mode') ?? '',
+      tailscale_base: tailscale_base(name), subscription_endpoints: cached_endpoints(name, source),
+      inbound_tags: map(filter(local, (i) => i.kind == 'inbound' && i.value.tag), (i) => i.value.tag) };
   } catch (e) {
     return { error: '' + e };
   }
@@ -452,6 +454,21 @@ function manage(action, name, id, data) {
   }
   system(`rm -rf ${temp}`);
   return result;
+}
+
+function tailscale_request(request, action) {
+  const name = request.profile, id = request.id;
+  if (!valid_name(name) || type(id) != 'string' || !match(id, /^[A-Za-z0-9_]{1,64}$/) ||
+      !(action in [ 'status', 'reauthenticate', 'logout' ])) return { error: '端点请求无效' };
+  if (!instance_pid()) return { unavailable: 'stopped' };
+  const temp = make_temp();
+  if (!temp) return { error: '无法创建临时目录' };
+  let result;
+  try {
+    result = json(command_output('ucode /usr/share/hako/ucode/tailscale.uc ' + action + ' ' + name + ' ' + id + ' ' + temp + ' 2>/dev/null'));
+  } catch (e) {}
+  remove_temp(temp);
+  return result ?? { error: '无法连接 Tailscale 端点' };
 }
 
 const methods = {
@@ -738,6 +755,28 @@ const methods = {
 
   route_rule_defaults: {
     call: function() { return rule_defaults('route_rule'); }
+  },
+
+  // No user input goes into the command. The pair belongs to the editor
+  // draft until the endpoint is explicitly saved.
+  wireguard_keypair: {
+    call: function() {
+      const output = command_output(CORE + ' generate wg-keypair 2>/dev/null') ?? '';
+      const secret = match(output, /PrivateKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
+      const pub = match(output, /PublicKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
+      if (!secret || !pub) return { error: '当前内核无法生成 WireGuard 密钥对' };
+      return { private_key: secret, public_key: pub };
+    }
+  },
+
+  tailscale_status: {
+    args: { profile: 'profile', id: 'id' },
+    call: function(req) { return tailscale_request(req.args, 'status'); }
+  },
+
+  tailscale_auth: {
+    args: { profile: 'profile', id: 'id', action: 'action' },
+    call: function(req) { return tailscale_request(req.args, req.args.action); }
   },
 
   config_read: {

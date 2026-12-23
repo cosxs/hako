@@ -38,14 +38,14 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
   const mixed = type === 'mixed'
   const [tab, setTab] = useState<Tab>('general')
   const [submitted, setSubmitted] = useState(false)
-  const errors: InboundErrors = submitted ? inboundErrors(device, section, value) : {}
+  const errors: InboundErrors = submitted ? inboundErrors(device, section, value, profile) : {}
   const tabs: Tab[] = tun ? ['general', 'routes', 'devices', 'udp']
     : mixed ? ['general', 'listen'] : ['general', 'listen', 'udp']
 
   function submit() {
     if (pending) return
     setSubmitted(true)
-    const first = Object.keys(inboundErrors(device, section, value))[0]
+    const first = Object.keys(inboundErrors(device, section, value, profile))[0]
     if (first) {
       setTab(fieldTab(first))
       return

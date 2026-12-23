@@ -19,7 +19,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSave } from '@/hooks/use-save'
 import type { Item } from '@/lib/config'
 import { dialChoices, DNS_TYPES } from '@/lib/dns-choices'
-import type { Profile } from '@/lib/policy'
+import { endpointChoices, type Profile } from '@/lib/policy'
+import { cn } from '@/lib/utils'
 import {
   defaultDnsPort,
   dnsServerErrors,
@@ -57,6 +58,8 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
   const errors = submitted ? dnsServerErrors(profile, section, values).errors : undefined
   const { type } = values
   const tabs = dnsServerTabs(type)
+  const tailscale = type === 'tailscale'
+  const endpoints = endpointChoices(profile, 'tailscale')
   const local = type === 'local'
   const https = HTTPS_DNS_TYPES.includes(type)
   const docsPage = type === 'h3' ? 'http3' : type
@@ -64,6 +67,8 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
   function changeType(next: string) {
     const port = form.getFieldValue('server_port')
     if (!port || port === defaultDnsPort(type)) form.setFieldValue('server_port', defaultDnsPort(next))
+    if (next === 'tailscale' && !values.endpoint && Object.keys(endpoints).length === 1)
+      form.setFieldValue('endpoint', Object.keys(endpoints)[0])
     form.setFieldValue('type', next)
   }
 
@@ -76,7 +81,7 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
           width="w-full @min-[20rem]:w-3/5"
           itemLabel={name === 'headers' ? '请求头' : '域名后缀'}
           inputType={name === 'server_port' ? 'number' : undefined}
-          choices={name === 'type' ? DNS_TYPES : undefined}
+          choices={name === 'type' ? DNS_TYPES : name === 'endpoint' ? endpoints : undefined}
           value={field.state.value}
           invalid={!!errors?.basic[name]}
           error={errors?.basic[name]}
@@ -88,7 +93,8 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
 
   return (
     <Dialog open onOpenChange={open => !mutation.isPending && onOpenChange(open)}>
-      <DialogContent className="flex h-[min(39rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
+      <DialogContent className={cn('flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0',
+        tailscale ? 'sm:max-w-[600px]' : 'h-[min(39rem,calc(100dvh-2rem))] sm:max-w-[960px]')}>
         <form
           noValidate
           className="flex min-h-0 flex-1 flex-col"
@@ -101,26 +107,39 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
           <DialogHeader className="gap-3.5 border-b px-6 pt-5 pb-3.5">
             <DialogTitle>{section ? '编辑 DNS 服务器' : '新增 DNS 服务器'}</DialogTitle>
             <DialogDescription className="sr-only">保存后立即生效。</DialogDescription>
-            <Tabs value={tab} onValueChange={next => setTab(next as DnsServerTab)}>
-              <TabsList>
-                {tabs.map(key => (
-                  <TabsTrigger key={key} value={key}>
-                    {dnsTabs[key]}
-                    {errors && Object.keys(errors[key]).length > 0 && <span className="size-1.5 rounded-full bg-destructive" />}
-                  </TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            {tabs.length > 1 && (
+              <Tabs value={tab} onValueChange={next => setTab(next as DnsServerTab)}>
+                <TabsList>
+                  {tabs.map(key => (
+                    <TabsTrigger key={key} value={key}>
+                      {dnsTabs[key]}
+                      {errors && Object.keys(errors[key]).length > 0 && <span className="size-1.5 rounded-full bg-destructive" />}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+            )}
           </DialogHeader>
           <div key={tab} className="@container min-h-0 flex-1 overflow-y-auto px-6 py-5">
             {tab === 'basic' && (
               <FieldSection title="DNS 服务器" action={<SingBoxDocs page={`dns/server/${docsPage}`} />}>
                 {option('type')}
                 {option('tag')}
-                {local ? option('prefer_go') : option('server')}
-                {local ? option('neighbor_domain') : option('server_port')}
-                {https && option('path')}
-                {https && option('headers')}
+                {tailscale ? (
+                  <>
+                    {option('endpoint')}
+                    {!Object.keys(endpoints).length && <p className="py-2 text-xs text-muted-foreground">请先在「端点配置」添加并启用 Tailscale 端点。</p>}
+                    {option('accept_default_resolvers')}
+                    {option('accept_search_domain')}
+                  </>
+                ) : (
+                  <>
+                    {local ? option('prefer_go') : option('server')}
+                    {local ? option('neighbor_domain') : option('server_port')}
+                    {https && option('path')}
+                    {https && option('headers')}
+                  </>
+                )}
               </FieldSection>
             )}
             {tab === 'tls' && (

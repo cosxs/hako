@@ -1,4 +1,4 @@
-import { PlusIcon } from 'lucide-react'
+import { LockKeyholeIcon, PlusIcon } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -24,6 +24,24 @@ export function SectionAction({ children, busy, disabled, onClick }: { children:
       {busy && <Spinner />}
       {children}
     </Button>
+  )
+}
+
+export function TileStatus({ enabled, stopped, pending, managed }: {
+  enabled: boolean
+  stopped: boolean
+  pending: boolean
+  managed?: boolean
+}) {
+  if (pending) return <Spinner className="size-3.5" />
+  const state = !enabled ? '已停用' : stopped ? '服务未运行' : '已启用'
+  const description = managed ? `${state}，通过本机配置管理` : state
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5" title={description}>
+      {managed && <LockKeyholeIcon className="size-3.5" aria-hidden="true" />}
+      <span className={`size-2 rounded-full ${!enabled ? 'border border-muted-foreground/60' : stopped ? 'bg-warning' : 'bg-success'}`} />
+      <span className="sr-only">{description}</span>
+    </span>
   )
 }
 

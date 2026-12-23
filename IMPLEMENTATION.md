@@ -33,9 +33,10 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `final`、`strategy`、`optimistic`、`optimistic.timeout`、`timeout`、`reverse_mapping`、`client_subnet` | 已实现 | 内核设置 › DNS。默认开启 `optimistic`。开启时显示 `optimistic.timeout`，默认 `3d`，与查询超时 `timeout`（默认 `10s`）分别设置。新模板只预置 `local` 和 `fakeip`，省略 `final` 时使用第一台服务器 `local`。 |
 | `disable_cache`、`disable_expire`、`cache_capacity` | 已实现 | 关闭 `optimistic` 后显示。开启时保存会清除这三项。 |
 | DNS 服务器：`udp`、`tcp`、`tls`、`quic`、`https`、`h3`、`local`、`fakeip` | 已实现 | 内核设置 › DNS。七种可编辑类型和 NTP 共用拨号字段弹窗。`local` 支持 `prefer_go` 和 `neighbor_domain`。UDP 和 TCP 的默认端口为 `53`，TLS 和 QUIC 为 `853`，HTTPS 和 HTTP/3 为 `443`，后两者的默认路径为 `/dns-query`，请求头复用 HTTP 客户端的列表输入。四种加密类型的 TLS 弹窗均显示已开启且不可关闭的 `enabled`。`fakeip` 仅在独立卡片中管理，可配置 `tag`、`inet4_range` 和 `inet6_range`。IPv4 前缀长度最多为 30，IPv6 最多为 126，至少配置一个地址段。 |
-| DNS 服务器：`dhcp`、`hosts`、`resolved`、`tailscale` 等其他类型 | 未实现 | 暂无专用表单，原生 JSON 中的服务器由内核检查。 |
+| DNS 服务器：`tailscale` | 已实现 | 通过 `endpoint` 绑定一个 Tailscale 端点，支持 `accept_default_resolvers` 和 `accept_search_domain`。使用独立的基础表单。 |
+| DNS 服务器：`dhcp`、`hosts`、`resolved` 等其他类型 | 未实现 | 暂无专用表单，原生 JSON 中的服务器由内核检查。 |
 | 默认 DNS 分流 | 已实现 | HTTPS 和 SVCB 返回 `NOTIMP`，A 和 AAAA 返回 FakeIP，其他查询由 `dns.final` 决定。模板不预设 `evaluate` 和路由 `resolve`。 |
-| DNS 规则 | 已实现 | 内核设置 › DNS。主表仅展示自定义规则，支持普通规则和逻辑规则、复制、搜索、启停及拖动排序。条件编辑器与路由共用，可按指定接口或默认接口的地址匹配。`dns_server_address` 和 `dns_search_domain` 按已启用的本地 DNS 服务器标签分组。支持六种 DNS 动作，检查服务器、规则集和预查询响应依赖。`rcode` 和 `response_rcode` 支持名称和十进制数值。`preferred_by` 仅列出已启用的 `local` 服务器。未提供控件的导入字段原样保留。 |
+| DNS 规则 | 已实现 | 内核设置 › DNS。主表仅展示自定义规则，支持普通规则和逻辑规则、复制、搜索、启停及拖动排序。条件编辑器与路由共用，可按指定接口或默认接口的地址匹配。`dns_server_address` 和 `dns_search_domain` 按已启用的 local 和 Tailscale DNS 服务器标签分组。支持六种 DNS 动作，检查服务器、规则集和预查询响应依赖。`rcode` 和 `response_rcode` 支持名称和十进制数值。`preferred_by` 列出已启用的 `local` 和 `tailscale` DNS 服务器。未提供控件的导入字段原样保留。 |
 | 内置 DNS 规则 | 已实现 | 独立表格按当前配置顺序展示内置规则。右侧编辑按钮复用 DNS 规则表单，保存后保留内置标记和位置。「恢复默认规则」经二次确认后按模板替换全部 DNS 规则，保留服务器、DNS 基础设置和 FakeIP 地址段。 |
 
 ### 1.3 NTP [`ntp`](https://sing-box.sagernet.org/zh-Hans/docs/configuration/ntp/)
@@ -51,9 +52,9 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 
 **未实现。**
 
-### 1.5 端点 [`endpoints`](https://sing-box.sagernet.org/zh/configuration/endpoint/)
+### 1.5 端点 [`endpoints`](https://sing-box.sagernet.org/zh-Hans/docs/configuration/endpoint/)
 
-**部分实现。** 订阅里的 endpoint 节点（如 WireGuard）照常使用；不能手动添加 endpoint。
+**部分实现。** 「端点配置」支持 WireGuard 的新增、编辑、启停和删除，支持生成密钥对，支持多对等方、UDP NAT 和拨号字段。Tailscale 支持基本、路由、网络、服务和拨号字段，默认按配置和端点 ID 隔离身份目录。右键「登录与状态」使用已配置的 sing-box API，支持浏览器登录、重新认证、退出登录及状态查询。手动端点跟随配置文件，订阅端点由所属策略组管理，使用带前缀的最终标签参与入站匹配、路由和 DNS 引用。后端在合并订阅后检查引用与身份目录冲突。其他类型暂时只读。
 
 ### 1.6 入站 [`inbounds`](https://sing-box.sagernet.org/zh/configuration/inbound/)
 
@@ -76,7 +77,7 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | 节点协议：Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell、SSH、SOCKS、HTTP | 已实现 | Shadowsocks 的「基本」页支持 UDP over TCP 版本选择，开启后禁用「多路复用」标签页。「拨号字段」标签页复用通用表单。AnyTLS 强制开启 TLS。NaiveProxy 在基本页使用专用 TLS 卡片和 QUIC 选项，复用 UDP over TCP 组件。Snell 按版本 4、6 区分混淆和流量整形。SSH 支持私钥、主机密钥和算法列表。SOCKS 支持 4、4a、5 和 UDP over TCP 版本选择。HTTP 出站支持自动选版、版本回退控制、HTTP/2 和 QUIC 参数。 |
 | 策略组 `selector`、`urltest` | 已实现 | 支持隐藏、动态成员、引用组和订阅，按顺序筛选去重后生成原生 outbounds |
 | `direct` | 已实现 | 模板自带 |
-| Hysteria v1、ShadowTLS（手动添加）、WireGuard（手动添加）、Tor | 不做 | 见设计文档 M1 的节点一节 |
+| Hysteria v1、ShadowTLS（手动添加）、Tor | 不做 | 见设计文档 M1 的节点一节 |
 
 ### 1.8 路由 [`route`](https://sing-box.sagernet.org/zh/configuration/route/)
 
@@ -91,9 +92,9 @@ Hako 的运行和测试基线为 sing-box 1.15.0-beta.3。所有业务页面都�
 | `find_process`、`find_neighbor`、`dhcp_lease_files` | 已实现 | 高级配置。两个开关默认关闭。租约文件默认留空，一行一个绝对路径，保留路径中的空格和逗号。 |
 | `default_network_strategy` 等多网卡策略 | 不做 | 表单不展示，保留原生配置。 |
 | 内置路由规则 | 已实现 | 规则主表仅展示自定义规则。模板有 4 条内置规则。`sniff`、`hijack-dns`、`clash_mode Direct` 和 `clash_mode Global` 在只读表格中依次显示。匹配条件和参数分列展示，后面依次为动作和出站。需要拒绝 QUIC 或 853 端口时，可手动添加自定义规则。国内域名与国内 IP 直连作为两条预置的自定义规则，可修改、停用、排序或删除。新增普通规则和逻辑规则均置于自定义列表首位，内置规则顺序不变。`rule_set` 在值列标明来源地址或目标地址。恢复前按当前配置的内置直连标签生成模板，并检查出站和规则集。确认后整组替换路由规则及子规则。 |
-| 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑。`auth_user` 和正则表达式每行一个完整值，保留空格和逗号。正则语法交给 sing-box 检查。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。`protocol`、`inbound` 支持多选，入站列表包含配置的标签和运行时生成的 DNS 入站。`clash_mode` 从已有模式中单选。`source_mac_address` 与 TUN 共用 MAC 地址选择器。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。暂未提供路由 `preferred_by`、Wi-Fi 和移动平台专用条件。 |
+| 路由规则：匹配条件 | 部分实现 | 普通规则支持多字段编辑。`auth_user` 和正则表达式每行一个完整值，保留空格和逗号。正则语法交给 sing-box 检查。支持 `domain` 系列、`ip_cidr`、`ip_is_private`、`source_ip_cidr`、`source_ip_is_private`、`source_mac_address`、`source_hostname`、`port`、`port_range`、`source_port`、`source_port_range`、`network`、`protocol`、`ip_version`、`inbound`、`auth_user`、`interface_address`、`default_interface_address`、`rule_set`、`rule_set_ip_cidr_match_source`、`clash_mode`、`invert`。`protocol`、`inbound` 支持多选，入站列表包含配置的入站、启用的端点和运行时生成的 DNS 入站。`clash_mode` 从已有模式中单选。`source_mac_address` 与 TUN 共用 MAC 地址选择器。路由 `network` 支持 `tcp`、`udp`、`icmp`。`client` 支持输入客户端名，提供常见 QUIC 客户端建议。与 DNS 共用 `process_name`、`process_path`、`process_path_regex`、`user`、`user_id`、`gateway_mac_address`、`dns_server_address`、`dns_search_domain`。路由 `preferred_by` 支持选择已启用的 WireGuard 和 Tailscale 端点。暂未提供 Wi-Fi 和移动平台专用条件。 |
 | 路由规则：逻辑规则 `and` / `or` | 已实现 | 与 DNS 共用子规则编辑器。普通子规则可组合多个匹配字段，逻辑子规则可逐层嵌套，每层可反向匹配。动作由最外层规则设置。子规则按原生数组递归编辑，保存前检查嵌套的规则集及 DNS 服务器引用。 |
-| 路由动作 | 已实现 | 普通规则和逻辑规则共用独立的 `action` 选择框。`route` 和 `bypass` 与 `route.final` 共用出站选择器，列出直连、本地节点、带前缀的订阅节点及包括 `Global` 在内的策略组。`route` 必选出站，`bypass` 可选「不指定」。两者在 `outbound` 下方通过 `route_options` 打开配置弹窗。选择 `route-options` 动作时，直接在 `action` 下方展示同一组字段。默认显示 `network_strategy` 为 `default`、`tls_fragment` 为空、`tls_spoof_method` 为 `wrong-sequence`。仅当 `tls_fragment` 为 `segment` 时显示 `tls_fragment_fallback_delay`，填写 `tls_spoof` 后才能选择方法。独立的 `route-options` 未设置其他有效参数时显式写入 `network_strategy: "default"`。已有 TLS 关联值随界面隐藏时保留，切换到不支持的动作时移除。 |
+| 路由动作 | 已实现 | 普通规则和逻辑规则共用独立的 `action` 选择框。`route` 和 `bypass` 与 `route.final` 共用出站选择器，列出直连、本地节点、启用的端点、带前缀的订阅节点及包括 `Global` 在内的策略组。`route` 必选出站，`bypass` 可选「不指定」。两者在 `outbound` 下方通过 `route_options` 打开配置弹窗。选择 `route-options` 动作时，直接在 `action` 下方展示同一组字段。默认显示 `network_strategy` 为 `default`、`tls_fragment` 为空、`tls_spoof_method` 为 `wrong-sequence`。仅当 `tls_fragment` 为 `segment` 时显示 `tls_fragment_fallback_delay`，填写 `tls_spoof` 后才能选择方法。独立的 `route-options` 未设置其他有效参数时显式写入 `network_strategy: "default"`。已有 TLS 关联值随界面隐藏时保留，切换到不支持的动作时移除。 |
 | `reject`、`hijack-dns`、`sniff` | 已实现 | 拒绝方式支持 `default`、`drop` 和 `reply`，`drop` 时隐藏并清除 `no_drop`。DNS 劫持无附加参数。协议探测支持多选 `sniffer` 和设置 `timeout`。 |
 | `resolve` | 已实现 | 默认按 DNS 规则解析，也可指定 `server`。复用解析器的六个选项。基线 1.15.0-beta.3 不支持 `route_only`。 |
 

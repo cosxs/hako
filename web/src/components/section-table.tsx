@@ -1,4 +1,4 @@
-import { MinusIcon, PlusIcon } from 'lucide-react'
+import { MinusIcon, PencilIcon, PlusIcon } from 'lucide-react'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
 
 import {
@@ -34,6 +34,7 @@ export function SectionTable<T extends { id: string }>({
   cells,
   busy,
   onOpen,
+  showEdit,
   onDelete,
 }: {
   label: string
@@ -45,6 +46,7 @@ export function SectionTable<T extends { id: string }>({
   cells: (section: T) => ReactNode[]
   busy?: boolean
   onOpen: (section: T | null) => void
+  showEdit?: boolean
   onDelete?: (section: T) => void
 }) {
   const headers = columns.map(column => typeof column === 'string' ? { title: column } : column)
@@ -123,6 +125,12 @@ export function SectionTable<T extends { id: string }>({
         >
           <MinusIcon />
         </Button>
+        {showEdit && (
+          <Button type="button" variant="outline" size="icon-sm" aria-label={joined('编辑选中的', label)}
+            disabled={loading || busy || !selectedSection} onClick={() => selectedSection && onOpen(selectedSection)}>
+            <PencilIcon />
+          </Button>
+        )}
       </div>
     </div>
   )

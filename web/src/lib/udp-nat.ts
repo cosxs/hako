@@ -8,12 +8,12 @@ export const UDP_NAT_BEHAVIORS = {
   address_and_port_dependent: 'address_and_port_dependent',
 }
 
-// Only TUN owns its timeout here. TProxy edits it through the listener.
-export function udpNatValues(section?: UdpNatOptions & { type: string }) {
+// Some callers edit the timeout in their listener instead.
+export function udpNatValues(section?: UdpNatOptions, includeTimeout = true) {
   const text = (key: keyof UdpNatOptions) => String(section?.[key] ?? '').trim()
   const max = text('udp_nat_max')
   return {
-    ...(section?.type === 'tun' && { udp_timeout: udpTimeoutSeconds(section.udp_timeout) }),
+    ...(includeTimeout && { udp_timeout: udpTimeoutSeconds(section?.udp_timeout) }),
     udp_mapping: text('udp_mapping') || DEFAULT_BEHAVIOR,
     udp_filtering: text('udp_filtering') || DEFAULT_BEHAVIOR,
     udp_nat_max: Number(max) === 0 ? '' : max,

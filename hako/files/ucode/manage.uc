@@ -6,8 +6,8 @@ import { cursor } from 'uci';
 import { readfile, writefile, unlink, stat, access } from 'fs';
 import { current_profile, valid_name, subscription_enabled, subscription_file, SUBSCRIPTION_DIR } from 'hako.profile';
 import { DEVICE_FILE, TEMPLATES, GROUPS, replace_file, ensure_dir, profile_file,
-  load_document, read_items, save_extras, save_device_items, seed, set_profile, fingerprint } from 'hako.native';
-import { check_dns_servers, inbound_users, change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
+  load_document, read_items, cached_endpoints, state_path, tailscale_directory, save_extras, save_device_items, seed, set_profile, fingerprint } from 'hako.native';
+import { referenced_inbound, reconcile_endpoints, check_dns_servers, inbound_users, change_profile, change_settings, change_inbounds, check_clash_controller } from 'hako.editor';
 import { dns_listener, tun_route } from 'hako.config';
 
 const action = ARGV[0], name = ARGV[1], id = ARGV[2], work = ARGV[3];
@@ -45,7 +45,26 @@ function fetch(url, agent, key) {
   return text;
 }
 
-function preflight() {
+// The core accepts stale inbound match strings. Block just the references
+// that would lose their endpoint in this transaction, including subscriptions
+// replaced by a same-tag outbound. Leave unrelated native conditions alone.
+function check_lost_endpoints(previous, candidate) {
+  if (!length(previous)) return;
+  const endpoints = {};
+  for (let item in previous)
+    if (item.kind == 'endpoint' && item.extra.enabled != '0' && item.value.tag) endpoints[item.value.tag] = true;
+  for (let ref in cached_endpoints(name, previous)) endpoints[ref.tag] = true;
+  for (let ep in candidate.endpoints ?? []) delete endpoints[ep.tag];
+  const lost = keys(endpoints);
+  if (!length(lost)) return;
+  for (let kind in [ 'route', 'dns' ])
+    for (let rule in candidate[kind]?.rules ?? []) {
+      const tag = referenced_inbound(rule, lost);
+      if (tag) die((kind == 'dns' ? 'DNS 规则' : '路由规则') + '的 inbound 仍引用端点 ' + tag);
+    }
+}
+
+function preflight(previous) {
   const env = `HAKO_PROFILE=${name} HAKO_ROOT=${work} HAKO_CONFDIR=${work} HAKO_SAVEDIR=${work}/delta HAKO_STAGED_SOURCES=${work}/sources HAKO_GROUP_REPORT=${work}/report`;
   const path = work + '/config.json';
   if (system(`${env} ucode ${app}/ucode/generate.uc >${path} 2>${work}/error`))
@@ -70,6 +89,7 @@ function preflight() {
     die(message || '内核检查失败');
   }
   const candidate = load_document(path);
+  check_lost_endpoints(previous, candidate);
   if (tun_route(candidate)) {
     for (let pkg in [ 'network', 'firewall' ])
       if (stat(conf + '/' + pkg)) replace_file(work + '/' + pkg, readfile(conf + '/' + pkg));
@@ -192,6 +212,11 @@ function main() {
     const copied = read_items(uci, data.source, doc);
     save_extras(uci, name, copied);
     for (let row in copied) {
+      if (row.kind == 'endpoint' && row.value.type == 'tailscale' &&
+          row.value.state_directory && state_path(row.value.state_directory) == state_path(tailscale_directory(data.source, row.id))) {
+        row.value.state_directory = tailscale_directory(name, row.id);
+        text = sprintf('%.J\n', doc);
+      }
       if (!row.extra.subscription?.policy_path) continue;
       const content = readfile(subscription_file(data.source, row.id));
       if (content) {
@@ -200,7 +225,7 @@ function main() {
       }
     }
   }
-  let oldItems = source && action in [ 'raw', 'update', 'use', 'prepare' ]
+  let oldItems = source && action in [ 'raw', 'update', 'use', 'prepare', 'refresh' ]
     ? read_items(cursor(conf), name, parse(source)) : [];
   let subscriptions = [];
   if (action == 'settings') {
@@ -234,13 +259,22 @@ function main() {
   // under the shared write lock, using the final listener set of this batch.
   if (action == 'site' || (action == 'native' && data.ops?.[0]?.kind == 'inbound')) {
     const kept = map(site.inbounds ?? [], (v) => v.tag);
-    const removed = filter(map(parse(siteSource).inbounds ?? [], (v) => v.tag), (tag) => tag && !(tag in kept));
-    const users = inbound_users(uci, site, removed);
+    const prior = map(parse(siteSource).inbounds ?? [], (v) => v.tag);
+    const removed = filter(prior, (tag) => tag && !(tag in kept));
+    const added = filter(kept, (tag) => tag && !(tag in prior));
+    const users = inbound_users(uci, site, removed, added);
     if (length(users)) die(users[0] + '，请先修改引用');
   }
   if (action == 'raw') {
     const next = read_items(uci, name, doc);
     check_dns_servers(oldItems, next);
+    const before = sprintf('%J', doc), beforeSite = sprintf('%J', site);
+    reconcile_endpoints(oldItems, next, name == active ? read_items(uci, '@device', site) : []);
+    if (before != sprintf('%J', doc)) text = sprintf('%.J\n', doc);
+    if (beforeSite != sprintf('%J', site)) {
+      siteText = sprintf('%.J\n', site);
+      outputs[DEVICE_FILE] = siteText;
+    }
     for (let item in oldItems) {
       if (item.extra.subscription?.policy_path && !length(filter(next, (v) => v.id == item.id && v.value.type in GROUPS)))
         die('请先在策略页解除订阅或重命名策略组：' + item.value.tag);
@@ -271,7 +305,7 @@ function main() {
   outputs[indexFile] = readfile(work + '/hako');
   replace_file(work + '/sing-box.json', siteText);
   replace_file(`${work}/profiles/${name}.json`, text);
-  preflight();
+  preflight(oldItems);
   if (updated || action == 'copy') {
     ensure_dir(SUBSCRIPTION_DIR);
     ensure_dir(SUBSCRIPTION_DIR + '/' + name);

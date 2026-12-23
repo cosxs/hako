@@ -30,7 +30,8 @@
 | 运行 | procd 托管 sing-box，崩溃后自动拉起；启动前执行 `sing-box check`，不通过就不启动；重载失败时保留旧配置继续运行 |
 | 内核 | 从 GitHub 安装推荐版本，或上传官方 APK。要求 sing-box ≥ 1.15.0-beta.3 |
 | 生成器 | 读取原生配置，合并本机设置和订阅，在运行目录生成可检查的 JSON |
-| 节点 | 手动添加、编辑、删除。支持 Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell（v4/v5、v6）、SSH、SOCKS、HTTP；全部 12 种协议共用节点编辑器和拨号字段表单；Hysteria v1、ShadowTLS（只是给其他节点包一层 TLS 的前置，不单独使用；订阅里的 ShadowTLS 节点照常保留，订阅策略不会把它加入）、WireGuard（sing-box 1.11 起只能作为 endpoint）、Tor（需另装 tor）、bridge（三层转发）不做；订阅里的 WireGuard 等 endpoint 节点照常使用 |
+| 端点 | 按配置文件管理 WireGuard 和 Tailscale。WireGuard 支持多对等方、密钥生成和 UDP NAT。Tailscale 支持独立状态目录、登录管理和 MagicDNS。两者共用拨号字段，可在入站匹配、出站选择、路由 `preferred_by` 和策略组成员中引用 |
+| 节点 | 手动添加、编辑、删除。支持 Shadowsocks、VMess、VLESS（含 Reality）、Trojan、Hysteria2（可端口跳跃）、TUIC、AnyTLS、NaiveProxy、Snell（v4/v5、v6）、SSH、SOCKS、HTTP；全部 12 种协议共用节点编辑器和拨号字段表单；Hysteria v1、ShadowTLS（只是给其他节点包一层 TLS 的前置，不单独使用；订阅里的 ShadowTLS 节点照常保留，订阅策略不会把它加入）、Tor（需另装 tor）、bridge（三层转发）不做；订阅里的 WireGuard 等 endpoint 节点照常使用 |
 | 策略组 | 手动选择或自动测速。支持手动排序、展开其他组、包含本地代理、引入订阅、正则筛选和隐藏策略组。 |
 | 出站模式 | 规则判定 / 全局代理 / 直接连接，运行时切换；全局模式下已接管的连接按 Global 规则分流，保留用户的绕过设置 |
 | 透明代理 | 只内置 TUN，默认开启 auto_route 和 auto_redirect。自定义 TProxy 由用户管理转发规则。 |

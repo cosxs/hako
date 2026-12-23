@@ -17,7 +17,7 @@ import { NodeTabFields } from '@/pages/policy/nodes/tab-fields'
 export function NodeDialog({ profile: initialProfile, state, section, copy, onOpenChange }: OutboundEditorProps) {
   const [profile] = useState(initialProfile)
   const editing = copy ? null : section
-  const taken = profile.outbounds.filter((other) => other.id !== editing?.id).map(label)
+  const taken = profile.destinations.filter((other) => other.id !== editing?.id).map(label)
   const subscribed = useMemo(() => subscriptionTags(state), [state])
   const [values, setValues] = useState(() => {
     const initial = nodeValues(section)

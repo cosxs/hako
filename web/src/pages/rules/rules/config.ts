@@ -3,7 +3,7 @@ import type { ClientOptions } from '@/lib/client-fields'
 import { conditionKeys, ruleSets, type ConditionOptions } from '@/lib/conditions'
 import { addItem, applyEdits, deleteItem, editItem, itemsOf, list, setExtra } from '@/lib/config'
 import { dnsConfigServerChoices } from '@/lib/dns-choices'
-import { label, type Profile } from '@/lib/policy'
+import { endpointChoices, label, type Profile } from '@/lib/policy'
 import { routeAction, routeActionErrors, routeActionOptions, routeActionValues, type RouteActionValues } from '@/lib/route-actions'
 import { childrenOf, routeMatches, subruleError, type RouteItem, type RuleKind } from '@/lib/rule-matches'
 import { ruleTree } from '@/lib/rule-references'
@@ -44,6 +44,7 @@ export function ruleValues(profile: Profile, item: RouteItem | null): RouteRuleV
 
 function checkConditions(profile: Profile, rows: ConditionOptions[], logical: boolean) {
   const servers = dnsConfigServerChoices(profile)
+  const endpoints = endpointChoices(profile)
   const sets = new Set(ruleSets(profile).filter(set => set.extra.enabled).map(label))
   const seen = new Set<string>()
   if (logical && !rows.length) throw new Error('逻辑规则至少需要一条子规则')
@@ -60,6 +61,8 @@ function checkConditions(profile: Profile, rows: ConditionOptions[], logical: bo
     for (const node of ruleTree(row)) {
       const error = dnsMapError(node, servers)
       if (error) throw new Error(error)
+      for (const tag of list(node.preferred_by))
+        if (!Object.hasOwn(endpoints, tag)) throw new Error('端点 ' + tag + ' 不存在、已停用或不支持 preferred_by')
       for (const tag of list(node.rule_set)) if (!sets.has(tag)) throw new Error(`规则集 ${tag} 不存在或已停用`)
     }
   }

@@ -28,6 +28,25 @@
 
 在本机 JSON 里新增的 Mixed、TProxy 也默认停用。仅修改标签时，能唯一识别的入站会保留原启停状态。需要同时改名和调整其他参数时，请使用入站表单。内置 TUN 可以停用，`dns-in` 保留给内部 DNS 监听。删除或改名前需先移除其他入站、API 监听和各配置规则中的引用。
 
+## 端点配置
+
+端点标签不能与入站、节点或策略组重名。入站为本机共用，新增和改名时会检查所有配置。订阅里的端点由所属策略组管理，启用后可按带前缀的标签用于入站匹配、路由、拨号和 MagicDNS。用原生 JSON 单独改名时会保留可唯一识别的端点 ID 和启停状态，并同步更新引用。若无法确认端点身份，请在「端点配置」中改名。
+
+### WireGuard
+
+在「端点配置」添加 WireGuard，填写本机的标签、地址和私钥，再到「对等方」添加公钥和允许的地址段。可以让本机 sing-box 生成密钥对，请在关闭弹窗前复制本机公钥交给对端。只接收连接的对等方可留空地址和端口。
+
+保存后可以在路由规则、策略组或拨号字段中选用该端点。Hako 不会自动将手动端点加入 Global，也不会调整 TUN 绕过地址。若要通过 TUN 访问对端私网，请确认目标网段没有被 `route_exclude_address` 排除。停用端点会保留参数和密钥，运行配置中不再包含它。
+
+### Tailscale 与 MagicDNS
+
+1. 打开「端点配置 → 添加端点」，选择 Tailscale 并填写 `tag`。可在 `auth_key` 中填写认证密钥。需要浏览器登录时，先在「内核设置 → sing-box API」配置本机监听，例如 `127.0.0.1` 和一个空闲端口。保存端点后，在卡片菜单中选择「登录与状态」。这里也可以重新认证或退出登录。
+2. 如需 MagicDNS，在「内核设置 → DNS」新建 Tailscale 服务器，选择已启用的端点。每个端点只能绑定一个 Tailscale DNS 服务器。`accept_default_resolvers` 和 `accept_search_domain` 默认关闭。
+3. 在 FakeIP 规则前添加一条自定义 DNS 规则，将 `preferred_by` 和 `server` 都设为上一步的 **DNS 服务器标签**。路由规则使用 **端点标签**，例如将 `preferred_by` 和 `outbound` 都设为同一个 Tailscale 端点。Hako 不自动插入规则，也不改变原有的 `final`。
+4. 若局域网设备通过 TUN 访问对端，请检查 `route_exclude_address`。默认排除的 `100.64.0.0/10`、`fd00::/8` 以及私网段可能覆盖目标地址，流量会先绕过 TUN。请按实际网络调整。
+
+新建端点的 `state_directory` 默认使用 `/etc/hako/tailscale/<配置 ID>/<端点 ID>`。标签改名和停用不会删除状态。复制配置时，默认目录随新配置 ID 改变，自定义路径按原值保留。删除端点前若需要注销设备，请先退出登录。身份目录不会随配置自动删除，备份与导出文件请妥善保管。
+
 ## 策略组订阅
 
 在「出站策略」中编辑策略组，打开「基本信息」下方的订阅开关即可填写订阅地址等参数。停用订阅会保留参数和缓存，停止更新并移除运行中的订阅成员。没有其他成员的组会暂时退出运行配置，仍可在策略页中编辑。重新启用时优先使用同一来源的缓存。
@@ -97,7 +116,7 @@ make package/luci-app-hako/compile
 
 `tests/run.sh` 不带参数时先在临时 UCI 目录里验证原生编辑事务、冲突检测和引用更新，再用 `tests/cases` 下的旧 UCI 样例在临时目录迁移到原生 JSON，运行 `generate.uc`，与各用例的预期结果比对，并用 `sing-box check` 检查生成的配置。在装有 Hako 依赖的设备上，或装有 ucode（含 uci 模块）和 sing-box 的 Linux 上，于仓库根目录运行 `tests/run.sh` 即可；命令路径可用 `UCODE`、`SING_BOX` 环境变量指定。修改生成逻辑后，用 `tests/run.sh --update` 重新生成预期结果，再核对差异。
 
-在 OpenWrt 测试机执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名、更新版本、成员筛选和定时间隔。`sh tests/router-firewall.sh`，可单独检查 TUN 的本机流量、DNS 开关、接口和 MAC 范围及绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
+在 OpenWrt 测试机执行 `sh tests/router-endpoints.sh` 验证端点改名与复制、订阅引用、目录冲突和认证超时。执行 `sh tests/router-native.sh` 验证原生编辑、更新与失败保护，执行 `sh tests/router-policy.sh` 检查订阅重名、更新版本、成员筛选和定时间隔。`sh tests/router-firewall.sh`，可单独检查 TUN 的本机流量、DNS 开关、接口和 MAC 范围及绕过名单。测试使用临时配置和 `nft --check`，保留正在运行的规则。
 
 ## License
 

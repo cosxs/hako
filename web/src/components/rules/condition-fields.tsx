@@ -83,7 +83,7 @@ export function ConditionFields({
       )}
       {unavailable.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
-          <span>不可用的服务器 {unavailable.join('、')}</span>
+          <span>不可用的选项 {unavailable.join('、')}</span>
           <Button type="button" size="xs" variant="outline" onClick={() => onValueChange(value.filter((v) => !unavailable.includes(v)))}>
             移除不可用项
           </Button>
@@ -92,7 +92,8 @@ export function ConditionFields({
       {dynamicChoices?.[type] && !Object.keys(choices).length && (
         <p role="alert" className="text-xs text-destructive">
           {type === 'match_response' ? '请在这条规则之前添加并启用 evaluate'
-            : condition.kind === 'map' || type === 'preferred_by' ? '请先添加或启用 local 类型的 DNS 服务器' : '暂无可用选项'}
+            : condition.kind === 'map' ? '请先添加或启用 local 或 Tailscale DNS 服务器'
+              : type === 'preferred_by' ? '暂无支持 preferred_by 的可用选项' : '暂无可用选项'}
         </p>
       )}
     </>

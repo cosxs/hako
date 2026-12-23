@@ -1,8 +1,8 @@
 // Native profile storage. The device fragment and the profile are independent
 // documents. Only UI state, identities and provider settings belong in UCI.
 'use strict';
-import { readfile, writefile, rename, unlink, stat, mkdir, chmod } from 'fs';
-import { valid_name, subscription_enabled } from 'hako.profile';
+import { readfile, writefile, rename, unlink, stat, mkdir, chmod, realpath } from 'fs';
+import { valid_name, subscription_enabled, subscription_file, subscription_node, subscription_prefix } from 'hako.profile';
 
 const ROOT = getenv('HAKO_ROOT') || '/etc/hako';
 const TEMPLATES = getenv('HAKO_TEMPLATE_DIR') || '/usr/share/hako/template';
@@ -21,6 +21,39 @@ function array(v) {
 function has_api_listener(v) {
   return type(v.listen) == 'string' && length(trim(v.listen)) &&
     type(v.listen_port) == 'int' && v.listen_port >= 1 && v.listen_port <= 65535;
+}
+
+// Resolve relative paths as sing-box does with -D /var/run/hako. Only
+// compare normalized paths; keep the user's original spelling in JSON.
+function state_path(path) {
+  if (path == null || path === '') path = 'tailscale';
+  if (type(path) != 'string') die('state_directory 必须是路径');
+  if (substr(path, 0, 1) != '/') path = '/var/run/hako/' + path;
+  const parts = [];
+  for (let segment in split(path, '/')) {
+    if (segment == '' || segment == '.') continue;
+    if (segment == '..') pop(parts);
+    else push(parts, segment);
+  }
+  // A new directory often doesn't exist yet. Resolve its existing parent.
+  const tail = [];
+  while (length(parts)) {
+    const resolved = realpath('/' + join('/', parts));
+    if (resolved) return join('/', [ resolved, ...tail ]);
+    unshift(tail, pop(parts));
+  }
+  return '/' + join('/', tail);
+}
+
+function tailscale_base(profile) {
+  if (!valid_name(profile)) die('配置标识无效');
+  return '/etc/hako/tailscale/' + profile + '/';
+}
+
+// Never use a mutable display tag as the Tailscale identity directory.
+function tailscale_directory(profile, id) {
+  if (!valid_name(profile) || !match(id, /^[A-Za-z0-9_]{1,64}$/)) die('端点标识无效');
+  return tailscale_base(profile) + id;
 }
 
 function profile_file(id) {
@@ -77,7 +110,7 @@ function identity(kind, value, counts) {
 
 function extension_keys(kind) {
   const fields = [ 'builtin', 'hidden' ];
-  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'http_client', 'rule_set', 'service' ])
+  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set', 'service' ])
     push(fields, 'enabled');
   if (kind == 'outbound') push(fields, ...EXTRA);
   return fields;
@@ -163,11 +196,31 @@ function read_items(uci, owner, doc) {
     add('ntp', doc.ntp);
     for (let v in doc.http_clients ?? []) add('http_client', v);
     for (let v in doc.outbounds ?? []) add('outbound', v);
+    for (let v in doc.endpoints ?? []) add('endpoint', v);
     add('route', doc.route);
     for (let v in doc.route?.rule_set ?? []) add('rule_set', v);
     for (let v in doc.route?.rules ?? []) add('route_rule', v);
   }
   return items;
+}
+
+// Only final tags and protocols leave the subscription cache. Endpoint
+// credentials must not be copied into a profile snapshot or a choice list.
+function cached_endpoints(name, items) {
+  const result = [];
+  for (let item in items) {
+    const sub = item.extra.subscription;
+    if (!sub?.enabled || item.extra.enabled == '0') continue;
+    const path = subscription_file(name, item.id);
+    let doc;
+    try { doc = json(readfile(path)); } catch (e) { continue; }
+    if (type(doc?.endpoints) != 'array') continue;
+    const prefix = subscription_prefix(sub);
+    for (let ep in doc.endpoints)
+      if (type(ep?.tag) == 'string' && length(ep.tag) && type(ep.type) == 'string')
+        push(result, { tag: subscription_node(prefix, ep.tag), type: ep.type, source: item.id });
+  }
+  return result;
 }
 
 // Store only non-native properties. An item's id survives tag edits, so
@@ -195,6 +248,37 @@ function save_extras(uci, owner, items) {
     for (let k, v in { owner, key, id: item.id, ...extra })
       if (!uci.set('hako', id, k, v)) die(`无法保存扩展 ${k}`);
   }
+}
+
+function without_tag(v) {
+  const data = { ...v };
+  delete data.tag;
+  return sprintf('%J', canonical(data));
+}
+
+// Raw JSON carries no IDs. A tag-only rename or a unique, unchanged
+// Tailscale state directory identifies a removed endpoint across a reorder.
+function match_endpoints(previous, next) {
+  const old = filter(previous, (s) => s.kind == 'endpoint');
+  const rows = filter(next, (s) => s.kind == 'endpoint');
+  const missing = filter(old, (v) => !length(filter(rows, (r) => r.value.tag === v.value.tag)));
+  const added = filter(rows, (v) => !length(filter(old, (r) => r.value.tag === v.value.tag)));
+  const renamed = [];
+  for (let row in added) {
+    const candidates = filter(missing, (s) => s.value.type == row.value.type);
+    if (!length(candidates)) continue;
+    const key = (s) => s.value.type == 'tailscale' && s.value.state_directory
+      ? state_path(s.value.state_directory) : without_tag(s.value);
+    const signature = key(row);
+    const matches = filter(candidates, (s) => key(s) === signature);
+    if (length(matches) != 1 || length(filter(added, (s) => key(s) === signature)) != 1)
+      die('无法确认端点身份，请在端点配置中单独改名');
+    const prior = matches[0];
+    row.id = prior.id;
+    row.extra = prior.extra;
+    push(renamed, prior);
+  }
+  return renamed;
 }
 
 // Device JSON has no IDs. Match unchanged tags first, then only unambiguous
@@ -225,11 +309,6 @@ function save_device_items(uci, current, next) {
   if (!builtin && length(filter(old, (i) => i.id == 'tun' && i.value.type == 'tun')))
     die('内置 TUN 不允许删除或修改标签，请在入站配置中停用');
 
-  function body(v) {
-    const data = { ...v };
-    delete data.tag;
-    return sprintf('%J', canonical(data));
-  }
   const removed = filter(old, (i) => !length(filter(rows, (r) => r.value.tag === i.value.tag)));
   for (let row in pending) {
     const v = row.value;
@@ -243,9 +322,9 @@ function save_device_items(uci, current, next) {
       row.extra.enabled = '0';
       continue;
     }
-    const key = body(v);
-    const matches = filter(previous, (i) => body(i.value) == key);
-    if (length(matches) != 1 || length(filter(pending, (i) => body(i.value) == key)) != 1)
+    const key = without_tag(v);
+    const matches = filter(previous, (i) => without_tag(i.value) == key);
+    if (length(matches) != 1 || length(filter(pending, (i) => without_tag(i.value) == key)) != 1)
       die('无法确认入站身份，请在入站配置中单独改名');
     row.id = matches[0].id;
     row.extra = matches[0].extra;
@@ -299,7 +378,8 @@ function seed(uci, owner, doc) {
   return items;
 }
 
-export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_api_listener,
+export { ROOT, DEVICE_FILE, PROFILES, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_api_listener, tailscale_directory, tailscale_base, state_path,
+  match_endpoints, cached_endpoints,
   ensure_dir, replace_file, array, fingerprint, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new
@@ -338,6 +418,7 @@ function assemble(doc, items, device) {
     if (entries('ntp')[0]) doc.ntp = entries('ntp')[0];
     put(doc, 'http_clients', entries('http_client'));
     put(doc, 'outbounds', entries('outbound'));
+    put(doc, 'endpoints', entries('endpoint'));
   }
   return doc;
 }

@@ -1,4 +1,5 @@
 import { applyNativeEdits, nativePatch, newId } from '@/lib/config'
+import type { Profile } from '@/lib/policy'
 import { editableInbound, inboundLabel, type Device, type Inbound } from '@/lib/takeover'
 import { listenerErrors, listenerOptions, listenerValues, usesDefaultDns, type ListenerErrors, type ListenerType, type ListenerValues } from '@/pages/takeover/listeners/config'
 import { tunErrors, tunOptions, tunValues, type TunValues, type TunErrors } from '@/pages/takeover/tun/config'
@@ -15,8 +16,11 @@ export function inboundValues(device: Device, section: Inbound | null, create: L
   throw new Error('该入站由 Hako 管理')
 }
 
-export function inboundErrors(device: Device, section: Inbound | null, value: InboundValues): InboundErrors {
-  return value.type === 'tun' ? tunErrors(value) : listenerErrors(device, section, value)
+export function inboundErrors(device: Device, section: Inbound | null, value: InboundValues, profile?: Profile): InboundErrors {
+  if (value.type === 'tun') return tunErrors(value)
+  const errors = listenerErrors(device, section, value)
+  if (profile?.endpointRefs.some(ep => ep.value.tag === value.tag.trim())) errors.tag = '入站标签已被端点使用'
+  return errors
 }
 
 function validateInbound(device: Device, section: Inbound | null, values: InboundValues) {

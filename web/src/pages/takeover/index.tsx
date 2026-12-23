@@ -1,13 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { LockKeyholeIcon } from 'lucide-react'
 import { useState } from 'react'
 
 import { SingBoxDocs } from '@/components/fields'
 import { DeleteSectionDialog } from '@/components/section-table'
-import { AddTile, Section, Tile } from '@/components/tiles'
+import { AddTile, Section, Tile, TileStatus } from '@/components/tiles'
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Spinner } from '@/components/ui/spinner'
 import { useSave } from '@/hooks/use-save'
 import { readInboundUsers } from '@/lib/config'
 import { statusQuery } from '@/lib/hako'
@@ -25,24 +23,6 @@ function endpoint({ value: section }: Inbound) {
   if (!section.listen_port) return address
   const host = address.includes(':') && !address.startsWith('[') ? `[${address}]` : address
   return `${host}:${section.listen_port}`
-}
-
-function InboundStatus({ enabled, stopped, pending, managed }: {
-  enabled: boolean
-  stopped: boolean
-  pending: boolean
-  managed: boolean
-}) {
-  if (pending) return <Spinner className="size-3.5" />
-  const state = !enabled ? '已停用' : stopped ? '服务未运行' : '已启用'
-  const description = managed ? `${state}，通过本机配置管理` : state
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5" title={description}>
-      {managed && <LockKeyholeIcon className="size-3.5" aria-hidden="true" />}
-      <span className={`size-2 rounded-full ${!enabled ? 'border border-muted-foreground/60' : stopped ? 'bg-warning' : 'bg-success'}`} />
-      <span className="sr-only">{description}</span>
-    </span>
-  )
 }
 
 type Target = { snapshot: Device; section: Inbound }
@@ -94,7 +74,7 @@ export function TakeoverPage() {
         key={section.id}
         caption={caption}
         name={name}
-        status={<InboundStatus enabled={enabled} stopped={status.data?.running === false} pending={pending} managed={!editable} />}
+        status={<TileStatus enabled={enabled} stopped={status.data?.running === false} pending={pending} managed={!editable} />}
         foot={<span title={address} className="truncate font-mono text-[13px] text-foreground">{address}</span>}
       >
         {editable && (

@@ -242,4 +242,35 @@ for (let url in [ 'http://example.org', 'https://', 'https:///bad', 'https://a b
   if (!blocked) die('invalid latency URL accepted');
 }
 change_settings(db, { latency: { url: '' } });
+// An endpoint can be a source and a destination. DNS preferred_by still
+// names a DNS server, even when the two tags happen to be identical.
+const wg = { kind: 'endpoint', id: 'wg' };
+const peer = { public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=', allowed_ips: [ '10.22.0.0/16' ] };
+const tunnel = { type: 'wireguard', tag: 'lan', address: '10.22.0.1/32',
+  private_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=', peers: [ peer ], domain_resolver: 'lan' };
+for (let patch in [ { type: 'unknown' }, { tag: 'tun-in' }, { address: [] }, { address: [ '::1/129' ] },
+  { private_key: 'invalid' }, { peers: [] }, { peers: [ { ...peer, reserved: [ 1, 2, 256 ] } ] },
+  { peers: [ { ...peer, allowed_ips: [] } ] }, { enabled: true } ])
+  rejected({ ...wg, action: 'add', value: { ...tunnel, ...patch }, extra: { enabled: false } });
+edit([ { ...wg, action: 'add', value: tunnel, extra: { enabled: false } } ]);
+if (items('endpoint')[0].extra.enabled || exists(doc.endpoints[0], 'enabled')) die('endpoint switch scope');
+edit([
+  { ...wg, action: 'set', extra: { enabled: true } },
+  { kind: 'route_rule', action: 'add', id: 'wg_match', value: { type: 'logical', mode: 'or',
+    rules: [ { inbound: 'lan' }, { preferred_by: [ 'lan' ] } ], outbound: 'lan' } },
+  { kind: 'outbound', action: 'add', id: 'wg_selector', value: { type: 'selector', tag: 'via',
+    outbounds: [ 'lan', 'DIRECT' ], default: 'lan' } },
+  { kind: 'http_client', action: 'set', id: client.id, value: { detour: 'lan' } },
+  { kind: 'route', action: 'set', id: 'route', value: { final: 'lan' } },
+  { kind: 'dns_rule', action: 'set', id: 'lookup', value: { inbound: [ 'lan' ] } }
+]);
+edit([ { ...wg, action: 'set', value: { tag: 'office' } } ]);
+const via = filter(doc.outbounds, (v) => v.tag == 'via')[0];
+const matchRule = filter(doc.route.rules, (v) => v.outbound == 'office')[0];
+if (items('endpoint')[0].id != 'wg' || !items('endpoint')[0].extra.enabled || doc.endpoints[0].domain_resolver != 'lan' ||
+    doc.http_clients[0].detour != 'office' || doc.route.final != 'office' || doc.dns.rules[2].inbound[0] != 'office' ||
+    doc.dns.rules[2].preferred_by != 'lan' || matchRule.rules[0].inbound != 'office' ||
+    matchRule.rules[1].preferred_by[0] != 'office' || via.default != 'office' || via.outbounds[0] != 'office')
+  die('endpoint rename scope');
+rejected({ ...wg, action: 'delete' });
 print('ok   native snapshots, settings, metadata, nested rules, restore, tags and conflicts\n');

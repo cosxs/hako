@@ -3,8 +3,8 @@ import { z } from 'zod'
 import { headerError, headerOptions, headerRows, isObject, type ClientOptions, type OptionErrors } from '@/lib/client-fields'
 import { addItem, applyEdits, deleteItem, editItem, first, itemsOf, list, text, type Item } from '@/lib/config'
 import { dialErrors, dialValues, resolverTag } from '@/lib/dial'
-import { activeDnsServers, REMOTE_DNS_TYPES } from '@/lib/dns-choices'
-import { label, type Profile } from '@/lib/policy'
+import { activeDnsServers, providesDnsConfig, REMOTE_DNS_TYPES } from '@/lib/dns-choices'
+import { endpointChoices, label, type Profile } from '@/lib/policy'
 import { dnsRuleReferences } from '@/lib/rule-references'
 import { QUIC_TLS_GROUPS, tlsErrors, tlsOptions } from '@/lib/tls'
 import type { ConfigValues } from '@/sing-box/config'
@@ -27,6 +27,9 @@ export function defaultDnsPort(type: string) {
 export type DnsServerValues = {
   tag: string
   type: string
+  endpoint: string
+  accept_default_resolvers: boolean
+  accept_search_domain: boolean
   prefer_go: boolean
   neighbor_domain: string[]
   tls: ClientOptions
@@ -45,6 +48,9 @@ export function dnsServerValues(section: Item<'dns_server'> | null): DnsServerVa
   return {
     tag: section ? label(section) : '',
     type,
+    endpoint: v?.endpoint ?? '',
+    accept_default_resolvers: !!v?.accept_default_resolvers,
+    accept_search_domain: !!v?.accept_search_domain,
     prefer_go: !!v?.prefer_go,
     neighbor_domain: list(v?.neighbor_domain),
     tls,
@@ -57,6 +63,11 @@ export function dnsServerValues(section: Item<'dns_server'> | null): DnsServerVa
 }
 
 function serverOptions(v: DnsServerValues): ConfigValues['dns_server'] {
+  if (v.type === 'tailscale') return {
+    type: v.type, tag: v.tag.trim(), endpoint: v.endpoint,
+    accept_default_resolvers: v.accept_default_resolvers || undefined,
+    accept_search_domain: v.accept_search_domain || undefined,
+  }
   const common = { ...v.dial, type: v.type, tag: v.tag.trim() }
   if (v.type === 'local') {
     const domains = v.neighbor_domain.map(s => s.trim()).filter(Boolean)
@@ -77,7 +88,7 @@ function serverOptions(v: DnsServerValues): ConfigValues['dns_server'] {
 export function saveDnsServer(profile: Profile, section: Item<'dns_server'> | null, values: DnsServerValues) {
   if (section && isBuiltinServer(section))
     throw new Error('内置 DNS 服务器不能更换类型')
-  if (section?.value.type === 'local' && values.type !== 'local') {
+  if (section && providesDnsConfig(section.value.type) && !providesDnsConfig(values.type)) {
     const [ref] = dnsRuleReferences(profile, label(section)).conditions
     if (ref) throw new Error('请先修改' + (ref.kind === 'dns_rule' ? ' DNS 规则' : '路由规则') + '中引用该服务器的 ' + ref.key)
   }
@@ -101,8 +112,8 @@ export function dnsServerUsers(profile: Profile, server: Item<'dns_server'>) {
   for (const item of profile.items) {
     if ((item.kind === 'dns_server' && item.id === server.id) || resolverTag(item.value) !== tag) continue
     if (item.kind === 'ntp') users.push('NTP：域名解析')
-    else if (item.kind === 'dns_server' || item.kind === 'http_client' || item.kind === 'outbound') {
-      const owner = { dns_server: 'DNS 服务器', http_client: 'HTTP 客户端', outbound: '出站' }
+    else if (item.kind === 'dns_server' || item.kind === 'http_client' || item.kind === 'outbound' || item.kind === 'endpoint') {
+      const owner = { dns_server: 'DNS 服务器', http_client: 'HTTP 客户端', outbound: '出站', endpoint: '端点' }
       users.push(`${owner[item.kind]} ${label(item)}：域名解析`)
     }
   }
@@ -133,6 +144,7 @@ export const dnsTabs = { basic: '基础', tls: 'TLS', dial: '拨号字段' } as 
 export type DnsServerTab = keyof typeof dnsTabs
 
 export function dnsServerTabs(type: string): DnsServerTab[] {
+  if (type === 'tailscale') return ['basic']
   return TLS_DNS_TYPES.includes(type) ? ['basic', 'tls', 'dial'] : ['basic', 'dial']
 }
 
@@ -146,6 +158,13 @@ export function dnsServerErrors(profile: Profile, section: Item<'dns_server'> | 
   if (type === 'local' && value.neighbor_domain.some(item => item.trim() && !item.trim().startsWith('.')))
     basic.neighbor_domain = '域名后缀必须以 . 开头，如 .lan 或 .'
 
+  if (type === 'tailscale') {
+    if (!Object.hasOwn(endpointChoices(profile, 'tailscale'), value.endpoint))
+      basic.endpoint = '请选择已启用的 Tailscale 端点'
+    else if (itemsOf(profile, 'dns_server').some(other => other.id !== section?.id && other.extra.enabled &&
+        other.value.type === 'tailscale' && other.value.endpoint === value.endpoint))
+      basic.endpoint = '该端点已绑定其他 Tailscale DNS 服务器'
+  }
   const resolver = resolverTag(dial)
   if (Object.hasOwn(REMOTE_DNS_TYPES, type)) {
     const server = value.server.trim()
@@ -161,9 +180,9 @@ export function dnsServerErrors(profile: Profile, section: Item<'dns_server'> | 
   const errors: Record<DnsServerTab, OptionErrors> = {
     basic,
     tls: TLS_DNS_TYPES.includes(type) ? tlsErrors(value.tls, dnsTlsGroups(type)) : {},
-    dial: dialErrors(dial),
+    dial: type === 'tailscale' ? {} : dialErrors(dial),
   }
-  if (tag && resolver === tag) errors.dial.domain_resolver = '不能选择当前 DNS 服务器'
+  if (type !== 'tailscale' && tag && resolver === tag) errors.dial.domain_resolver = '不能选择当前 DNS 服务器'
   const first = dnsServerTabs(type).find(tab => Object.keys(errors[tab]).length > 0)
   return { errors, first }
 }

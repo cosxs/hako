@@ -1,5 +1,6 @@
 import type { DialOptions, Headers, Listable, Resolver } from '@/sing-box/shared/dial'
 import type { ListenOptions } from '@/sing-box/shared/listen'
+import type { UdpNatOptions } from '@/sing-box/shared/udp-nat'
 
 // Native objects can have additional properties from newer cores. An editor
 // only owns the fields it renders. Child collections have independent item IDs.
@@ -31,6 +32,50 @@ export type Outbound = NativeObject & DialOptions & {
   idle_timeout?: string
   interrupt_exist_connections?: boolean
   headers?: Headers
+}
+
+export type WireGuardPeer = NativeObject & {
+  address?: string
+  port?: number
+  public_key: string
+  pre_shared_key?: string
+  allowed_ips: string[]
+  persistent_keepalive_interval?: number
+  reserved?: string | number[]
+}
+
+export type Endpoint = NativeObject & DialOptions & UdpNatOptions & {
+  type: string
+  tag?: string
+  system?: boolean
+  name?: string
+  mtu?: number
+  address?: Listable<string>
+  private_key?: string
+  listen_port?: number
+  workers?: number
+  on_demand?: boolean
+  peers?: WireGuardPeer[]
+  hostname?: string
+  state_directory?: string
+  auth_key?: string
+  control_url?: string
+  ephemeral?: boolean
+  accept_routes?: boolean
+  exit_node?: string
+  exit_node_allow_lan_access?: boolean
+  advertise_routes?: string[]
+  advertise_exit_node?: boolean
+  advertise_tags?: Listable<string>
+  relay_server_port?: number
+  relay_server_static_endpoints?: string[]
+  system_interface?: boolean
+  system_interface_name?: string
+  system_interface_mtu?: number
+  ssh_server?: boolean | (NativeObject & {
+    enabled?: boolean; disable_pty?: boolean; disable_sftp?: boolean; disable_forwarding?: boolean
+  })
+  taildrop_directory?: string
 }
 
 export type RuleSet = NativeObject & {
@@ -70,9 +115,11 @@ export type ConfigValues = {
   }
   dns_server: NativeObject & DialOptions & {
     type: string; tag?: string; server?: string; server_port?: number; prefer_go?: boolean; neighbor_domain?: Listable<string>
-    tls?: NativeObject; path?: string; headers?: Headers; inet4_range?: string; inet6_range?: string
+    tls?: NativeObject; path?: string; headers?: Headers
+    endpoint?: string; accept_default_resolvers?: boolean; accept_search_domain?: boolean; inet4_range?: string; inet6_range?: string
   }
   outbound: Outbound
+  endpoint: Endpoint
   route: NativeObject & {
     auto_detect_interface?: boolean; default_interface?: string; default_mark?: number | string
     final?: string; find_process?: boolean; find_neighbor?: boolean; dhcp_lease_files?: Listable<string>

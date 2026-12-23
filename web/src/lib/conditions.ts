@@ -4,7 +4,6 @@ import { parseRcode } from '@/lib/dns-rcode'
 import { macList } from '@/lib/mac-addresses'
 import { label, type Profile } from '@/lib/policy'
 import { PROTOCOLS } from '@/lib/route-actions'
-import type { Inbound } from '@/lib/takeover'
 
 type Condition = {
   // what the value is called in a dialog; a flag has none
@@ -88,7 +87,7 @@ export function conditionGroups(kind: 'route' | 'dns') {
     ['network', 'protocol', ...(kind === 'route' ? ['client'] : []), 'ip_version', 'inbound', 'auth_user'],
     ['interface_address', 'default_interface_address', 'gateway_mac_address'],
     ['process_name', 'process_path', 'process_path_regex', 'user', 'user_id'],
-    ['rule_set', 'clash_mode'],
+    ['rule_set', 'clash_mode', ...(kind === 'route' ? ['preferred_by'] : [])],
   ]
 }
 
@@ -98,7 +97,7 @@ export type ConditionOptions = Record<string, unknown>
 export type ConditionChoices = Record<string, Record<string, string>>
 const CONDITION_KEYS = Object.keys(CONDITIONS)
 
-export function inboundChoices(inbounds: Inbound[], dnsTag?: string): Record<string, string> {
+export function inboundChoices(inbounds: { value: { tag?: string } }[], dnsTag?: string): Record<string, string> {
   const tags = inbounds.flatMap(({ value }) => value.tag ? [value.tag] : [])
   // TUN can add a DNS listener only to the generated config.
   if (dnsTag) tags.push(dnsTag)
@@ -162,7 +161,7 @@ export function validCondition(profile: Profile, key: string, rows: string[]) {
 // the value a type starts with when chosen
 export function initialValue(key: string, choices?: ConditionChoices): string[] {
   if (CONDITIONS[key]?.kind === 'rcode') return ['NOERROR']
-  if (key === 'protocol' || key === 'inbound' || key === 'clash_mode') return []
+  if (key === 'protocol' || key === 'inbound' || key === 'clash_mode' || key === 'preferred_by') return []
   const first = choices?.[key] ? Object.keys(choices[key])[0] : CONDITIONS[key]?.choices?.[0]
   return first ? [first] : []
 }

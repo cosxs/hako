@@ -24,7 +24,13 @@ export type ConfigItem<K extends string, T> = { kind: K; id: string; value: T; e
 export type NativeSnapshot<T> = { items: T[]; revision: string }
 type Kind = keyof ConfigValues
 export type Item<K extends Kind = Kind> = ConfigItem<K, ConfigValues[K]>
-export type Source = NativeSnapshot<Item> & { name: string; mode: string }
+export type Source = NativeSnapshot<Item> & {
+  name: string
+  mode: string
+  tailscale_base: string
+  inbound_tags: string[]
+  subscription_endpoints: { tag: string; type: string; source: string }[]
+}
 
 type ExtraEdit = Partial<Omit<Extra, 'builtin' | 'last_update'>>
 type NativeEdit<K extends string, T> = { kind: K } & (

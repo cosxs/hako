@@ -88,6 +88,71 @@ test "$(ucode "$root/tests/snapshot.uc" default outbound DIRECT)" = direct
 if profile_edit default '[{"action":"delete","id":"direct","kind":"outbound"}]' >/dev/null; then exit 1; fi
 grep -q '不能修改内置出站' "$tmp/reply"
 echo 'ok   new profiles select the protected DIRECT outbound by default'
+
+# Test-only bytes, never used on a network. No interface, keys, or peer
+# settings should leak into the device document or the UCI extensions.
+profile_edit default '[
+  {"action":"add","kind":"endpoint","id":"wg_one","value":{
+    "type":"wireguard","tag":"office","private_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=",
+    "address":["10.60.0.2/32","fd00:60::2/128"],"mtu":1408,"on_demand":true,
+    "udp_timeout":"330s","udp_filtering":"address_dependent","udp_nat_max":256,"bind_interface":"lo",
+    "peers":[
+      {"address":"192.0.2.1","port":51820,"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=",
+       "persistent_keepalive_interval":25,"reserved":[0,1,255],"allowed_ips":["10.1.0.0/16"]},
+      {"public_key":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=","allowed_ips":["fd00:60::1/128"]}
+    ]}},
+  {"action":"add","kind":"outbound","id":"wg_group","value":{"type":"selector","tag":"choose","outbounds":["office","DIRECT"],"default":"office"}}
+]'
+test "$(ucode "$root/tests/snapshot.uc" default endpoint office)" = wg_one
+test "$(jsonfilter -i "$wd/config.json" -e '@.endpoints[0].peers[1].allowed_ips[0]')" = fd00:60::1/128
+if grep -q 'private_key' "$tmp/hako" "$HAKO_ROOT/sing-box.json" "$HAKO_ROOT/profiles/other.json"; then exit 1; fi
+cp "$file" "$tmp/wg.json"
+profile_edit default '[{"action":"set","kind":"endpoint","id":"wg_one","extra":{"enabled":false}}]'
+cmp "$file" "$tmp/wg.json"
+if grep -q office "$wd/config.json"; then exit 1; fi
+if profile_edit default '[{"action":"add","kind":"outbound","id":"conflict","value":{"type":"direct","tag":"office"}}]' >/dev/null; then exit 1; fi
+grep -q '重复的出站标签' "$tmp/reply"
+cmp "$file" "$tmp/wg.json"
+profile_edit default '[{"action":"set","kind":"endpoint","id":"wg_one","extra":{"enabled":true}}]'
+cmp "$file" "$tmp/wg.json"
+test "$(jsonfilter -i "$wd/config.json" -e '@.outbounds[@.tag="choose"].default')" = office
+profile_edit default '[{"action":"set","kind":"endpoint","id":"wg_one","value":{"tag":"remote-wg"}},{"action":"add","kind":"route_rule","id":"to_wg","value":{"preferred_by":"office","action":"route","outbound":"office"}}]'
+test "$(jsonfilter -i "$wd/config.json" -e '@.route.rules[4].preferred_by')" = remote-wg
+test "$(jsonfilter -i "$wd/config.json" -e '@.route.rules[4].outbound')" = remote-wg
+if profile_edit default '[{"action":"delete","kind":"endpoint","id":"wg_one"}]' >/dev/null; then exit 1; fi
+grep -q '仍有配置引用' "$tmp/reply"
+profile_edit default '[{"action":"delete","kind":"route_rule","id":"to_wg"},{"action":"delete","kind":"endpoint","id":"wg_one"}]'
+if grep -q 'remote-wg' "$file" "$wd/config.json"; then exit 1; fi
+profile_edit default '[{"action":"delete","kind":"outbound","id":"wg_group"}]'
+echo 'ok   WireGuard endpoints, tag ownership, selector membership, rename and toggle round trip'
+
+profile_edit default '[
+  {"action":"add","kind":"endpoint","id":"ts_demo","value":{"type":"tailscale","tag":"mesh","control_url":"http://127.0.0.1:9","auth_key":"TEST_ONLY","hostname":"test-mesh","listen_port":0,"udp_timeout":"90s","ssh_server":{"enabled":false,"disable_sftp":true},"advertise_routes":["192.0.2.0/24"],"advertise_tags":["tag:router"]}},
+  {"action":"add","kind":"dns_server","id":"ts_dns","value":{"type":"tailscale","tag":"mesh","endpoint":"mesh","accept_search_domain":true}},
+  {"action":"add","kind":"dns_rule","id":"ts_name","value":{"preferred_by":"mesh","action":"route","server":"mesh"}},
+  {"action":"add","kind":"route_rule","id":"ts_route","value":{"preferred_by":["mesh"],"action":"route","outbound":"mesh"}}
+]'
+test "$(jsonfilter -i "$file" -e '@.endpoints[0].state_directory')" = '/etc/hako/tailscale/default/ts_demo'
+if grep -q 'TEST_ONLY' "$tmp/hako" "$HAKO_ROOT/sing-box.json"; then exit 1; fi
+profile_edit default '[{"action":"set","kind":"endpoint","id":"ts_demo","value":{"tag":"remote"}},{"action":"set","kind":"dns_server","id":"ts_dns","value":{"tag":"Magic DNS"}}]'
+test "$(jsonfilter -i "$wd/config.json" -e '@.dns.servers[2].endpoint')" = remote
+test "$(jsonfilter -i "$wd/config.json" -e '@.dns.rules[2].preferred_by')" = 'Magic DNS'
+test "$(jsonfilter -i "$wd/config.json" -e '@.route.rules[4].preferred_by[0]')" = remote
+test "$(jsonfilter -i "$file" -e '@.endpoints[0].state_directory')" = '/etc/hako/tailscale/default/ts_demo'
+cp "$file" "$tmp/ts.json"
+if profile_edit default '[{"action":"add","kind":"dns_server","id":"bad","value":{"type":"tailscale","tag":"Bad","endpoint":"remote"}}]' >/dev/null; then exit 1; fi
+grep -q '只能绑定一个' "$tmp/reply"
+if profile_edit default '[{"action":"set","kind":"endpoint","id":"ts_demo","extra":{"enabled":false}}]' >/dev/null; then exit 1; fi
+if profile_edit default '[{"action":"delete","kind":"endpoint","id":"ts_demo"}]' >/dev/null; then exit 1; fi
+cmp "$file" "$tmp/ts.json"
+manage copy meshcopy profile '{"source":"default","title":"Mesh copy"}'
+test "$(jsonfilter -i "$HAKO_ROOT/profiles/meshcopy.json" -e '@.endpoints[0].state_directory')" = '/etc/hako/tailscale/meshcopy/ts_demo'
+manage remove meshcopy profile '{}'
+profile_edit default '[{"action":"delete","kind":"dns_rule","id":"ts_name"},{"action":"delete","kind":"route_rule","id":"ts_route"},{"action":"delete","kind":"dns_server","id":"ts_dns"},{"action":"set","kind":"endpoint","id":"ts_demo","extra":{"enabled":false}}]'
+if grep -q 'TEST_ONLY' "$wd/config.json"; then exit 1; fi
+grep -q 'TEST_ONLY' "$file"
+profile_edit default '[{"action":"delete","kind":"endpoint","id":"ts_demo"}]'
+echo 'ok   Tailscale state, copy, tags, routing, MagicDNS, reference checks and pause'
 profile_edit default '[{"action":"set","id":"dns","kind":"dns","value":{"timeout":"18s"}}]'
 grep -q '18s' "$file"
 if grep -q '18s' "$HAKO_ROOT/profiles/other.json"; then exit 1; fi

@@ -47,7 +47,7 @@ export function listenerValues(device: Device, section: Inbound | null, type: Li
     timeoutFormat,
     network: tproxyNetwork(options?.network),
     users: readAuthUsers(options?.users),
-    udpNat: udpNatValues(options),
+    udpNat: udpNatValues(options, false),
   }
 }
 
