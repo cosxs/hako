@@ -6,7 +6,7 @@ import { cursor } from 'uci';
 import { ROOT, seed, read_items, set_profile } from '../config/native.uc';
 import { sha256 } from 'digest';
 import { settings as editor_settings } from '../config/editor.uc';
-import { commit, contents, hashes, read_settings, lock_store, recover, require_ok, state, profile_key } from './transaction.uc';
+import { commit, contents, hashes, read_settings, open_store, require_ok, profile_key } from './transaction.uc';
 import { active_profile, compile, defaults, document, profiles, references, snapshot } from '../config/model.uc';
 import { list_profiles, modify } from './catalog.uc';
 import { sources, fetch_source, check_source, publish_source, settle_source } from '../subscription/sources.uc';
@@ -59,7 +59,7 @@ function query(db, data, current, req, name) {
   require_ok(data[key], 'not_found');
   if (method == 'config_runtime') {
     const active = instance() ?? die('not_running');
-    const good = document(fs.readfile('recovery.json')).good;
+    const good = document(fs.readfile(ROOT + '/recovery.json')).good;
     require_ok(active.pid && good?.id === active.id && good.profile === name, 'not_running');
     // Export the running generation, which can differ from the latest edit.
     return { content: sprintf('%.J\n', checked_plan(active.id)), generation: good.generation };
@@ -98,32 +98,38 @@ function query(db, data, current, req, name) {
  */
 function execute(kind, root, app, job, req) {
   require_ok(ROOT === root, 'invalid_scope');
-  const lock = lock_store(root);
-  recover();
-  let current = state();
+  const tx = open_store(root);
+  let current = tx.current;
+  // The in-memory queue can only reject early. This locked check covers
+  // changes committed since the request was queued, before parsing any UCI.
+  if (kind == 'save') {
+    if (!current) return { error: 'revision_conflict' };
+    if (req.revision !== current.revision)
+      return result(current, { enabled: current.enabled, error: 'revision_conflict' });
+  }
   // Stop is a control operation, independent of the health of the documents.
   // Do not acknowledge unvalidated external changes to any other file.
   if (kind == 'control' && req.action == 'stop' && current) {
     if (req.desired_generation && req.desired_generation !== current.desired_generation)
       return result(current, { error: 'revision_conflict' });
-    const raw = read_settings();
+    const raw = read_settings(tx);
     const db = settings(job, raw);
     const changed = current.enabled || db.get('hako', 'main', 'enabled') != '0';
     if (changed) {
       require_ok(db.set('hako', 'main', 'enabled', '0'));
       const text = serialize(db, job);
-      current = commit(current, { settings: raw }, { settings: text }, current.desired_generation + 1,
+      current = commit(tx, { settings: raw }, { settings: text }, current.desired_generation + 1,
         { ...current.hashes, settings: sha256(text) }, false);
     }
     return result(current, { saved: true, enabled: false, changed: changed ? ['main/enabled'] : [] });
   }
-  const existing = kind == 'audit' && current ? null : contents();
-  const digest = current ? hashes(existing) : null;
+  const existing = kind == 'audit' && current ? null : contents(tx);
+  const digest = current ? hashes(tx, existing) : null;
   const external = current && sprintf('%J', current.hashes) != sprintf('%J', digest);
   if (kind == 'audit' && current && !external && current.revision === req.revision)
     return result(current, { unchanged: true });
 
-  const data = existing ?? contents();
+  const data = existing ?? contents(tx);
   if (!current) {
     for (let key, bytes in data) require_ok(bytes == null, 'unmanaged_data');
     data.profile = fs.readfile(app + '/template/default.json');
@@ -146,19 +152,19 @@ function execute(kind, root, app, job, req) {
     db.set('hako', 'router', 'dns', '1');
     db.set('hako', 'router', 'bypass_user', ['dnsmasq']);
     const raw = serialize(db, job);
-    current = commit(null, data, { ...data, settings: raw }, 1, null, enabled);
+    current = commit(tx, data, { ...data, settings: raw }, 1, null, enabled);
     data.settings = raw;
   } else if (external) {
     // Only a snapshot rebuild or audit may accept external edits.
     if (!(kind in ['snapshot','audit'])) return result(current, { error: 'revision_conflict' });
     document(data[profile_key(active)]);
     document(data.device);
-    current = commit(current, data, {}, current.desired_generation + 1, digest, enabled);
+    current = commit(tx, data, {}, current.desired_generation + 1, digest, enabled);
   }
   require_ok(db.get('hako', 'profile_' + active), 'settings_invalid');
 
   if (kind in ['snapshot','audit','query','fetch','verify','due']) {
-    lock.close();
+    tx.lock.close();
     if (kind == 'query') return query(db, data, current, req, name);
     if (kind == 'verify') return check_source(db, data, req, job, app, current);
     if (kind == 'fetch') return fetch_source(db, data, req, job);
@@ -181,16 +187,14 @@ function execute(kind, root, app, job, req) {
     const start = req.action == 'start';
     if (start !== enabled) {
       require_ok(db.set('hako', 'main', 'enabled', start ? '1' : '0'));
-      current = commit(current, data, { settings: serialize(db, job) }, current.desired_generation + 1, null, start);
+      current = commit(tx, data, { settings: serialize(db, job) }, current.desired_generation + 1, null, start);
     }
     return result(current, { enabled: start, saved: true, previous_revision, changed: start === enabled ? [] : ['main/enabled'] });
   }
-  if (kind == 'save' && req.revision !== current.revision)
-    return result(current, { enabled, error: 'revision_conflict' });
 
   const next = { ...data };
   const edit = kind == 'publish' ? publish_source(db, next, req, app, job, current) :
-    kind == 'settle' ? settle_source(db, next, req) : modify(db, next, req, app, current);
+    kind == 'settle' ? settle_source(db, next, req) : modify(db, next, req, app);
   if (edit.recheck) return edit;
   if (length(keys(db.changes('hako') ?? {}))) next.settings = serialize(db, job);
   const changes = {};
@@ -203,7 +207,7 @@ function execute(kind, root, app, job, req) {
   }
   const changed = keys(changes);
   if (length(changed))
-    current = commit(current, data, changes, current.desired_generation + (edit.runtime ? 1 : 0), null, enabled, edit.preserve);
+    current = commit(tx, data, changes, current.desired_generation + (edit.runtime ? 1 : 0), null, enabled, edit.preserve);
   const reply = result(current, { enabled, saved: true, changed, ...edit });
   if (kind == 'save' && req.scope == 'settings')
     reply.settings = editor_settings(db);

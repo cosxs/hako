@@ -3,7 +3,7 @@
 import * as fs from 'fs';
 import * as network from '../network/takeover.uc';
 import * as core from './process.uc';
-import { contents, hashes, lock_store, recover, replace, require_ok, state } from '../store/transaction.uc';
+import { contents, hashes, open_store, replace, require_ok, state } from '../store/transaction.uc';
 import { settings } from '../store/profile.uc';
 import { active_profile, document, validate } from '../config/model.uc';
 
@@ -19,23 +19,22 @@ import { active_profile, document, validate } from '../config/model.uc';
  */
 
 const root = '/etc/hako';
-const history = 'recovery.json';
+const history = root + '/recovery.json';
 
 /**
  * @param {integer} generation
- * @param {boolean} enabled
  * @param {boolean} read
  */
-function target(generation, enabled, read) {
-  const lock = lock_store(root);
-  recover();
-  const current = state();
-  const input = read ? contents() : null;
-  const ok = !fs.stat(core.base + '/stopping') &&
-    current?.desired_generation === generation && !!current?.enabled === enabled &&
-    sprintf('%J', current.hashes) === sprintf('%J', hashes(input));
-  const result = !ok ? null : read ? input : true;
-  lock.close();
+function target(generation, read) {
+  const tx = open_store(root);
+  const current = tx.current;
+  let result;
+  if (current && current.enabled && current.desired_generation === generation && !fs.stat(core.base + '/stopping')) {
+    const input = read ? contents(tx) : null;
+    if (sprintf('%J', current.hashes) === sprintf('%J', hashes(tx, input)))
+      result = read ? input : true;
+  }
+  tx.lock.close();
   return result;
 }
 
@@ -79,10 +78,9 @@ export function apply_job(kind, request, job) {
     stop();
     core.prune(null);
     const failure = { generation, stage: 'recover', code: 'restart_limit' };
-    const path = root + '/' + history;
     try {
-      const prior = fs.stat(path) ? document(fs.readfile(path)) : {};
-      replace(path, { good: prior.good, failure });
+      const prior = fs.stat(history) ? document(fs.readfile(history)) : {};
+      replace(history, { good: prior.good, failure });
     } catch (e) {
       warn('hako: unable to record restart limit\n');
     }
@@ -91,17 +89,20 @@ export function apply_job(kind, request, job) {
   if (kind == 'halt') {
     // Check the stop intent alone. A damaged JSON document must never
     // prevent an owned proxy from being stopped.
-    const storeLock = lock_store(root);
-    recover();
-    const control = state();
-    storeLock.close();
+    const tx = open_store(root);
+    const control = tx.current;
+    tx.lock.close();
     if (control?.enabled || control?.desired_generation !== generation) return { stale: true };
     stop();
     core.prune(null);
     return { stopped: true };
   }
-  const input = target(generation, true, kind == 'prepare');
-  if (!input) return { stale: true };
+  // Activation checks the store once, after verifying its candidate.
+  let input;
+  if (kind != 'activate') {
+    input = target(generation, kind == 'prepare');
+    if (!input) return { stale: true };
+  }
   const record = fs.stat(history) ? document(fs.readfile(history)) : {};
   let active = core.instance();
   let good = record.good, net, mode;
@@ -130,7 +131,7 @@ export function apply_job(kind, request, job) {
     core.prune(good?.id);
   }
   function restore() {
-    if (!good || fs.stat(core.base + '/stopping') || !state()?.enabled) {
+    if (!good || fs.stat(core.base + '/stopping') || !state(root)?.enabled) {
       stop();
       active = null;
       return false;
@@ -140,7 +141,7 @@ export function apply_job(kind, request, job) {
     require_ok(plan, 'invalid_run');
     network.preflight(plan, good.router);
     core.build(plan, id);
-    if (!state()?.enabled) return false;
+    if (!state(root)?.enabled) return false;
     install(plan, good.router, id);
     good = { ...good, id };
     return true;
@@ -203,7 +204,7 @@ export function apply_job(kind, request, job) {
       router.mode = db.get('hako', 'main', 'mode') || plan.experimental?.clash_api?.default_mode || 'Rule';
       network.preflight(plan, router);
       if (!request.force && good && active?.id === good.id && sprintf('%J', plan) === sprintf('%J', good.plan) && core.ready(active)) {
-        if (!target(generation, true, false)) return { stale: true };
+        if (!target(generation, false)) return { stale: true };
         try {
           mode = core.outbound_mode(active, router.mode);
           net = network.activate(plan, router, active);
@@ -219,7 +220,7 @@ export function apply_job(kind, request, job) {
       return { prepared: true, digest: core.digest(id), profile, router };
     } catch (e) {
       core.discard(id);
-      if (!target(generation, true, false)) return { stale: true };
+      if (!target(generation, false)) return { stale: true };
       if (active && !core.ready(active)) active = null;
       return fail('check', e, 'not_needed');
     }
@@ -229,15 +230,16 @@ export function apply_job(kind, request, job) {
   // startup and readiness, so another save can proceed during this operation.
   const router = request.router ?? die('invalid_run');
   if (!id) die('invalid_run');
-  if (core.digest(id) !== request.digest) {
+  const digest = core.digest(id);
+  if (!target(generation, false)) return { stale: true };
+  if (digest !== request.digest) {
     core.discard(id);
     return fail('check', 'invalid_run', 'not_needed');
   }
-  if (!target(generation, true, false)) return { stale: true };
   try {
     const plan = core.checked_plan(id);
     install(plan, router, id);
-    if (!state()?.enabled || fs.stat(core.base + '/stopping')) {
+    if (!state(root)?.enabled || fs.stat(core.base + '/stopping')) {
       stop();
       return { stopped: true };
     }

@@ -27,7 +27,6 @@ import { subscriptions } from '../subscription/scheduler.uc';
  * @property {function} status
  * @property {function} observe
  * @property {function} reload
- * @property {function} stop
  */
 
 /**
@@ -48,7 +47,7 @@ import { subscriptions } from '../subscription/scheduler.uc';
  */
 export function configuration(ctx, apply) {
   const readers = [], writes = [];
-  let view, revision, generation, error, building, writing, closed = false;
+  let view, revision, generation, error, building, writing, confirming = false, closed = false;
   let epoch = 0, builds = 0, hits = 0, commits = 0, retries = 0;
   let warm, sources, sequence = 0;
   const lookups = {};
@@ -60,6 +59,25 @@ export function configuration(ctx, apply) {
       building: !!building, saving: !!writing, queued: length(writes),
       builds, hits, commits
     };
+  }
+
+  // A missing view after a confirmed save does not block application. Only
+  // an uncertain write needs a new disk snapshot before the next switch.
+  function gate() {
+    return { desired_generation: generation, error,
+      saving: !!writing || length(writes) > 0 || (confirming && !error) };
+  }
+
+  /**
+   * @param {{revision: string, desired_generation: integer, enabled: boolean}} reply
+   * @param {string} [action]
+   */
+  function confirm(reply, action) {
+    revision = reply.revision;
+    generation = reply.desired_generation;
+    confirming = false;
+    error = null;
+    apply.observe({ generation, enabled: reply.enabled, action });
   }
 
   /**
@@ -133,14 +151,11 @@ export function configuration(ctx, apply) {
         !length(filter(next.items, i => type(i?.value) != 'object' || !i.id));
       if (!valid) {
         view = null;
-        error = reply.error || 'snapshot_invalid';
         if ((!reply.error || reply.error == 'worker_failed') && !retries++) { warm?.set(50); return; }
+        error = reply.error || 'snapshot_invalid';
       } else {
         view = next;
-        revision = next.revision;
-        generation = next.desired_generation;
-        apply.observe(generation, reply.enabled);
-        error = null;
+        confirm(reply);
         retries = 0;
         builds++;
       }
@@ -184,25 +199,21 @@ export function configuration(ctx, apply) {
         entry.req.reply({ error });
         continue;
       }
-      if (entry.data.job == 'save' && revision && entry.data.revision !== revision) {
+      if (entry.data.job == 'save' && !confirming && revision && entry.data.revision !== revision) {
         entry.req.reply({ error: 'revision_conflict', revision });
         continue;
       }
       writing = run(ctx, entry.data.job, entry.data, function(reply) {
         writing = null;
         if (closed) return;
-        if (reply.saved && reply.revision && type(reply.changed) == 'array') {
+        if (reply.saved && reply.revision && type(reply.desired_generation) == 'int' && type(reply.changed) == 'array') {
           if (reply.revision !== revision || length(reply.changed)) {
             if (!rebase(entry.data, reply)) invalidate();
-            revision = reply.revision;
-            generation = reply.desired_generation;
             commits++;
           }
           delete reply.settings;
           delete reply.row;
-          apply.observe(generation, reply.enabled);
-          if (entry.data.action == 'stop' && apply.status().apply_state == 'failed') apply.stop();
-          if (entry.data.action == 'start' && apply.status().apply_state == 'failed') apply.reload(true);
+          confirm(reply, entry.data.action);
           for (let id in reply.downloads ?? [])
             sources?.enqueue({ method: 'group_update', profile: reply.name, id }, true);
           const applied = apply.status();
@@ -210,8 +221,7 @@ export function configuration(ctx, apply) {
           reply.applied_generation = applied.applied_generation;
         } else if (!reply.recheck && (!reply.error || reply.error in ['worker_failed','storage_error','revision_conflict','timeout','recovery_failed'])) {
           invalidate();
-          revision = reply.revision;
-          generation = reply.desired_generation;
+          confirming = true;
           if (!reply.error) reply = { error: 'worker_failed' };
         }
         entry.req.reply(reply);
@@ -236,7 +246,7 @@ export function configuration(ctx, apply) {
   const audit = loop.interval(30000, () => build(true)) ?? die('timer_failed');
 
   return {
-    status,
+    status, gate,
     /** @param {RpcRequest} req */
     control: function(req) {
       const action = req.args.action;

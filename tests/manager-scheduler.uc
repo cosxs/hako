@@ -51,7 +51,7 @@ function worker(ctx, kind, args, done) {
       done(online);
       store.installing = true;
       store.desired_generation++;
-      app.observe(2, false);
+      app.observe({ generation: 2, enabled: false });
     } else if (kind == 'halt') {
       done({ stopped: true });
       loop.end();
@@ -61,11 +61,62 @@ function worker(ctx, kind, args, done) {
 }
 app = application({ live: true }, () => store, worker);
 const timeout = loop.timer(2500, () => loop.end()) ?? die('timer allocation failed');
-app.observe(1, true);
+app.observe({ generation: 1, enabled: true });
 loop.run();
 check(join(',', log) == 'reconcile,network,prepare,halt', 'unexpected scheduling ' + join(',', log));
 check(app.status().apply_state == 'stopped', 'stop blocked behind download');
 timeout.cancel();
+app.close();
+
+// A second write lost its reply while generation 2 was being prepared.
+// A failed cache read must release that candidate, then resume the same
+// generation once it has been confirmed, without retrying a bad config.
+const pending = { desired_generation: 1 };
+const calls = [];
+let resume, checkAgain;
+/**
+ * @param {object} ctx
+ * @param {string} kind
+ * @param {{generation: integer}} args
+ * @param {function} done
+ */
+function interrupted_save(ctx, kind, args, done) {
+  push(calls, kind);
+  const task = loop.timer(1, () => {
+    if (!app) die('scheduler not initialized');
+    const online = { pid: 123, applied: args.generation, profile: 'default' };
+    if (kind == 'reconcile') {
+      done(online);
+      pending.desired_generation = 2;
+      app.observe({ generation: 2, enabled: true });
+    } else if (kind == 'prepare' && length(calls) == 2) {
+      pending.error = 'worker_failed';
+      done({ prepared: true, digest: 'old' });
+      resume = loop.timer(40, () => {
+        if (!app) die('scheduler closed');
+        check(!app.status().active_generation, 'unconfirmed candidate retained');
+        delete pending.error;
+        app.observe({ generation: 2, enabled: true });
+      });
+    } else if (kind == 'prepare') {
+      done({ prepared: true, digest: 'current' });
+    } else if (kind == 'activate') {
+      done(online);
+      app.observe({ generation: 2, enabled: true });
+      checkAgain = loop.timer(20, () => loop.end());
+    } else die('unexpected task ' + kind);
+  }) ?? die('timer allocation failed');
+  return () => task.cancel();
+}
+app = application({ live: true }, () => pending, interrupted_save);
+const deadline = loop.timer(2400, () => loop.end()) ?? die('timer allocation failed');
+app.observe({ generation: 1, enabled: true });
+loop.run();
+check(join(',', calls) == 'reconcile,prepare,prepare,activate', 'did not resume pending apply');
+check(app.status().applied_generation == 2 && app.status().apply_state == 'applied', 'wrong generation');
+deadline.cancel();
+resume?.cancel();
+checkAgain?.cancel();
 app.close();
 loop.done();
 print('scheduler: rule ownership, restart during audit, stop during install passed\n');

@@ -12,9 +12,8 @@ const site = load_document(TEMPLATES + '/sing-box.json');
 seed(db, name, doc);
 seed(db, '@device', site);
 
-let revision = 0;
 function view() {
-  return { revision, items: map([ ...read_items(db, name, doc), ...filter(read_items(db, '@device', site), i => i.kind != 'inbound') ], item_view) };
+  return { items: map([ ...read_items(db, name, doc), ...filter(read_items(db, '@device', site), i => i.kind != 'inbound') ], item_view) };
 }
 
 /** @param {string} kind */
@@ -22,29 +21,20 @@ function items(kind) {
   return filter(view().items, (row) => row.kind == kind);
 }
 
-/**
- * @param {array} ops
- * @param {integer} [rev]
- */
-function edit(ops, rev) {
-  const result = change_profile(db, name, doc, site, { revision: rev ?? revision, ops }, revision);
-  revision++;
-  return result;
+/** @param {array} ops */
+function edit(ops) {
+  return change_profile(db, name, doc, site, ops);
 }
 
-/**
- * @param {object} op
- * @param {integer} [revision]
- */
-function rejected(op, revision) {
+/** @param {object} op */
+function rejected(op) {
   let failed = false;
   const before = sprintf('%J', [ site, doc, view() ]);
-  try { edit([ op ], revision); }
+  try { edit([ op ]); }
   catch (e) { failed = true; }
   if (!failed || before != sprintf('%J', [ site, doc, view() ])) die('invalid patch was not rejected');
 }
 
-const current = view();
 const outbounds = items('outbound');
 if (length(outbounds) != 2 || outbounds[0].id != 'direct' || outbounds[1].id != 'global' ||
     !outbounds[0].extra.hidden || !outbounds[1].extra.hidden ||
@@ -70,7 +60,6 @@ const log = items('log')[0], client = items('http_client')[0];
 if (client.value.tag != 'HTTP Client' || doc.route.default_http_client != client.value.tag)
   die('the template must reference its HTTP client by tag');
 const dns = items('dns_rule'), route = items('route_rule');
-const stale = current.revision;
 edit([
   { kind: 'log', id: log.id, action: 'set', value: { timestamp: false } },
   { kind: 'ntp', id: 'ntp', action: 'set', value: { enabled: false, server_port: 125, tcp_fast_open: true } },
@@ -81,7 +70,6 @@ edit([
 if (site.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
     site.experimental.cache_file.buffer_size !== 2097152 || items('service')[0].extra.enabled !== false ||
     ('enabled' in site.services[0])) die('native primitive types or metadata');
-rejected({ action: 'set', kind: 'ntp', id: 'ntp', value: { enabled: true } }, stale);
 rejected({ action: 'set', kind: 'route', id: 'route', value: { rules: [] } });
 rejected({ action: 'set', kind: 'dns', id: 'dns', value: { servers: [] } });
 rejected({ action: 'set', kind: 'ntp', id: 'ntp', values: { enabled: '1' } });

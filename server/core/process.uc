@@ -3,7 +3,7 @@
 import * as fs from 'fs';
 import { connect } from 'ubus';
 import { clash_api, clash_request } from './clash.uc';
-import { private_dir, require_ok } from '../store/transaction.uc';
+import { file_digest, private_dir, require_ok } from '../store/transaction.uc';
 
 const name = 'hako-core';
 const core = '/usr/bin/sing-box';
@@ -87,11 +87,7 @@ export function checked_plan(id) {
 
 /** @param {string} id */
 export function digest(id) {
-  const path = directory(id) + '/config.json';
-  const proc = fs.popen('/usr/bin/sha256sum ' + path, 'r') ?? die('invalid_run');
-  const line = proc.read('line');
-  if (proc.close() != 0 || !line || !match(line, /^[a-f0-9]{64} /)) die('invalid_run');
-  return substr(line, 0, 64);
+  return file_digest(directory(id) + '/config.json', 'invalid_run');
 };
 
 /** @param {string|null} keep */

@@ -314,16 +314,13 @@ function validate_inbound(item, next, patch, unset) {
 
 /**
  * @param {uci.cursor} uci
- * @param {string} name
  * @param {{inbounds: array}} site
- * @param {{revision: string, ops: array}} data
- * @param {string|integer} revision
+ * @param {array} ops
  */
-function change_inbounds(uci, name, site, data, revision) {
+function change_inbounds(uci, site, ops) {
   let local = read_items(uci, '@device', site);
-  if (data.revision !== revision) die('入站配置已发生变化，请刷新后重新打开');
-  if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
-  for (let op in data.ops) {
+  if (type(ops) != 'array' || !length(ops)) die('无效的修改请求');
+  for (let op in ops) {
     if (op.kind != 'inbound' || 'values' in op) die('无效的原生入站请求');
     if (op.action == 'order') {
       // Reorder custom entries only. TUN and managed listeners keep their slots.
@@ -470,18 +467,16 @@ function check_value(kind, item, old) {
  * @param {string} name
  * @param {object} doc
  * @param {object} site
- * @param {{revision: string, ops: array}} data
- * @param {string|integer} revision
+ * @param {array} ops
  */
-function change_profile(uci, name, doc, site, data, revision) {
+function change_profile(uci, name, doc, site, ops) {
   const previous = read_items(uci, name, doc);
   const device = read_items(uci, '@device', site);
-  if (data.revision !== revision) die('配置已发生变化，请刷新后重新打开');
-  if (type(data.ops) != 'array' || !length(data.ops)) die('无效的修改请求');
+  if (type(ops) != 'array' || !length(ops)) die('无效的修改请求');
   const originalSite = sprintf('%J', site);
   let items = [ ...previous, ...device ];
   let profileChanged = false, deviceChanged = false;
-  for (let op in data.ops) {
+  for (let op in ops) {
     if (type(op) != 'object' || 'values' in op) die('无效的原生配置请求');
     const kind = op.kind;
     if (kind in DEVICE) deviceChanged = true;
@@ -572,12 +567,12 @@ function change_profile(uci, name, doc, site, data, revision) {
       splice(items, pos, 0, next);
     } else push(items, next);
   }
-  const scalar = length(data.ops) == 1 && data.ops[0].action == 'set' &&
-    data.ops[0].kind in SINGLE && !data.ops[0].extra && data.ops[0].id == data.ops[0].kind;
+  const scalar = length(ops) == 1 && ops[0].action == 'set' &&
+    ops[0].kind in SINGLE && !ops[0].extra && ops[0].id == ops[0].kind;
   const source = filter(items, (item) => item.kind in PROFILE);
   const local = filter(items, (item) => !(item.kind in PROFILE));
   if (profileChanged) {
-    if (length(filter(data.ops, (op) => op.kind == 'dns_server')))
+    if (length(filter(ops, (op) => op.kind == 'dns_server')))
       check_dns_servers(previous, source);
     if (!scalar) update_references(previous, source, local);
     assemble(doc, source, false);
@@ -590,7 +585,7 @@ function change_profile(uci, name, doc, site, data, revision) {
   }
   // A single set on an existing singleton cannot change the row order,
   // bindings or group membership. Child lists are edited separately.
-  const row = scalar ? item_view(filter(items, item => item.kind == data.ops[0].kind)[0]) : null;
+  const row = scalar ? item_view(filter(items, item => item.kind == ops[0].kind)[0]) : null;
   return { profileChanged, deviceChanged, previous, source, local, row };
 }
 

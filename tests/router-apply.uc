@@ -87,6 +87,12 @@ const opened = status().enabled;
 if (!opened) control('start');
 let st = wait_state('applied', status().desired_generation);
 verify(st, 30);
+const originalPid = st.core_pid;
+call('service_control', { action: 'reload', desired_generation: st.desired_generation });
+const reloaded = wait_state('applied', st.desired_generation);
+check(reloaded.core_pid == originalPid && reloaded.stats.unchanged > st.stats.unchanged,
+  'identical plan restarted the core');
+print('identical configuration kept the running instance\n');
 const before = st.stats;
 let gen;
 for (let i = 0; i < 10; i++) gen = interval(31 + i);

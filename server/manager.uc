@@ -53,7 +53,7 @@ function publish() {
 
   ctx.tasks = registry(dir, installation.task);
   if (ctx.live) ctx.log = '/var/log/hako/app.log';
-  apply = application(ctx, () => ({ ...config?.status(), installing: maintenance?.installing() }), run);
+  apply = application(ctx, () => ({ ...config?.gate(), installing: maintenance?.installing() }), run);
   maintenance = system_tasks(ctx, apply, installation);
   config = configuration(ctx, apply);
   object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live));

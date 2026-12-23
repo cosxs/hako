@@ -109,12 +109,38 @@ export function application(ctx, store, dispatch) {
     if (!job) timer?.set(max(1, due - now));
   }
 
-  /**
-   * @param {integer} generation
-   * @param {boolean} on
-   */
-  function observe(generation, on) {
-    if (generation === desired.generation && on === desired.enabled) return;
+  // A queued restart must survive a superseded precheck.
+  /** @param {ApplyTarget} [candidate] */
+  function discard_candidate(candidate) {
+    const old = candidate ?? prepared;
+    if (!old) return;
+    if (old.force && desired.enabled) force = true;
+    if (old.id) discard(old.id);
+    if (!candidate) prepared = null;
+    stats.discarded++;
+  }
+
+  /** @param {boolean} [restart] */
+  function reload(restart) {
+    if (!desired.enabled || !ctx.live) return;
+    force = force || !!restart;
+    discard_candidate();
+    failure = null;
+    schedule(true);
+  }
+
+  /** @param {{generation: integer, enabled: boolean, action: string}} target */
+  function observe(target) {
+    const generation = target.generation, on = target.enabled;
+    if (generation === desired.generation && on === desired.enabled) {
+      if (!ctx.live || phase != 'failed') return;
+      if (target.action == 'start' && on) return reload(true);
+      const resume = failure?.stage == 'prepare' && failure?.code == 'input_changed';
+      if (!resume && !(target.action == 'stop' && !on)) return;
+      failure = null;
+      schedule(true);
+      return;
+    }
     const startup = desired.generation == null;
     desired.generation = generation;
     desired.enabled = on;
@@ -124,11 +150,7 @@ export function application(ctx, store, dispatch) {
     if (!ctx.live) { phase = 'stopped'; return; }
     // A save while already stopped only advances the stored generation.
     if (!desired.enabled && phase == 'stopped' && !job && !live.pid) return;
-    if (prepared) {
-      discard(prepared.id);
-      prepared = null;
-      stats.discarded++;
-    }
+    discard_candidate();
     schedule(startup || !desired.enabled);
   }
 
@@ -162,9 +184,7 @@ export function application(ctx, store, dispatch) {
     }
     if (result.stopped || result.failure?.rollback == 'failed') { net = null; netError = null; }
     if ((kind == 'prepare' && newer) || (result.stale && kind in ['prepare', 'activate'])) {
-      if (target.force && desired.enabled) force = true;
-      if (target.id) discard(target.id);
-      stats.discarded++;
+      discard_candidate(target);
     } else if (result.prepared && result.digest && kind == 'prepare') {
       target.digest = result.digest;
       target.profile = result.profile;
@@ -236,16 +256,17 @@ export function application(ctx, store, dispatch) {
     if (closed || job || !ctx.live) return;
     const config = store();
     if (desired.enabled && config.installing) { timer?.set(300); return; }
-    if (desired.enabled && (config.saving || config.queued)) { timer?.set(20); return; }
+    if (desired.enabled && config.saving) { timer?.set(20); return; }
     queued = false;
+    first = null;
     if (desired.enabled && (config.error || config.desired_generation !== desired.generation)) {
+      discard_candidate();
       failure = { generation: desired.generation, stage: 'prepare', code: 'input_changed' };
       phase = 'failed';
       return;
     }
     const target = prepared ?? { id: uuid(), generation: desired.generation };
     prepared = null;
-    first = null;
     if (!desired.enabled) {
       phase = 'stopping';
       interrupted = null;
@@ -281,7 +302,8 @@ export function application(ctx, store, dispatch) {
 
   networkTimer = loop.timer(-1, function() {
     if (closed || !desired.enabled || !ctx.live) { networkPending = false; return; }
-    if (job || prepared || store().installing || store().saving || phase == 'pending') { networkTimer?.set(250); return; }
+    const config = store();
+    if (job || prepared || config.installing || config.saving || phase == 'pending') { networkTimer?.set(250); return; }
     networkPending = false;
     if (!live.pid || !net?.managed) return;
     stats.network_checks++;
@@ -306,24 +328,7 @@ export function application(ctx, store, dispatch) {
   }) ?? die('timer_failed');
 
   return {
-    status, observe, refresh,
-    stop: function() {
-      if (!ctx.live || desired.enabled) return;
-      failure = null;
-      schedule(true);
-    },
-    /** @param {boolean} [restart] */
-    reload: function(restart) {
-      if (!desired.enabled || !ctx.live) return;
-      force = force || !!restart;
-      if (prepared) {
-        discard(prepared.id);
-        prepared = null;
-        stats.discarded++;
-      }
-      failure = null;
-      schedule(true);
-    },
+    status, observe, refresh, reload,
     /** @param {{args: object, reply: function, defer: function}} req */
     retry: function(req) {
       if (!ctx.live || !desired.enabled || phase != 'failed') return req.reply({ error: 'not_retryable' });
@@ -339,7 +344,7 @@ export function application(ctx, store, dispatch) {
       timer.cancel();
       watch.cancel();
       if (job && job.cancel) job.cancel();
-      if (prepared) discard(prepared.id);
+      discard_candidate();
     }
   };
 };

@@ -24,6 +24,19 @@ saved=$(save "$rev" 55m first)
 assert_pair 55m first
 rev2=$(field "$view" revision)
 [ "$rev" != "$rev2" ]
+# The queue rejects stale edits quickly. Invoke the storage worker directly
+# as well, so the locked revision check is tested independently of the cache.
+[ "$(field "$(save "$rev" 99m stale)" error)" = revision_conflict ]
+mkdir "$tmp/stale"
+for kind in profile inbound; do
+  printf '{"method":"config_save","scope":"%s","revision":"%s","ops":[{"action":"set","kind":"ntp","id":"ntp","value":{"interval":"99m"}}]}' "$kind" "$rev" > "$tmp/stale/input"
+  HAKO_ROOT="$store" HAKO_TEMPLATE_DIR="$tmp/template" ucode "$tmp/worker.uc" save "$tmp/stale" "$store"
+  [ "$(jsonfilter -i "$tmp/stale/output" -e '@.error')" = revision_conflict ]
+  [ "$(jsonfilter -i "$tmp/stale/output" -e '@.revision')" = "$rev2" ]
+  [ ! -e "$tmp/stale/hako" ]
+  rm "$tmp/stale/output"
+done
+assert_pair 55m first
 [ "$(field "$(save "$rev2" 55m first)" revision)" = "$rev2" ]
 [ "$(field "$(save "$rev2" 55m rename)" desired_generation)" = 2 ]
 assert_pair 55m rename

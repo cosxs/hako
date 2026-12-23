@@ -2,7 +2,7 @@
 import { update_references } from '../config/references.uc';
 
 import * as fs from 'fs';
-import { array, read_items, save_extras, save_device_items, seed, set_profile, match_endpoints,
+import { ROOT, array, read_items, save_extras, save_device_items, seed, set_profile, match_endpoints,
   state_path, tailscale_directory, GROUPS, without_tag } from '../config/native.uc';
 import { change_profile, change_inbounds, change_settings, check_dns_servers,
   check_clash_controller } from '../config/editor.uc';
@@ -158,7 +158,7 @@ function raw_profile(db, data, name, original, site, text) {
  */
 function remove(db, data, name) {
   require_ok(db.get('hako', 'main', 'profile') != name, 'in_use');
-  const last = fs.stat('recovery.json') ? document(fs.readfile('recovery.json')).good : null;
+  const last = fs.stat(ROOT + '/recovery.json') ? document(fs.readfile(ROOT + '/recovery.json')).good : null;
   if (db.get('hako', 'main', 'enabled') == '1' && last?.profile == name) die('in_use');
   save_extras(db, name, []);
   db.delete('hako', 'profile_' + name);
@@ -208,9 +208,8 @@ function reconcile_sources(db, data, name, old, next) {
  * @param {{device: string}} data
  * @param {ProfileMutation} request
  * @param {string} app
- * @param {{revision: string}} current
  */
-export function modify(db, data, request, app, current) {
+export function modify(db, data, request, app) {
   const active = active_profile(db);
   const method = request.method;
   if (method == 'mode_set') {
@@ -256,7 +255,7 @@ export function modify(db, data, request, app, current) {
         rewrite_listeners(db, data, old, next);
         data.device = format(next);
       } else {
-        change_inbounds(db, active, site, request, current.revision);
+        change_inbounds(db, site, request.ops ?? []);
         rewrite_listeners(db, data, old, site);
         if (beforeSite != format(site)) data.device = format(site);
       }
@@ -275,7 +274,7 @@ export function modify(db, data, request, app, current) {
         else push(ops, op);
       }
       if (length(ops)) {
-        const result = change_profile(db, name, doc, site, { ...request, ops }, current.revision);
+        const result = change_profile(db, name, doc, site, ops);
         if (doc.ntp) validate_ntp(doc.ntp);
         const updated = format(doc), device = format(site);
         if (updated != before) data[key] = updated;

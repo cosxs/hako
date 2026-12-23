@@ -13,11 +13,15 @@ export function require_ok(ok, reason) {
   if (!ok) die(reason || 'storage_error');
 };
 
-const fixed = {
-  device: 'sing-box.json',
-  settings: 'config/hako'
-};
-const files = { ...fixed };
+const fixed = ['device', 'settings'];
+
+/**
+ * @typedef {object} Store
+ * @property {string} root
+ * @property {fs.file} lock
+ * @property {object} files
+ * @property {object|null} current
+ */
 
 /** @param {string|null} name */
 export function profile_key(name) {
@@ -37,36 +41,43 @@ export function cache_key(name, id) {
 
 // Both transaction recovery and new writes resolve these logical keys
 // through the same strict filename policy. No paths are accepted over RPC.
-/** @param {string} key */
-function resolve(key) {
-  if (key == 'profile') return 'profiles/default.json';
-  if (exists(fixed, key)) return fixed[key];
+/**
+ * @param {string} root
+ * @param {string} key
+ */
+function resolve(root, key) {
+  if (key == 'device') return root + '/sing-box.json';
+  if (key == 'settings') return root == '/etc/hako' ? '/etc/config/hako' : root + '/config/hako';
+  if (key == 'profile') return root + '/profiles/default.json';
   const parts = split(key, '.');
   if (parts[0] == 'p' && length(parts) == 2 && profile_key(parts[1]) == key)
-    return 'profiles/' + parts[1] + '.json';
+    return root + '/profiles/' + parts[1] + '.json';
   if (parts[0] == 's' && length(parts) == 3 && cache_key(parts[1], parts[2]) == key)
-    return 'subscriptions/' + parts[1] + '.' + parts[2] + '.json';
+    return root + '/subscriptions/' + parts[1] + '.' + parts[2] + '.json';
   die('invalid_scope');
 }
 
-function scan() {
-  for (let key in keys(files)) delete files[key];
-  for (let key, path in fixed) files[key] = path;
+// The index lives only as long as the lock. Collect abandoned staging
+// files during the same directory walk that discovers user documents.
+/** @param {string} root */
+function scan(root) {
+  const files = {};
+  for (let key in fixed) files[key] = resolve(root, key);
   for (let folder in ['profiles', 'subscriptions']) {
-    const entries = fs.lsdir(folder) ?? die('storage_error');
+    const dir = root + '/' + folder;
+    const entries = fs.lsdir(dir) ?? die('storage_error');
     for (let file in sort(entries)) {
+      if (match(file, /^[A-Za-z0-9_.]+[.]json[.]next$/)) fs.unlink(dir + '/' + file);
       if (!match(file, /[.]json$/)) continue;
       const stem = substr(file, 0, -5);
       const key = folder == 'profiles' ? profile_key(stem) : 's.' + stem;
-      const path = resolve(key);
+      const path = resolve(root, key);
       require_ok(fs.lstat(path)?.type == 'file', 'invalid_scope');
       files[key] = path;
     }
   }
+  return files;
 }
-
-const journal = 'transaction/undo.json';
-const marker = 'state.json';
 
 /** @param {string} path */
 export function private_dir(path) {
@@ -74,19 +85,6 @@ export function private_dir(path) {
   const stat = fs.lstat(path);
   if (!stat || stat.type != 'directory') die('storage_error');
   if (stat.mode != 0700) require_ok(fs.chmod(path, 0700));
-};
-
-/** @param {string} root */
-export function lock_store(root) {
-  private_dir(root);
-  if (root === '/etc/hako') fixed.settings = '/etc/config/hako';
-  require_ok(fs.chdir(root));
-  const lock = fs.open('.lock', 'a', 0600);
-  require_ok(lock && lock.lock('x'));
-  for (let path in ['profiles', 'subscriptions', 'transaction']) private_dir(path);
-  if (root !== '/etc/hako') private_dir('config');
-  scan();
-  return lock;
 };
 
 /** @param {array} paths */
@@ -104,10 +102,9 @@ function read(path) {
   return raw;
 }
 
-export function read_settings() { return read(fixed.settings); };
-
-export function state() {
-  const raw = read(marker);
+/** @param {string} root */
+export function state(root) {
+  const raw = read(root + '/state.json');
   if (raw == null) return null;
   let value;
   try { value = json(raw); } catch (e) { die('state_invalid'); }
@@ -120,22 +117,36 @@ export function state() {
   return value;
 };
 
-export function contents() {
+/** @param {Store} tx */
+export function read_settings(tx) { return read(tx.files.settings); };
+
+/** @param {Store} tx */
+export function contents(tx) {
   const data = {};
-  for (let key, path in files) data[key] = read(path);
+  for (let key, path in tx.files) data[key] = read(path);
   return data;
 };
 
-// Hash the same bytes the editor sees, including same-size external edits.
-// During an audit or a generation check no document needs to enter memory.
-/** @param {object} [data] */
-export function hashes(data) {
-  if (!data) scan();
+/**
+ * @param {string} path
+ * @param {string} [error]
+ */
+export function file_digest(path, error) {
+  const value = sha256_file(path);
+  require_ok(type(value) == 'string' && length(value) == 64, error);
+  return value;
+};
+
+// Reuse paths, never cached digests. Hash the bytes the editor actually read.
+/**
+ * @param {Store} tx
+ * @param {object} [data]
+ */
+export function hashes(tx, data) {
   const out = {};
-  for (let key, path in files) {
-    const digest = data ? sha256(data[key]) : sha256_file(path);
-    require_ok(type(digest) == 'string' && length(digest) == 64);
-    out[key] = digest;
+  for (let key, path in tx.files) {
+    if (data) require_ok(type(data[key]) == 'string');
+    out[key] = data ? sha256(data[key]) : file_digest(path);
   }
   return out;
 };
@@ -164,63 +175,74 @@ export function replace(path, value, pending) {
   sync([fs.dirname(path)]);
 };
 
-function clean() {
+// Delete the undo record durably before reclaiming its backups.
+/** @param {string} root */
+function clean(root) {
+  const dir = root + '/transaction';
+  const journal = dir + '/undo.json';
   if (fs.lstat(journal)) {
     require_ok(fs.unlink(journal));
-    sync(['transaction']);
+    sync([dir]);
   }
-  for (let key, path in files) {
-    fs.unlink('transaction/' + key);
-    fs.unlink(path + '.next');
-  }
-  for (let key in fs.lsdir('transaction') ?? [])
-    if (match(key, /^[ps][.][a-zA-Z0-9_.]+$/)) fs.unlink('transaction/' + key);
-  for (let folder in ['profiles', 'subscriptions'])
-    for (let f in fs.lsdir(folder) ?? [])
-      if (match(f, /^[A-Za-z0-9_.]+[.]json[.]next$/)) fs.unlink(folder + '/' + f);
+  for (let key in fs.lsdir(dir) ?? [])
+    if (key in fixed || key == 'profile' || match(key, /^[ps][.][a-zA-Z0-9_.]+$/)) fs.unlink(dir + '/' + key);
+  for (let key in fixed) fs.unlink(resolve(root, key) + '.next');
   fs.unlink(journal + '.next');
-  fs.unlink(marker + '.next');
+  fs.unlink(root + '/state.json.next');
 }
 
-// The state file is the commit point. A surviving journal means that we must
-// either restore the previous inputs or finish publishing the recorded set.
-// Restoration itself can be interrupted and repeated.
-export function recover() {
-  const raw = read(journal);
-  if (raw == null) {
-    clean();
-    return;
-  }
+// The marker decides whether to keep the new files or restore the old ones.
+// Resolve every journal key before modifying anything, including on replay.
+/**
+ * @param {string} root
+ * @param {object|null} current
+ * @param {string} raw
+ */
+function recover(root, current, raw) {
   let record;
   try { record = json(raw); } catch (e) { die('recovery_failed'); }
-  const current = state();
   require_ok(type(record?.revision) == 'string' && length(record.revision) &&
     type(record.changed) == 'array' && length(record.changed) && type(record.previous) == 'object', 'recovery_failed');
-  for (let key in record.changed) files[key] = resolve(key);
-  if (current?.commit_id === record.revision) {
-    require_ok(sprintf('%J', hashes()) == sprintf('%J', current.hashes), 'recovery_failed');
-  } else {
-    require_ok((current?.commit_id ?? '') === (record.previous.commit_id ?? ''), 'recovery_failed');
-    for (let key in record.changed) {
-      const path = files[key], backup = 'transaction/' + key;
-      if (!current || !(key in record.previous.hashes)) {
-        if (fs.lstat(path)) require_ok(fs.unlink(path));
-      } else if (fs.lstat(backup)) {
-        require_ok(fs.rename(backup, path));
-      }
+  const paths = {};
+  for (let key in record.changed) paths[key] = resolve(root, key);
+  if (current && current.commit_id === record.revision) return current.hashes;
+  require_ok((current?.commit_id ?? '') === (record.previous.commit_id ?? ''), 'recovery_failed');
+  require_ok(!current || type(record.previous.hashes) == 'object', 'recovery_failed');
+  for (let key, path in paths) {
+    const backup = root + '/transaction/' + key;
+    if (!current || !(key in record.previous.hashes)) {
+      if (fs.lstat(path)) require_ok(fs.unlink(path));
+    } else if (fs.lstat(backup)) {
+      require_ok(fs.rename(backup, path));
     }
-    sync(['profiles', 'subscriptions', fs.dirname(fixed.settings), '.', 'transaction']);
-    if (current)
-      require_ok(sprintf('%J', hashes()) == sprintf('%J', record.previous.hashes), 'recovery_failed');
   }
-  sync(['.']);
-  clean();
+  sync([root + '/profiles', root + '/subscriptions', fs.dirname(resolve(root, 'settings')), root, root + '/transaction']);
+  return current ? record.previous.hashes : null;
+}
+
+/** @param {string} root */
+export function open_store(root) {
+  private_dir(root);
+  const lock = fs.open(root + '/.lock', 'a', 0600);
+  require_ok(lock && lock.lock('x'));
+  for (let dir in ['profiles', 'subscriptions', 'transaction']) private_dir(root + '/' + dir);
+  if (root !== '/etc/hako') private_dir(root + '/config');
+  const current = state(root);
+  const raw = read(root + '/transaction/undo.json');
+  const expected = raw == null ? null : recover(root, current, raw);
+  const tx = { root, lock, current, files: scan(root) };
+  if (raw != null) {
+    if (expected) require_ok(sprintf('%J', hashes(tx)) == sprintf('%J', expected), 'recovery_failed');
+    sync([root]);
+  }
+  clean(root);
+  return tx;
 };
 
 // Caller holds the store lock. The old files use reserved space, so rollback
 // does not have to allocate a second copy when the device is out of space.
 /**
- * @param {object|null} previous
+ * @param {Store} tx
  * @param {object} before
  * @param {object} changes
  * @param {integer} generation
@@ -228,16 +250,19 @@ export function recover() {
  * @param {boolean} enabled
  * @param {boolean} [preserve]
  */
-export function commit(previous, before, changes, generation, external, enabled, preserve) {
+export function commit(tx, before, changes, generation, external, enabled, preserve) {
+  const root = tx.root, previous = tx.current;
+  const journal = root + '/transaction/undo.json', marker = root + '/state.json';
   const revision = trim(fs.readfile('/proc/sys/kernel/random/uuid') ?? die('storage_error'));
   const changed = keys(changes);
   const staged = [];
+  let structural = false;
   for (let key in changed) {
-    const path = resolve(key);
-    files[key] = path;
-    require_ok(type(changes[key]) == 'string' || (changes[key] == null && !exists(fixed, key)));
+    const path = resolve(root, key);
+    require_ok(type(changes[key]) == 'string' || (changes[key] == null && !(key in fixed)));
+    if (!(key in tx.files) || changes[key] == null) structural = true;
     if (previous && before[key] != null) {
-      const backup = 'transaction/' + key;
+      const backup = root + '/transaction/' + key;
       write(backup, before[key]);
       push(staged, backup);
     }
@@ -249,16 +274,18 @@ export function commit(previous, before, changes, generation, external, enabled,
     // Flush staged data together with each temporary marker, before its
     // rename. The journal and the commit marker keep separate barriers.
     replace(journal, { revision, changed, previous: previous || { revision: '' } },
-      [...staged, 'transaction', 'profiles', 'subscriptions', fs.dirname(fixed.settings), '.']);
+      [...staged, root + '/transaction', root + '/profiles', root + '/subscriptions', fs.dirname(tx.files.settings), root]);
     for (let key in changed) {
-      const path = files[key];
+      const path = resolve(root, key);
       if (changes[key] == null) require_ok(fs.unlink(path));
       else require_ok(fs.rename(path + '.next', path));
     }
   }
-  const next = { commit_id: revision, revision: preserve && previous ? previous.revision : revision, desired_generation: generation, hashes: external || hashes(),
+  if (structural) tx.files = scan(root);
+  const next = { commit_id: revision, revision: preserve && previous ? previous.revision : revision, desired_generation: generation, hashes: external || hashes(tx),
     enabled: enabled ?? previous?.enabled ?? false };
-  replace(marker, next, length(staged) ? uniq(map(changed, key => fs.dirname(resolve(key)))) : []);
-  if (length(staged)) clean();
+  replace(marker, next, length(staged) ? uniq(map(changed, key => fs.dirname(resolve(root, key)))) : []);
+  if (length(staged)) clean(root);
+  tx.current = next;
   return next;
 };
