@@ -280,9 +280,3 @@ config extension
   option owner '@device'
   option key 'service_467df1a7'
   option id 'plain'
-
-config extension
-  option owner '@device'
-  option key 'service_0b87dcaa'
-  option id 'off'
-  option enabled '0'

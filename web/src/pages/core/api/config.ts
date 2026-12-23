@@ -69,10 +69,8 @@ export async function saveService(profile: Profile, item: Item<'service'> | null
   const error = Object.values(serviceListenErrors(values.listener))[0]
   if (error) throw new Error(error)
   const value = serviceOptions(values)
-  // Clear a legacy disable flag only when the user explicitly saves a listener.
-  const extra = item?.extra.enabled === false ? { enabled: true } : undefined
   const edit = item
-    ? editItem(item, serviceOptions(serviceValues(item)), value, extra)
+    ? editItem(item, serviceOptions(serviceValues(item)), value)
     : addItem('service', value, undefined, 'service')
   return applyEdits(profile, edit)
 }

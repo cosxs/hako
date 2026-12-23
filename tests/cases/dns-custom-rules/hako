@@ -56,16 +56,6 @@ config extension
 
 config extension
   option owner 'default'
-  option key 'dns_rule_83e80f6d'
-  option id 'legacy_0'
-
-config extension
-  option owner 'default'
-  option key 'dns_rule_f0f1a1c1'
-  option id 'legacy_1'
-
-config extension
-  option owner 'default'
   option key 'dns_rule_e2ae69de'
   option id 'cfg086841'
 

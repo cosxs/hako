@@ -2,12 +2,8 @@ import { durationField } from '@/lib/duration'
 
 const DEFAULT_SECONDS = 300
 
-// TUN and TProxy display seconds, including for imported compound durations
-// and older profiles that stored an integer instead of a duration.
-export function udpTimeoutSeconds(value?: string | number) {
-  const timeout = String(value ?? '').trim()
-  if (!timeout || /^0+(?:s|m|h|ms)?$/.test(timeout)) return String(DEFAULT_SECONDS)
-  return durationField(timeout, 's') || timeout
+export function udpTimeoutSeconds(value?: string) {
+  return durationField(value, 's') || String(DEFAULT_SECONDS)
 }
 
 export function udpTimeoutError(input: string) {

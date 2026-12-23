@@ -161,8 +161,10 @@ function identity(kind, value, counts) {
 
 /** @param {string} kind */
 function extension_keys(kind) {
-  const fields = [ 'builtin', 'hidden' ];
-  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set', 'service' ])
+  const fields = [];
+  if (kind in [ 'inbound', 'dns_rule', 'route_rule' ]) push(fields, 'builtin');
+  if (kind in [ 'inbound', 'outbound' ]) push(fields, 'hidden');
+  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set' ])
     push(fields, 'enabled');
   if (kind == 'outbound') push(fields, ...EXTRA);
   return fields;

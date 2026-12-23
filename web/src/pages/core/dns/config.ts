@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { isObject } from '@/lib/client-fields'
 import { first, singletonEdit, text } from '@/lib/config'
 import { applyEdits } from '@/api/config'
-import { dnsServers, domainResolverChoices } from '@/lib/dns-choices'
+import { domainResolverChoices } from '@/lib/dns-choices'
 import { durationField, validDurationAmount } from '@/lib/duration'
 import type { Profile } from '@/lib/profile'
 import type { ConfigValues } from '@/sing-box/config'
@@ -18,13 +18,10 @@ export function dnsFinalChoices(profile: Profile): Record<string, string> {
 
 export function dnsValues(profile: Profile) {
   const dns = first(profile, 'dns')?.value
-  // Older profiles may omit final. Show the actual target without silently
-  // choosing a different server or persisting it on unrelated edits.
-  const primary = dnsServers(profile)[0]?.value
   const optimistic = dns?.optimistic
   return {
-    final: dns?.final || (primary?.type === 'fakeip' ? '' : primary?.tag ?? ''),
-    strategy: dns?.strategy === 'as_is' ? '' : dns?.strategy ?? '',
+    final: dns?.final ?? '',
+    strategy: dns?.strategy ?? '',
     optimistic: !dns || (isObject(optimistic) ? !!optimistic.enabled : !!optimistic),
     optimistic_timeout: durationField(isObject(optimistic) ? text(optimistic.timeout) : '', 'h') || DEFAULT_OPTIMISTIC_HOURS,
     timeout: durationField(dns?.timeout, 's') || DEFAULT_TIMEOUT_SECONDS,

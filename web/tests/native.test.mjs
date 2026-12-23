@@ -377,16 +377,6 @@ test('clearing an API listener does not delete the service until explicitly conf
   assert.deepEqual(op, { kind: 'service', id: 'api', action: 'delete' })
 })
 
-test('a legacy disabled API can be reactivated by explicitly saving its listener', async () => {
-  const service = item('service', 'old', { type: 'api', listen: '::1', listen_port: 8888 }, { enabled: false })
-  const draft = api.serviceValues(service)
-  assert.equal(Object.hasOwn(draft, 'enabled'), false)
-  assert.equal(service.extra.enabled, false)
-  const [op] = await submitted(() => api.saveService(source(service), service, draft))
-  assert.deepEqual(op.value, {})
-  assert.deepEqual(op.extra, { enabled: true })
-})
-
 test('Mixed and TProxy still require listeners and supply their own defaults', () => {
   const blank = listenValues({})
   const data = { items: [], revision: 'test-revision' }
@@ -423,10 +413,10 @@ test('Clash API requires a valid host and TCP port, with no secret required', as
     await assert.rejects(experimental.saveExperimental(profile, { ...draft, controller }))
   }
   assert.equal(writes.length, before)
-  const [add, other] = await submitted(() => experimental.saveExperimental(profile, draft))
+  const [add, other] = await submitted(() => experimental.saveExperimental(profile, { ...draft, controller: '127.0.0.1:9091' }))
   assert.equal(other, undefined)
   assert.equal(add.action, 'add')
-  assert.deepEqual(add.value, { external_controller: '127.0.0.1:9090' })
+  assert.deepEqual(add.value, { external_controller: '127.0.0.1:9091' })
 })
 
 test('Clash UI download detour starts blank and clears only the saved outbound tag', async () => {
@@ -443,11 +433,7 @@ test('Clash UI download detour starts blank and clears only the saved outbound t
   assert.deepEqual(clear.unset, ['external_ui_download_detour'])
 })
 
-test('saving experimental settings repairs a missing controller and preserves custom addresses', async () => {
-  const legacy = source(item('clash_api', 'clash_api', { default_mode: 'Rule', secret: 'test' }))
-  const [repair] = await submitted(() => experimental.saveExperimental(legacy, experimental.experimentalValues(legacy)))
-  assert.deepEqual(repair.value, { external_controller: '127.0.0.1:9090' })
-  assert.deepEqual(repair.unset, [])
+test('saving experimental settings preserves custom controller addresses', async () => {
   const profile = source(item('clash_api', 'clash_api', { external_controller: '[::1]:8080', secret: 'test' }))
   const draft = experimental.experimentalValues(profile)
   assert.equal(draft.controller, '[::1]:8080')
@@ -609,10 +595,10 @@ test('route lists trust snapshot markers and preserve order independently of the
   const profile = source(a, b, custom)
   assert.deepEqual(rules.splitRouteRules(profile), { builtin: [a, b], custom: [custom] })
   assert.throws(() => rules.deleteRule(profile, a), /固定/)
-  const defaults = { rules: [item('route_rule', 'preset', { outbound: 'Direct' })] }
-  assert.match(rules.routeDefaultsProblem(profile, defaults), /Direct/)
-  const legacy = source(item('outbound', 'direct', { type: 'direct', tag: 'Direct' }))
-  const [op] = await submitted(() => rules.replaceRouteRules(legacy, defaults))
+  const defaults = { rules: [item('route_rule', 'preset', { outbound: 'DIRECT' })] }
+  assert.match(rules.routeDefaultsProblem(profile, defaults), /DIRECT/)
+  const ready = source(item('outbound', 'direct', { type: 'direct', tag: 'DIRECT' }))
+  const [op] = await submitted(() => rules.replaceRouteRules(ready, defaults))
   assert.deepEqual(op, { action: 'restore', kind: 'route_rule' })
 })
 
@@ -944,7 +930,7 @@ test('group membership uses tags and subscription settings never enter the kerne
 
 test('inbound sparse patches do not expand imported singletons or erase implicit defaults', async () => {
   const tun = item('inbound', 'tun', { type: 'tun', tag: 'tun-in', address: '172.19.0.1/30',
-    route_address_set: 'Geo', udp_timeout: 300, auto_route: true, strict_route: false })
+    route_address_set: 'Geo', udp_timeout: '5m', auto_route: true, strict_route: false })
   const mixed = item('inbound', 'mixed_1', { type: 'mixed', tag: 'm', listen_port: 1234, users: [{ username: 'a', password: ' example ' }] })
   const tproxy = item('inbound', 'tproxy_1', { type: 'tproxy', tag: 't', listen_port: 1235, network: ['tcp', 'udp'] })
   const data = { items: [tun, mixed, tproxy], revision: 'test-revision' }
@@ -996,8 +982,8 @@ test('TProxy owns udp_timeout in the listener and keeps the other UDP NAT option
 })
 
 test('TUN keeps its timeout in UDP NAT and Mixed accepts duration strings in its listener', async () => {
-  const tun = item('inbound', 'tun', { type: 'tun', address: ['172.19.0.1/30'], udp_timeout: 360 })
-  const mixed = item('inbound', 'mixed_test', { type: 'mixed', tag: 'm', listen_port: 7890, udp_timeout: 360 })
+  const tun = item('inbound', 'tun', { type: 'tun', address: ['172.19.0.1/30'], udp_timeout: '6m' })
+  const mixed = item('inbound', 'mixed_test', { type: 'mixed', tag: 'm', listen_port: 7890, udp_timeout: '6m' })
   const data = { items: [tun, mixed], revision: 'test-revision' }
   const t = device.inboundValues(data, tun)
   assert.equal(t.udpNat.udp_timeout, '360')
@@ -1005,7 +991,7 @@ test('TUN keeps its timeout in UDP NAT and Mixed accepts duration strings in its
   const [edit] = await submitted(() => device.saveInbound(data, tun, t))
   assert.deepEqual(edit.value, { udp_timeout: '45s' })
   const m = device.inboundValues(data, mixed)
-  assert.equal(m.listener.udp_timeout, '360s')
+  assert.equal(m.listener.udp_timeout, '6m')
   m.listener.udp_timeout = '8m'
   const [change] = await submitted(() => device.saveInbound(data, mixed, m))
   assert.deepEqual(change.value, { udp_timeout: '8m' })
@@ -1027,13 +1013,11 @@ test('protocol-specific fields are included when building a new node from a popu
   }
 })
 
-test('saving a legacy cache-only profile also adds the required controller', async () => {
+test('cache changes only write the cache entry', async () => {
   const profile = source(item('cache_file', 'cache_file', { enabled: true, path: '/tmp/cache.db' }))
-  const [controller, cache] = await submitted(() => experimental.saveExperimental(profile, { ...experimental.experimentalValues(profile), storeDns: true }))
-  assert.equal(controller.kind, 'clash_api')
-  assert.deepEqual(controller.value, { external_controller: '127.0.0.1:9090' })
-  assert.equal(cache.kind, 'cache_file')
-  assert.deepEqual(cache.value, { store_dns: true })
+  const ops = await submitted(() => experimental.saveExperimental(profile, { ...experimental.experimentalValues(profile), storeDns: true }))
+  assert.deepEqual(ops.map(op => op.kind), ['cache_file'])
+  assert.deepEqual(ops[0].value, { store_dns: true })
 })
 
 test('a DNS protocol switch uses only the new fields', async () => {
@@ -1267,8 +1251,8 @@ test('changing a custom local server checks nested DNS and routing conditions, n
   assert.equal(op.value.type, 'udp')
 })
 
-test('only FakeIP is built in, including when local still has the legacy marker', async () => {
-  const local = item('dns_server', 'first', { type: 'local', tag: 'local' }, { builtin: 'local' })
+test('only FakeIP is built in and local remains editable', async () => {
+  const local = item('dns_server', 'first', { type: 'local', tag: 'local' })
   const pool = item('dns_server', 'second', { type: 'fakeip', tag: 'Pool', inet4_range: '198.18.0.0/15' }, { builtin: 'fakeip' })
   const custom = item('dns_server', 'third', { type: 'local', tag: 'LAN' })
   const reused = item('dns_server', 'fourth', { type: 'udp', tag: 'fakeip', server: '192.0.2.1' })
@@ -1338,7 +1322,7 @@ test('DNS final lists concrete servers and timeouts display in hours and seconds
   const remote = item('dns_server', 'upstream', { type: 'quic', tag: 'alidns' })
   const off = item('dns_server', 'off', { type: 'udp', tag: 'Off' }, { enabled: false })
   const pool = item('dns_server', 'pool', { type: 'fakeip', tag: 'Fake IP' })
-  const profile = source(item('dns', 'dns', { optimistic: true }), off, remote, pool, local)
+  const profile = source(item('dns', 'dns', { final: 'alidns', optimistic: true }), off, remote, pool, local)
   const values = dns.dnsValues(profile)
   assert.equal(values.final, 'alidns')
   assert.deepEqual(dns.dnsFinalChoices(profile), { alidns: 'alidns', '系统 DNS': '系统 DNS' })
@@ -1373,7 +1357,7 @@ function writeTailscale(profile, id, section, value) {
 
 const wgPeer = {
   public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=',
-  allowed_ips: ['10.0.0.0/24', 'fd00::/64'],
+  tag: 'East',
 }
 const wgEndpoint = {
   type: 'wireguard', tag: 'Office', private_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=',
@@ -1412,8 +1396,9 @@ test('WireGuard checks keys, prefixes, ports and all three reserved bytes before
   const peer = { ...wireguard.peerValues(wgPeer), address: 'example.org', reserved: ['0', '128', '255'], port: '51820' }
   assert.deepEqual(wireguard.peerErrors(peer), {})
   assert.ok(wireguard.peerErrors(peer, [wgPeer]).public_key)
+  assert.ok(wireguard.peerErrors(peer, [wgPeer]).tag)
   for (const [key, input] of [['public_key', 'invalid'], ['pre_shared_key', 'bad'], ['port', '1.5'],
-    ['address', 'invalid host'], ['address', '1.2.3.999'], ['allowed_ips', []], ['allowed_ips', ['::/129']],
+    ['address', 'invalid host'], ['address', '1.2.3.999'],
     ['reserved', ['1', '', '3']], ['reserved', ['1', '256', '2']], ['persistent_keepalive_interval', '65536']])
     assert.ok(wireguard.peerErrors({ ...peer, [key]: input })[key], key)
   assert.deepEqual(wireguard.savePeer(null, peer).reserved, [0, 128, 255])
@@ -1421,7 +1406,7 @@ test('WireGuard checks keys, prefixes, ports and all three reserved bytes before
 
 test('peer edits preserve untouched JSON, unknown fields and base64 reserved values', async () => {
   const p = { ...wgPeer, port: 1234, reserved: 'AAH/', future: false, pre_shared_key: wgEndpoint.private_key }
-  const second = { ...wgPeer, public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=' }
+  const second = { ...wgPeer, tag: 'West', public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=' }
   const native = { ...wgEndpoint, peers: [p, second], system: false, udp_timeout: '5m30s', other: { feature: true } }
   const section = item('endpoint', 'home', native)
   const profile = source(section)
@@ -1643,13 +1628,14 @@ test('beta.4: connection rotation applies only to HTTP transports, Naive uses th
   assert.equal(nodes.nodeOptions(http).connection_rotation_interval, undefined)
   for (const type of ['tuic', 'hysteria2'])
     assert.equal(nodes.nodeOptions({ ...nodes.nodeValues(null, type), connection_rotation_interval: '1m' }).connection_rotation_interval, undefined)
-  const old = item('outbound', 'naive', { tag: 'N', type: 'naive', server: 'example.com', server_port: 443,
-    quic: true, quic_session_receive_window: 10000 })
-  const draft = nodes.nodeValues(old)
+  const naive = item('outbound', 'naive', { tag: 'N', type: 'naive', server: 'example.com', server_port: 443,
+    quic: true, connection_receive_window: 10000 })
+  const draft = nodes.nodeValues(naive)
   assert.equal(draft.connection_receive_window, '10000')
-  const [op] = await submitted(() => nodes.saveNode(source(old), old, false, draft))
-  assert.equal(op.value.connection_receive_window, 10000)
-  assert.deepEqual(op.unset, ['quic_session_receive_window'])
+  draft.connection_receive_window = '15000'
+  const [op] = await submitted(() => nodes.saveNode(source(naive), naive, false, draft))
+  assert.deepEqual(op.value, { connection_receive_window: 15000 })
+  assert.deepEqual(op.unset, [])
 })
 
 test('beta.4: route_only belongs to resolve and both new sniffer values are selectable', () => {

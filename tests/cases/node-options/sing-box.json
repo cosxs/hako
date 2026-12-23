@@ -54,11 +54,6 @@
       "tag": "Plain API",
       "listen": "::",
       "listen_port": 9092
-    },
-    {
-      "type": "api",
-      "tag": "Off",
-      "listen_port": 9093
     }
   ],
   "experimental": {

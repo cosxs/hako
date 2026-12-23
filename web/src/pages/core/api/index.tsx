@@ -103,9 +103,6 @@ function ApiForm({ draft, profile, section, values }: { draft: DraftEvents; prof
             {option('secret', 'secret')}
             {option('origins', 'access_control_allow_origin')}
             {option('privateNetwork', 'access_control_allow_private_network')}
-            {section?.extra.enabled === false && (
-              <p className="py-2.5 text-sm text-muted-foreground">此服务此前已停用。保存完整的监听地址和端口后将启用服务。</p>
-            )}
           </FieldSection>
           <FieldSection title="面板">
             {option('dashboard', 'enabled')}

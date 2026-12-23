@@ -17,7 +17,7 @@ case "$DISTRIB_RELEASE" in
 esac
 
 if [ ! -e /etc/hako/state.json ] && { [ -e /etc/config/hako ] || [ -e /etc/hako/sing-box.json ]; }; then
-  echo "Unmanaged Hako data found. Back up the old installation and use a clean configuration directory." >&2
+  echo "Hako configuration found without its state file. Installation stopped to protect existing data." >&2
   exit 1
 fi
 umask 077

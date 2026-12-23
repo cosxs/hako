@@ -51,7 +51,7 @@ export function experimentalValues(profile: Profile): ExperimentalValues {
   const clash = first(profile, 'clash_api')?.value
   const cache = first(profile, 'cache_file')?.value
   return {
-    controller: text(clash?.external_controller).trim() || DEFAULT_CONTROLLER,
+    controller: clash ? text(clash.external_controller).trim() : DEFAULT_CONTROLLER,
     secret: clash?.secret ?? '',
     uiPath: clash?.external_ui ?? '',
     uiUrl: clash?.external_ui_download_url ?? '',
@@ -96,8 +96,6 @@ export async function saveExperimental(profile: Profile, values: ExperimentalVal
   const error = controllerError(values.controller)
   if (error) throw new Error(error)
   const old = experimentalOptions(experimentalValues(profile))
-  // Compare against the stored address so a missing controller is repaired on save.
-  old.clash.external_controller = first(profile, 'clash_api')?.value.external_controller ?? ''
   const next = experimentalOptions(values)
   if (!values.cache) next.cache = { ...old.cache, enabled: false }
   const edits: Edit[] = []

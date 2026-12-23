@@ -219,7 +219,8 @@ export function snapshot(db, data, name, current) {
  */
 export function defaults(db, data, name, kind) {
   require_ok(kind in ['dns_rule', 'route_rule'], 'invalid_scope');
-  return map(template_rules(kind, read_items(db, name, document(data[profile_key(name)]))), item_view);
+  const current = kind == 'dns_rule' ? read_items(db, name, document(data[profile_key(name)])) : [];
+  return map(template_rules(kind, current), item_view);
 };
 
 // A shared inbound rename affects every document and the API listener.

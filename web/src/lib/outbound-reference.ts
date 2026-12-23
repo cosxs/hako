@@ -20,6 +20,5 @@ export function referenceKey(value: OutboundReference) {
 export function peerTags(endpoint: EndpointReference) {
   if (endpoint.peerTags) return endpoint.peerTags
   const peers = endpoint.value.peers ?? []
-  if (peers.some(peer => peer.allowed_ips != null)) return []
   return peers.flatMap(peer => peer.tag ? [peer.tag] : [])
 }

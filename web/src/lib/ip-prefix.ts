@@ -9,11 +9,10 @@ export const prefixList = (values: string[]) => values.map((value) => value.trim
 
 // Interface IPs must be unique. Routes are optional and the same IP can
 // appear with different prefix lengths.
-export function prefixErrors(values: string[], field: 'address' | 'route_address' | 'route_exclude_address' | 'allowed_ips' = 'address'): Record<number, string> {
+export function prefixErrors(values: string[], field: 'address' | 'route_address' | 'route_exclude_address' = 'address'): Record<number, string> {
   const errors: Record<number, string> = {}
   const seen = new Set<string>()
   if (field === 'address' && !prefixList(values).length) return { 0: '请至少填写一个 IPv4 或 IPv6 地址及前缀长度' }
-  if (field === 'allowed_ips' && !prefixList(values).length) return { 0: '请至少填写一个允许的 IP 地址段' }
   values.forEach((input, index) => {
     const value = input.trim()
     if (!value) return

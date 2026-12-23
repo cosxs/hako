@@ -57,7 +57,9 @@ generate() {
   localconf=$(mktemp -d "$TMP/stage.XXXXXX") || return 1
   cp -R "$1/." "$localconf/"
   mkdir -p "$localconf/.uci"
-  HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" "$ROOT/tests/render.uc" "$localconf" > "$2" || return 1
+  templates=
+  if [ "$1" = "$CASES/default" ]; then templates="$RESOURCES/template"; fi
+  HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" "$ROOT/tests/render.uc" "$localconf" "$templates" > "$2" || return 1
 
   # sing-box reads the local rule sets, which may not be installed
   rm -rf "$TMP/sing-box"

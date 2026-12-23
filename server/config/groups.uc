@@ -31,10 +31,6 @@ function subscription_node(prefix, tag) {
  */
 export function expand_groups(profileItems, items, options) {
   const disabled = map(filter(profileItems, (i) => i.kind in [ 'outbound', 'endpoint' ] && i.extra.enabled == '0'), (i) => i.value.tag);
-  /** @param {string|boolean|integer|null} value */
-  function bool(value) {
-    return value in [ '1', 'true', 'yes', 'on' ];
-  }
 
   /** @param {PolicyGroup} item */
   function tag(item) {
@@ -156,7 +152,7 @@ export function expand_groups(profileItems, items, options) {
   }
 
   function global_members() {
-    return filter(groups, (g) => !global_group(g) && !bool(g.extra.hidden));
+    return filter(groups, (g) => !global_group(g) && g.extra.hidden != '1');
   }
 
   /** @param {PolicyGroup} group */

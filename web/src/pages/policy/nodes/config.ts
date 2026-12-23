@@ -62,8 +62,6 @@ export function nodeValues(item: OutboundItem | null, type = item?.value.type ??
     else input = text(raw) || field.initial
     if (input != null) Object.assign(draft, nodePatch(draft, field, input))
   }
-  if (type === 'naive' && v?.quic && v.connection_receive_window == null && v.quic_session_receive_window != null)
-    draft.connection_receive_window = text(v.quic_session_receive_window)
   if (type === 'ssh') draft.private_key ??= ''
   if (item && type === 'snell' && !['4', '6'].includes(text(v?.version))) draft.version = ''
   if (type === 'vmess' && !VMESS_SECURITY.includes(text(draft.security))) draft.security = ''
@@ -139,10 +137,6 @@ export function saveNode(profile: Profile, item: OutboundItem | null, copy: bool
   const next = nodeOptions(draft, item?.value)
   if (!item) return applyEdits(profile, addItem('outbound', next))
   const old = nodeOptions(nodeValues(item), item.value)
-  if (item.value.type === 'naive' && item.value.quic_session_receive_window != null) {
-    old.quic_session_receive_window = item.value.quic_session_receive_window
-    if (item.value.connection_receive_window == null) delete old.connection_receive_window
-  }
   return applyEdits(profile, copy
     ? addItem('outbound', mergeDraft(item.value, old, next))
     : editItem(item, old, next))

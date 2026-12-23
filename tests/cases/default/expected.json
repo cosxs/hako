@@ -1,19 +1,15 @@
 {
-  "$schema": "https://sing-box.sagernet.org/schema.json",
-  "log": {
-    "level": "warn",
-    "timestamp": true
-  },
   "dns": {
+    "final": "系统 DNS",
     "optimistic": true,
     "servers": [
       {
         "type": "local",
-        "tag": "local"
+        "tag": "系统 DNS"
       },
       {
         "type": "fakeip",
-        "tag": "fakeip",
+        "tag": "Fake IP",
         "inet4_range": "198.18.0.0/15",
         "inet6_range": "2001:2::/48"
       }
@@ -32,7 +28,7 @@
           "A",
           "AAAA"
         ],
-        "server": "fakeip",
+        "server": "Fake IP",
         "rewrite_ttl": 30
       }
     ]
@@ -43,13 +39,90 @@
     "server_port": 123,
     "interval": "30m"
   },
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "DIRECT"
+    },
+    {
+      "type": "selector",
+      "tag": "Global",
+      "outbounds": [
+        "DIRECT"
+      ]
+    }
+  ],
+  "http_clients": [
+    {
+      "tag": "HTTP Client",
+      "version": 2
+    }
+  ],
+  "route": {
+    "final": "DIRECT",
+    "default_http_client": "HTTP Client",
+    "auto_detect_interface": true,
+    "default_domain_resolver": "系统 DNS",
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": [
+          "dns"
+        ],
+        "action": "hijack-dns"
+      },
+      {
+        "clash_mode": "Direct",
+        "outbound": "DIRECT"
+      },
+      {
+        "clash_mode": "Global",
+        "outbound": "Global"
+      },
+      {
+        "rule_set": [
+          "geosite-cn"
+        ],
+        "outbound": "DIRECT"
+      },
+      {
+        "rule_set": [
+          "geoip-cn"
+        ],
+        "outbound": "DIRECT"
+      }
+    ],
+    "rule_set": [
+      {
+        "tag": "geoip-cn",
+        "type": "remote",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+        "update_interval": "24h",
+        "initial_path": "/usr/share/hako/rule-set/geoip-cn.srs"
+      },
+      {
+        "tag": "geosite-cn",
+        "type": "remote",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+        "update_interval": "24h",
+        "initial_path": "/usr/share/hako/rule-set/geosite-cn.srs"
+      }
+    ]
+  },
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
   "inbounds": [
     {
       "type": "tun",
       "tag": "tun-in",
       "interface_name": "hako-tun",
       "address": [
-        "172.19.0.1/30"
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
       ],
       "auto_route": true,
       "auto_redirect": true,
@@ -77,94 +150,6 @@
       "listen_port": 1053
     }
   ],
-  "outbounds": [
-    {
-      "type": "direct",
-      "tag": "Direct"
-    },
-    {
-      "type": "selector",
-      "tag": "Proxy",
-      "outbounds": [
-        "Direct"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "Final",
-      "outbounds": [
-        "Proxy",
-        "Direct"
-      ]
-    },
-    {
-      "type": "selector",
-      "tag": "Global",
-      "outbounds": [
-        "Direct",
-        "Proxy",
-        "Final"
-      ]
-    }
-  ],
-  "http_clients": [
-    {
-      "tag": "HTTP Client",
-      "version": 2
-    }
-  ],
-  "route": {
-    "final": "Final",
-    "default_domain_resolver": "local",
-    "auto_detect_interface": true,
-    "rules": [
-      {
-        "action": "sniff"
-      },
-      {
-        "protocol": [
-          "dns"
-        ],
-        "action": "hijack-dns"
-      },
-      {
-        "clash_mode": "Direct",
-        "outbound": "Direct"
-      },
-      {
-        "clash_mode": "Global",
-        "outbound": "Global"
-      },
-      {
-        "rule_set": [
-          "geosite-cn"
-        ],
-        "outbound": "Direct"
-      },
-      {
-        "rule_set": [
-          "geoip-cn"
-        ],
-        "outbound": "Direct"
-      }
-    ],
-    "rule_set": [
-      {
-        "tag": "geoip-cn",
-        "type": "remote",
-        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
-        "update_interval": "24h",
-        "initial_path": "/usr/share/hako/rule-set/geoip-cn.srs"
-      },
-      {
-        "tag": "geosite-cn",
-        "type": "remote",
-        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
-        "update_interval": "24h",
-        "initial_path": "/usr/share/hako/rule-set/geosite-cn.srs"
-      }
-    ]
-  },
   "experimental": {
     "clash_api": {
       "external_controller": "127.0.0.1:9090",

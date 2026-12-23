@@ -31,14 +31,11 @@ export function listenerValues(device: Device, section: Inbound | null, type: Li
     listenPort = String(port)
   }
   const timeoutFormat: TimeoutFormat = type === 'tproxy' ? 'seconds' : 'duration'
-  let timeout = String(options?.udp_timeout ?? '')
-  if (type === 'tproxy') timeout = udpTimeoutSeconds(timeout)
-  if (type === 'mixed' && /^\d+$/.test(timeout)) timeout += 's'
   const listener = listenValues({
     ...options,
     listen: options?.listen || '::',
     listen_port: listenPort,
-    udp_timeout: timeout,
+    udp_timeout: type === 'tproxy' ? udpTimeoutSeconds(options?.udp_timeout) : options?.udp_timeout,
   })
   return {
     type,

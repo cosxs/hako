@@ -44,7 +44,6 @@ export type WireGuardPeer = NativeObject & {
   tag?: string
   public_key: string
   pre_shared_key?: string
-  allowed_ips?: Listable<string>
   persistent_keepalive_interval?: number
   reserved?: string | number[]
 }

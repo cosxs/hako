@@ -135,13 +135,6 @@ function item_view(item) {
  */
 function template_rules(kind, current) {
   const doc = load_document(TEMPLATES + '/default.json');
-  // Resolve by protected ID, never by a case-insensitive tag comparison.
-  if (kind == 'route_rule') {
-    const direct = filter(current, (item) => item.kind == 'outbound' && item.id == 'direct' && item.value.type == 'direct')[0];
-    if (direct?.value.tag && direct.value.tag != 'DIRECT')
-      for (let rule in doc.route.rules)
-        if (rule.outbound == 'DIRECT') rule.outbound = direct.value.tag;
-  }
   const rules = filter(template_items(doc, false), (item) => item.kind == kind);
   if (kind == 'dns_rule') {
     const pools = filter(current, (s) => is_fakeip_server(s) && s.extra.enabled != '0' && s.value.tag);
@@ -184,7 +177,8 @@ function patch_native(kind, value, patch, unset) {
   if (type(patch) != 'object' || type(unset) != 'array') die('配置修改格式错误');
   for (let key in [ ...keys(patch), ...unset ]) {
     if (type(key) != 'string' || !match(key, /^[a-z][a-z0-9_]*$/) ||
-        key in extension_keys(kind) || (kind == 'outbound' && key in [ 'members', 'subscription' ]) ||
+        key in [ 'builtin', 'hidden' ] || key in extension_keys(kind) ||
+        (kind == 'outbound' && key in [ 'members', 'subscription' ]) ||
         (key == 'enabled' && !(kind in [ 'ntp', 'cache_file' ])) ||
         (kind == 'dns' && key in [ 'rules', 'servers' ]) ||
         (kind == 'route' && key in [ 'rules', 'rule_set' ]))
@@ -392,18 +386,6 @@ function check_clash_controller(address) {
 /** @param {{address: array, private_key: string, listen_port: integer, peers: array}} v */
 function check_wireguard(v) {
   /**
-   * @param {array} values
-   * @param {string} field
-   */
-  function prefixes(values, field) {
-    if (!length(values)) die(field + ' 至少需要一个地址段');
-    for (let value in array(values)) {
-      const parts = type(value) == 'string' ? match(value, /^(.+)\/([0-9]+)$/) : null;
-      const ip = parts ? iptoarr(parts[1]) : null;
-      if (!ip || +parts[2] > length(ip) * 8) die(field + ' 请填写有效的 IPv4 或 IPv6 地址及前缀长度');
-    }
-  }
-  /**
    * @param {string} value
    * @param {string} field
    */
@@ -418,19 +400,21 @@ function check_wireguard(v) {
   function port(value, field) {
     if (value != null && (type(value) != 'int' || value < 0 || value > 65535)) die(field + ' 范围为 0–65535');
   }
-  prefixes(v.address, 'address');
+  if (!length(v.address)) die('address 至少需要一个地址段');
+  for (let value in array(v.address)) {
+    const parts = type(value) == 'string' ? match(value, /^(.+)\/([0-9]+)$/) : null;
+    const ip = parts ? iptoarr(parts[1]) : null;
+    if (!ip || +parts[2] > length(ip) * 8) die('address 请填写有效的 IPv4 或 IPv6 地址及前缀长度');
+  }
   key(v.private_key, 'private_key');
   port(v.listen_port, 'listen_port');
   if (type(v.peers) != 'array' || !length(v.peers)) die('请至少添加一个对等方');
-  const legacy = length(filter(v.peers, peer => peer?.allowed_ips != null));
   const tags = {};
   for (let peer in v.peers) {
     if (type(peer) != 'object') die('对等方格式错误');
     key(peer.public_key, 'public_key');
     if (peer.pre_shared_key) key(peer.pre_shared_key, 'pre_shared_key');
-    if (legacy) prefixes(peer.allowed_ips, 'allowed_ips');
     if ('tag' in peer) {
-      if (legacy) die('对等方 tag 不能与 allowed_ips 混用');
       if (!valid_tag(peer.tag) || peer.tag in tags) die('对等方标签无效或重复');
       tags[peer.tag] = true;
     }

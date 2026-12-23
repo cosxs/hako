@@ -65,11 +65,12 @@ edit([
   { kind: 'ntp', id: 'ntp', action: 'set', value: { enabled: false, server_port: 125, tcp_fast_open: true } },
   { kind: 'cache_file', id: 'cache_file', action: 'set', value: { buffer_size: 2097152 } },
   { kind: 'service', id: 'api', action: 'add', value: { type: 'api', listen: '127.0.0.1', listen_port: 9091,
-      dashboard: { enabled: true, http_client: 'HTTP Client', extra_test_key: false } }, extra: { enabled: false } },
+      dashboard: { enabled: true, http_client: 'HTTP Client', extra_test_key: false } } },
 ]);
 if (site.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
-    site.experimental.cache_file.buffer_size !== 2097152 || items('service')[0].extra.enabled !== false ||
+    site.experimental.cache_file.buffer_size !== 2097152 || !items('service')[0].extra.enabled ||
     ('enabled' in site.services[0])) die('native primitive types or metadata');
+rejected({ action: 'set', kind: 'service', id: 'api', extra: { enabled: false } });
 rejected({ action: 'set', kind: 'route', id: 'route', value: { rules: [] } });
 rejected({ action: 'set', kind: 'dns', id: 'dns', value: { servers: [] } });
 rejected({ action: 'set', kind: 'ntp', id: 'ntp', values: { enabled: '1' } });
@@ -224,12 +225,12 @@ change_settings(db, { latency: { url: '' } });
 // An endpoint can be a source and a destination. DNS preferred_by still
 // names a DNS server, even when the two tags happen to be identical.
 const wg = { kind: 'endpoint', id: 'wg' };
-const peer = { public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=', allowed_ips: [ '10.22.0.0/16' ] };
+const peer = { public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=' };
 const tunnel = { type: 'wireguard', tag: 'lan', address: '10.22.0.1/32',
   private_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=', peers: [ peer ], domain_resolver: 'lan' };
 for (let patch in [ { type: 'unknown' }, { tag: 'tun-in' }, { address: [] }, { address: [ '::1/129' ] },
   { private_key: 'invalid' }, { peers: [] }, { peers: [ { ...peer, reserved: [ 1, 2, 256 ] } ] },
-  { peers: [ { ...peer, allowed_ips: [] } ] }, { enabled: true } ])
+  { peers: [ { ...peer, tag: '' } ] }, { enabled: true } ])
   rejected({ ...wg, action: 'add', value: { ...tunnel, ...patch }, extra: { enabled: false } });
 edit([ { ...wg, action: 'add', value: tunnel, extra: { enabled: false } } ]);
 if (items('endpoint')[0].extra.enabled || ('enabled' in doc.endpoints[0])) die('endpoint switch scope');
@@ -259,7 +260,7 @@ print('ok   native snapshots, settings, metadata, nested rules, restore, tags an
 const peerA = { tag: 'east', public_key: peer.public_key };
 const peerB = { tag: 'west', public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=' };
 const endpointEdit = { ...wg, action: 'set' };
-for (let peers in [[peer, peerB], [{ ...peer, tag: 'east' }], [peerA, { ...peerB, tag:'east' }]])
+for (let peers in [[peerA, { ...peerB, tag:'east' }], [{ ...peer, tag:'  ' }]])
   rejected({ ...endpointEdit, value:{ peers } });
 const selected = { tag: 'office', peer: 'west' };
 edit([

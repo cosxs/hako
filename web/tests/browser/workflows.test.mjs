@@ -340,12 +340,11 @@ test('selector allows two exit nodes of one endpoint with an object default', as
   assert.deepEqual(group.default, group.outbounds[1])
 })
 
-test('WireGuard peers default to tags without the deprecated allowed_ips field', async t => {
+test('WireGuard peer tags appear in the table before saving the endpoint', async t => {
   const { page, calls } = await visit(t, 'endpoints', { rpc: saveOK })
   await page.getByRole('button', { name: '添加端点' }).click()
   await page.getByRole('tab', { name: '对等方' }).click()
   await page.getByRole('button', { name: '添加对等方' }).click()
-  assert.equal(await page.locator('#peer-allowed_ips').count(), 0)
   await page.locator('#peer-tag').fill('East')
   await page.locator('#peer-public_key').fill('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI=')
   await page.getByRole('button', { name: '添加', exact: true }).click()
