@@ -2,23 +2,24 @@
 import * as fs from 'fs';
 import { inspect } from './runtime.uc';
 import { tailscale } from './tailscale.uc';
-import { base } from './core.uc';
-import { switch_lock } from '../jobs/apply.uc';
+import { base, switch_lock } from './core.uc';
 
 export function maintenance(kind, request, job) {
   const method = request.method, args = request.args;
   if (kind == 'rotate')
     return { ok: system('. /usr/share/hako/common.sh; rotate_logs') == 0 };
   if (kind == 'install') {
-    const lock = switch_lock();
     const path = job + '/package.apk';
+    const log = base + '/install-' + request.task_id + '.log';
     if (request.source == 'upload') {
       const upload = base + '/uploads/' + request.id + '.apk';
       if (!match(request.id ?? '', /^[0-9a-f]{32}$/) || !fs.rename(upload, path) ||
           fs.lstat(path)?.type != 'file') return { ok: false };
-    }
-    const cmd = request.source == 'upload' ? 'upload ' + path : 'github';
-    const rc = system('/usr/share/hako/core-install.sh ' + cmd + ' >' + base + '/install.log 2>&1', 540000);
+    } else if (system('/usr/share/hako/core-install.sh fetch ' + path + ' >' + log + ' 2>&1', 480000))
+      return { ok: false };
+    // Stop and network cleanup remain possible throughout the download.
+    const lock = switch_lock();
+    const rc = system('/usr/share/hako/core-install.sh install ' + path + ' >>' + log + ' 2>&1', 90000);
     lock.close();
     return { ok: !rc };
   }

@@ -1,7 +1,7 @@
 'use strict';
 import * as fs from 'fs';
 import { cursor } from 'uci';
-import { render } from 'hako.render';
+import { render } from 'hako.config.render';
 
 const root = ARGV[0];
 const db = cursor(root, root + '/.uci');

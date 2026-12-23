@@ -69,7 +69,7 @@ function save(scope, data) {
 }
 const row=load('inbound').items[0];
 const patch={}, unset=[];
-for(let k in ['address','include_interface','exclude_interface','exclude_mac_address','include_mac_address']) {
+for(let k in ['interface_name','address','include_interface','exclude_interface','exclude_mac_address','include_mac_address']) {
   if(k in saved.value) patch[k]=saved.value[k];
   else if(k in row.value) push(unset,k);
 }
@@ -90,6 +90,13 @@ nslookup -type=AAAA v6.hako.test ::1 | grep -q 'Address: 2001:2:'
 ip netns exec "$lan" ucode "$here/network-peer.uc" 192.168.72.1
 echo 'ok TCP/UDP DNS for LAN, external server and local machine'
 restore=1
+tun '"unset":["interface_name"]'
+actual=$(get "$(status)" network.tun)
+[ -n "$actual" ] && ip link show dev "$actual" >/dev/null
+dns automatic 192.168.72.1 | grep -q 'Address: 198.18.'
+tun '"value":{"interface_name":"hako-tun"}'
+echo 'ok detected kernel TUN name and restored explicit interface'
+initial_pid=$(get "$(status)" core_pid)
 settings '{"proxy":"1","dns":"0"}'
 nft list table inet hako | grep -q 'th dport 53 counter .*meta mark set'
 dns client2 192.168.72.1 | grep -q 'Address: 198.18.'

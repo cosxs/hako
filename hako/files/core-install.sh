@@ -1,14 +1,13 @@
 #!/bin/sh
 # Install the sing-box core from the release tested with Hako or an uploaded apk.
 #   core-install.sh latest          print the recommended release for this device as JSON
-#   core-install.sh github          download and install the recommended release
-#   core-install.sh upload <file>   install an uploaded apk
+#   core-install.sh fetch <file>    download and verify the recommended release
+#   core-install.sh install <file>   install an uploaded apk
 
 . /usr/share/hako/common.sh
 . /etc/openwrt_release
 
 REPO="SagerNet/sing-box"
-DOWNLOAD="$RUN_DIR/core-download.apk"
 
 fail() {
   echo "Error: $*"
@@ -71,21 +70,20 @@ latest)
   printf '{"version":"%s","arch":"%s","size":%s,"free_space":%s}\n' \
     "$CORE_MIN_VERSION" "$DISTRIB_ARCH" "$SIZE" "$(free_space)"
   ;;
-github)
+fetch)
+  DOWNLOAD="$2"
   resolve_release
   echo "Downloading sing-box $CORE_MIN_VERSION for $DISTRIB_ARCH"
-  trap 'rm -f "$DOWNLOAD"' EXIT
   uclient-fetch -q -O "$DOWNLOAD" "$URL" || fail "download failed"
   printf '%s  %s\n' "${DIGEST#sha256:}" "$DOWNLOAD" | sha256sum -c -s - || fail "SHA256 verification failed"
-  install_apk "$DOWNLOAD"
   ;;
-upload)
+install)
   [ -f "$2" ] || fail "uploaded file not found"
   trap 'rm -f "$2"' EXIT
   install_apk "$2"
   ;;
 *)
-  echo "usage: $0 latest|github|upload <file>" >&2
+  echo "usage: $0 latest|fetch <file>|install <file>" >&2
   exit 1
   ;;
 esac

@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=hako
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=7
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_MAINTAINER:=cosxs
@@ -14,7 +14,7 @@ define Package/hako
   CATEGORY:=Network
   TITLE:=A minimal sing-box client for OpenWrt
   URL:=https://github.com/cosxs/hako
-  DEPENDS:=+firewall4 +ip-full +kmod-tun +kmod-nft-socket +kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch +ucode +ucode-mod-fs +ucode-mod-uci +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop
+  DEPENDS:=+firewall4 +ip-full +kmod-tun +kmod-nft-socket +kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch +ucode +ucode-mod-fs +ucode-mod-digest +ucode-mod-uclient +ucode-mod-uci +ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop
   PKGARCH:=all
 endef
 

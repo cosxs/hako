@@ -3,9 +3,8 @@
 'use strict';
 import { readfile, writefile, popen } from 'fs';
 import { cursor } from 'uci';
-import { valid_name } from '../profile.uc';
 import { instance, checked_plan, owns_listener } from './core.uc';
-import { has_api_listener, load_document, profile_file, read_items } from '../native.uc';
+import { valid_name, has_api_listener, load_document, profile_file, read_items } from '../config/native.uc';
 
 function api_url(api) {
   const bytes = iptoarr(api.listen);

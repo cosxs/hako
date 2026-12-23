@@ -1,10 +1,11 @@
 'use strict';
+import { update_references } from '../config/references.uc';
 
 import * as fs from 'fs';
 import { read_items, save_extras, save_device_items, seed, set_profile, match_endpoints,
-  state_path, tailscale_directory, GROUPS, without_tag } from '../native.uc';
-import { change_profile, change_inbounds, change_settings, update_references, check_dns_servers,
-  check_clash_controller } from '../editor.uc';
+  state_path, tailscale_directory, GROUPS, without_tag } from '../config/native.uc';
+import { change_profile, change_inbounds, change_settings, check_dns_servers,
+  check_clash_controller } from '../config/editor.uc';
 import { profile_key, cache_key, require_ok } from './transaction.uc';
 import { profiles, document, cached, rewrite_listeners, validate } from '../config/model.uc';
 import { validate_ntp } from '../config/ntp.uc';
@@ -165,7 +166,7 @@ export function modify(db, data, request, app, current) {
   const name = request.profile || active, key = profile_key(name), section = 'profile_' + name;
   require_ok(data[key] && db.get('hako', section), 'not_found');
   const remote = db.get('hako', section, 'type') == 'remote';
-  let runtime = false, downloads = [];
+  let runtime = false, downloads = [], row, edited;
   if (method == 'profile_delete') remove(db, data, name);
   else if (method == 'profile_rename') db.set('hako', section, 'title', check_title(db, name, request.title));
   else if (method == 'profile_use') {
@@ -217,14 +218,19 @@ export function modify(db, data, request, app, current) {
         const updated = format(doc), device = format(site);
         if (updated != before) data[key] = updated;
         if (device != beforeSite) data.device = device;
-        downloads = reconcile_sources(db, data, name, result.previous, result.source);
+        if (result.row) {
+          if (length(request.ops) == 1) row = result.row;
+          // The native documents have already been serialized. Validate the
+          // exact same rows, including detour and resolver references.
+          edited = { profile: doc, device: site, rows: result.source, local: result.local };
+        } else downloads = reconcile_sources(db, data, name, result.previous, result.source);
         runtime = updated != before || device != beforeSite ||
           length(filter(ops, op => op.extra != null || op.action != 'set')) > 0;
       }
     }
     if (data.device != null && (scope in ['inbound','device'] || data.device !== originalDevice)) {
-      for (let other in profiles(db)) validate(db, data, other, false);
-    } else validate(db, data, name, false);
+      for (let other in profiles(db)) validate(db, data, other, false, other == name ? edited : null);
+    } else validate(db, data, name, false, edited);
   } else die('invalid_request');
-  return { name, runtime, downloads };
+  return { name, runtime, downloads, row };
 }

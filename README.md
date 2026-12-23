@@ -6,7 +6,7 @@
 
 ## 环境要求
 
-- OpenWrt 25.12
+- OpenWrt 25.12。后端依赖 `ucode-mod-uclient` 和 `ucode-mod-digest`，安装包已声明，离线安装时需一并准备。
 - sing-box ≥ 1.15.0-beta.3。进入 LuCI「服务 → Hako」后，在「设置」中安装 GitHub 推荐版本，或上传官方 OpenWrt APK。推荐版本和 CI 使用 [common.sh](hako/files/common.sh) 中的 `CORE_MIN_VERSION`，当前为 1.15.0-beta.3。
 
 ## 默认分流
@@ -118,7 +118,7 @@ make package/luci-app-hako/compile
 | [hako/files](hako/files/) | OpenWrt 服务、内核安装、订阅、配置与防火墙 |
 | [tests](tests/) | 原生 JSON、事务、应用、订阅和防火墙回归测试 |
 
-配置读写集中在 [store](hako/files/ucode/store/)，[manager](hako/files/ucode/manager/) 维护队列、快照和后台任务。[jobs/apply.uc](hako/files/ucode/jobs/apply.uc) 使用同一份 [render.uc](hako/files/ucode/render.uc) 输出做检查和切换。[system](hako/files/ucode/system/) 封装内核、网络、日志、安装和运行状态。详见[后端设计](docs/openwrt-backend.md)。
+[config](hako/files/ucode/config/) 处理表单、引用、策略组和运行配置。配置读写集中在 [store](hako/files/ucode/store/)，[manager](hako/files/ucode/manager/) 维护队列、快照和后台任务。[system/apply.uc](hako/files/ucode/system/apply.uc) 使用同一份 [render.uc](hako/files/ucode/config/render.uc) 输出做检查和切换。[system](hako/files/ucode/system/) 封装内核、网络、日志、安装和运行状态。详见[后端设计](docs/openwrt-backend.md)。
 
 ## 测试
 
@@ -130,6 +130,8 @@ make package/luci-app-hako/compile
 | `sh tests/router-firewall.sh` | 用临时配置和 nft 检查 TUN、DNS、接口、MAC 与用户范围 |
 
 **以下两项会修改运行配置，只在使用默认配置的专用 OpenWrt 虚拟机上分别执行。** `ucode tests/router-apply.uc --disposable` 验证合并、端口冲突、失败回退、重试与停机。使用独立的 192.168.72.0/24 测试 LAN、网关 192.168.72.1、已启用双栈 TUN 和 kmod-veth 时，运行 `sh tests/router-network.sh --disposable` 验证 DNS、网络事件、自愈和规则清理。
+
+专用测试机还可运行 `ucode tests/router-control.uc --disposable`。该测试在默认配置运行时注入配置损坏，验证失败回退显示、停机和恢复。代理关闭且使用初始模板时，`ucode tests/router-save.uc --disposable` 交替写入日志保留天数和 NTP 间隔，分别记录保存与紧随其后的读取耗时。
 
 同一测试环境中，`ucode tests/router-load.uc --disposable` 临时关闭代理并在配置副本中测量 100、500、1,000 个节点的读取延迟。`sh tests/router-soak.sh --disposable` 默认运行 24 小时，反复检查提交、缓存、DNS、应用回退和管理器重启。两项测试都需要专用虚拟机，不要并发执行。
 

@@ -2,7 +2,14 @@
 // documents. Only UI state, identities and provider settings belong in UCI.
 'use strict';
 import { readfile, realpath } from 'fs';
-import { valid_name, subscription_enabled } from './profile.uc';
+
+export function valid_name(name) {
+  return type(name) == 'string' && match(name, /^[a-z0-9_]{1,32}$/);
+}
+
+function subscription_enabled(section) {
+  return !!section?.policy_path && section.subscription_enabled == '1';
+}
 
 const ROOT = getenv('HAKO_ROOT') || '/etc/hako';
 const TEMPLATES = getenv('HAKO_TEMPLATE_DIR') || '/usr/share/hako/template';
@@ -140,7 +147,7 @@ function extensions(uci, owner) {
   return result;
 }
 
-function read_items(uci, owner, doc) {
+function read_items(uci, owner, doc, runtime) {
   const items = [], counts = {}, records = uci ? extensions(uci, owner) : {};
   // An edited rule may still own its former content-derived ID when the
   // original rule is added a second time. Never give two rows that same ID.
@@ -150,6 +157,12 @@ function read_items(uci, owner, doc) {
   function add(kind, value) {
     if (value == null) return;
     if (type(value) != 'object') die(`${kind} 必须是对象`);
+    // Reference checks use tags from the rendered plan. Runtime-only
+    // rows never need content fingerprints or UCI identity lookups.
+    if (runtime) {
+      push(items, { kind, value, extra: {} });
+      return;
+    }
     const key = identity(kind, value, counts);
     const ext = records[key];
     const extra = {};
@@ -187,12 +200,14 @@ function read_items(uci, owner, doc) {
 
 // Store only non-native properties. An item's id survives tag edits, so
 // subscriber cache names and bindings never depend on a display name.
+function require_delete(uci, prior) {
+  if (!uci.delete('hako', prior['.name'])) die('无法删除扩展记录');
+}
+
 function save_extras(uci, owner, items) {
-  const remove = [];
-  uci.foreach('hako', 'extension', (s) => {
-    if (s.owner == owner) push(remove, s['.name']);
-  });
-  for (let id in remove) uci.delete('hako', id);
+  const existing = extensions(uci, owner);
+  // Delete and recreate only changed bindings. A normal field edit leaves
+  // all UCI sections and their ordering untouched.
   const counts = {};
   for (let item in items) {
     const key = identity(item.kind, item.value, counts);
@@ -205,11 +220,21 @@ function save_extras(uci, owner, items) {
       extra[k] = v;
     }
     if (!length(keys(extra)) && item.id == key) continue;
+    const prior = existing[key];
+    const binding = { owner, key, id: item.id, ...extra };
+    if (prior) {
+      delete existing[key];
+      const fields = filter(keys(prior), name => substr(name, 0, 1) != '.');
+      if (length(fields) == length(keys(binding)) &&
+          !length(filter(fields, name => sprintf('%J', prior[name]) !== sprintf('%J', binding[name])))) continue;
+      require_delete(uci, prior);
+    }
     const id = uci.add('hako', 'extension');
     if (!id) die('无法创建扩展记录');
-    for (let k, v in { owner, key, id: item.id, ...extra })
+    for (let k, v in binding)
       if (!uci.set('hako', id, k, v)) die(`无法保存扩展 ${k}`);
   }
+  for (let key, prior in existing) require_delete(uci, prior);
 }
 
 function without_tag(v) {

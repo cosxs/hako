@@ -1,46 +1,17 @@
-// Shared renderer. Callers supply disposable documents and a source snapshot.
+// Expand configured members and downloaded nodes without touching the store.
 'use strict';
-import { subscription_prefix, subscription_node } from './profile.uc';
-import { dns_listener, router_users, bypass_ids, tun_mac_filter, tun_route } from './config.uc';
-import { array, GROUPS, read_items, assemble, has_api_listener, state_path } from './native.uc';
+import { array, GROUPS } from './native.uc';
 
-export function render(uci, profile, config, device, options) {
-  const deviceItems = read_items(uci, '@device', device);
-  const profileItems = read_items(uci, profile, config);
+function subscription_prefix(section) {
+  return trim(section?.external_policy_name_prefix ?? '');
+}
+
+function subscription_node(prefix, tag) {
+  return length(prefix) ? prefix + ' · ' + tag : tag;
+}
+
+export function expand_groups(profileItems, items, options) {
   const disabled = map(filter(profileItems, (i) => i.kind in [ 'outbound', 'endpoint' ] && i.extra.enabled == '0'), (i) => i.value.tag);
-  const items = filter(profileItems, (i) => i.extra.enabled != '0');
-  assemble(config, items, false);
-  assemble(device, filter(deviceItems, (i) => i.extra.enabled != '0'), true);
-
-  if (device.log) config.log = device.log;
-  config.inbounds = device.inbounds ?? [];
-  config.experimental = { ...(config.experimental ?? {}) };
-  for (let name in [ 'clash_api', 'cache_file' ]) {
-    if (device.experimental?.[name]) config.experimental[name] = device.experimental[name];
-    else delete config.experimental[name];
-  }
-  const services = filter(config.services ?? [], (s) => s.type != 'api');
-  for (let service in device.services ?? [])
-    if (has_api_listener(service)) push(services, service);
-  if (length(services) || config.services != null) config.services = services;
-
-  const users = bypass_ids(uci.get('hako', 'router', 'bypass_user'), router_users());
-  for (let inbound in config.inbounds) {
-    if (inbound.type != 'tun') continue;
-    if (length(inbound.include_interface) && length(inbound.exclude_interface))
-      die('include_interface 和 exclude_interface 不能同时使用');
-    const mac = tun_mac_filter(inbound);
-    if (mac) inbound[mac.key] = mac.addresses;
-    if (inbound.auto_route && length(users))
-      inbound.exclude_uid = uniq([ ...array(inbound.exclude_uid), ...users ]);
-  }
-
-  // The gateway and loopback DNS redirects need a local destination. Only
-  // materialize it in the running TUN configuration, never in a user's file.
-  const tun = tun_route(config);
-  if (tun && tun.dns_mode != 'disabled' && !dns_listener(config))
-    push(config.inbounds, { type: 'direct', tag: 'dns-in', listen: '::', listen_port: 1053 });
-
   function bool(value) {
     return value in [ '1', 'true', 'yes', 'on' ];
   }
@@ -130,43 +101,6 @@ export function render(uci, profile, config, device, options) {
     }
   }
 
-  // Check the final subscription overlay, including the staged download.
-  // A paused local endpoint still owns its label and identity directory.
-  function check_endpoints() {
-    const inbound = { 'dns-in': true }, targets = {}, directories = {}, dns = {};
-    for (let item in deviceItems)
-      if (item.kind == 'inbound' && item.value.tag) inbound[item.value.tag] = true;
-
-    function register(v, enabled) {
-      if (v.tag && exists(inbound, v.tag)) group_issue('端点标签已被入站使用：' + v.tag);
-      if (v.type == 'tailscale') {
-        const dir = state_path(v.state_directory);
-        if (exists(directories, dir)) group_issue('Tailscale 端点必须使用独立的 state_directory');
-        directories[dir] = true;
-      }
-      if (enabled && v.tag) targets[v.tag] = v.type;
-    }
-    for (let item in profileItems)
-      if (item.kind == 'endpoint') register(item.value, item.extra.enabled != '0');
-    for (let entry in subNodes)
-      if (entry.endpoint) register(entry.node, true);
-
-    function check_rule(rule) {
-      for (let tag in array(rule.preferred_by))
-        if (!exists(targets, tag)) group_issue('路由规则 preferred_by 引用的端点 ' + tag + ' 不存在或已停用');
-      for (let child in rule.rules ?? []) check_rule(child);
-    }
-    for (let rule in config.route?.rules ?? []) check_rule(rule);
-    for (let server in config.dns?.servers ?? []) {
-      if (server.type != 'tailscale') continue;
-      const tag = server.endpoint;
-      if (!tag || targets[tag] != 'tailscale') group_issue('DNS 服务器 ' + server.tag + ' 需要一个已启用的 Tailscale 端点');
-      else if (exists(dns, tag)) group_issue('Tailscale 端点 ' + tag + ' 只能绑定一个 DNS 服务器');
-      else dns[tag] = true;
-    }
-  }
-  check_endpoints();
-
   // A paused source can be the group's only member source. Keep the group in
   // the editable profile but omit it from the runtime if no members remain.
   function paused(group) {
@@ -184,7 +118,7 @@ export function render(uci, profile, config, device, options) {
   }
 
   function resolve(ref) {
-    return find(groups, ref) || find(proxies, ref) || external[ref] || length(filter(config.endpoints ?? [], (v) => v.tag == ref)) ? ref : null;
+    return find(groups, ref) || find(proxies, ref) || external[ref] || length(filter(items, (v) => v.kind == 'endpoint' && v.value.tag == ref)) ? ref : null;
   }
 
   function global_group(group) {
@@ -347,24 +281,5 @@ export function render(uci, profile, config, device, options) {
     report = { members: expanded, nodes, issues };
   }
 
-  // a node of a subscription resolves its server with the DNS servers of the
-  // profile: one of the subscription's own is dropped, so the default resolver
-  // of the route does it
-  const dnsServerTags = map(config.dns?.servers ?? [], (server) => server.tag);
-  for (let n in subNodes) {
-    const resolver = n.node.domain_resolver;
-    const server = (type(resolver) == 'object') ? resolver.server : resolver;
-    if (server != null && !(server in dnsServerTags))
-      delete n.node.domain_resolver;
-  }
-  let at = length(outbounds);
-  while (at > 1 && outbounds[at - 1].type in GROUPS) at--;
-  for (let n in subNodes) {
-    if (n.endpoint) {
-      config.endpoints ??= [];
-      push(config.endpoints, n.node);
-    } else splice(outbounds, at++, 0, n.node);
-  }
-  if (length(outbounds) || config.outbounds != null) config.outbounds = outbounds;
-  return { config, report, issues };
+  return { subNodes, outbounds, report, issues };
 }

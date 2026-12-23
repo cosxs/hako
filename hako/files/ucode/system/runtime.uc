@@ -3,8 +3,9 @@ import { readfile, access, popen, stat, open } from 'fs';
 import { connect } from 'ubus';
 import * as socket from 'socket';
 import { cursor } from 'uci';
-import { clash_api, clash_request } from '../clash.uc';
-import { dns_inbound, tun_route, tun_route_params } from '../config.uc';
+import { router_users, router_groups, router_services } from './accounts.uc';
+import { clash_api, clash_request } from './clash.uc';
+import { dns_inbound, tun_route, tun_route_params } from './tun.uc';
 import { instance, checked_plan, owns_listener } from './core.uc';
 
 const CORE = '/usr/bin/sing-box';
@@ -282,7 +283,7 @@ function request_delay(api, name, group) {
 function status(req) {
   const pid = instance_pid();
   const uci = cursor();
-  const profile = uci.get('hako', 'main', 'profile') ?? '';
+  const profile = req.args.running_profile || uci.get('hako', 'main', 'profile') || '';
   const config = pid ? running_config() : null;
   return {
     profile, profile_title: uci.get('hako', 'profile_' + profile, 'title') || profile,
@@ -496,7 +497,20 @@ function core_latest(req) {
   }
 }
 
-const methods = { status, overview, latency, external_ip, events, log_read, outbounds, select, delay, core_latest };
+function wireguard_keypair() {
+  const p = popen('/usr/bin/sing-box generate wg-keypair 2>/dev/null', 'r');
+  const out = p?.read('all') ?? '';
+  const secret = match(out, /PrivateKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
+  const pub = match(out, /PublicKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
+  p?.close();
+  if (!secret || !pub) return { error: 'core_missing' };
+  return { private_key: secret, public_key: pub };
+}
+
+const methods = {
+  upstream_dns: () => ({ addresses: upstream_dns() }),
+  router_options: () => ({ users: router_users(), groups: router_groups(), services: sort(keys(router_services())) }),
+  wireguard_keypair, status, overview, latency, external_ip, events, log_read, outbounds, select, delay, core_latest };
 
 export function inspect(method, args) {
   if (!exists(methods, method)) return { error: 'invalid_request' };

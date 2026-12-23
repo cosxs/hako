@@ -2,7 +2,6 @@
 
 import * as loop from 'uloop';
 import * as fs from 'fs';
-import { run } from './tasks.uc';
 import { discard, uuid } from '../system/core.uc';
 
 function millis() {
@@ -10,14 +9,14 @@ function millis() {
   return t[0] * 1000 + int(t[1] / 1000000);
 }
 
-export function application(ctx, store) {
+export function application(ctx, store, dispatch) {
   const stats = { prepared: 0, discarded: 0, switches: 0, unchanged: 0, recoveries: 0 };
   let desired, enabled = false, phase = 'recovering', live = {}, failure;
-  let job, prepared, timer, first, due, closed, interrupted, reconcile = true;
+  let job, prepared, timer, first, due, queued = false, closed, interrupted, reconcile = true;
   let restarts = [], force = false;
   function log(message) {
-    if (!ctx.live) return;
-    const t = localtime(), file = fs.open('/var/log/hako/app.log', 'a', 0600);
+    if (!ctx.log) return;
+    const t = localtime(), file = fs.open(ctx.log, 'a', 0600);
     if (!file) return;
     file.write(sprintf('%04d-%02d-%02d %02d:%02d:%02d %s\n', t.year, t.mon, t.mday, t.hour, t.min, t.sec, message));
     file.close();
@@ -40,6 +39,9 @@ export function application(ctx, store) {
 
   function schedule(immediate) {
     const now = millis();
+    // Configuration generations do not change for reload/restart. Remember
+    // the request even while a network check or switch owns the worker.
+    queued = true;
     first ??= now;
     due = immediate ? now : min(now + 500, first + 2000);
     if (!job) {
@@ -54,6 +56,7 @@ export function application(ctx, store) {
     desired = generation;
     enabled = on;
     failure = null;
+    if (!enabled) force = false;
     // Private test buses never control the installed procd service.
     if (!ctx.live) { phase = 'stopped'; return; }
     // A save while already stopped only advances the stored generation.
@@ -69,7 +72,7 @@ export function application(ctx, store) {
   function finish(kind, target, result) {
     job = null;
     if (closed) return;
-    const newer = target.generation != desired;
+    const newer = target.generation != desired || queued;
     if (kind == 'network') {
       lastRefresh = time();
       netError = result.network_error ?? result.error;
@@ -90,6 +93,7 @@ export function application(ctx, store) {
     }
     if (result.stopped || result.failure?.rollback == 'failed') { net = null; netError = null; }
     if ((kind == 'prepare' && newer) || (result.stale && kind in ['prepare', 'activate'])) {
+      if (target.force && enabled) force = true;
       discard(target.id);
       stats.discarded++;
     } else if (result.prepared && result.digest && kind == 'prepare') {
@@ -150,15 +154,16 @@ export function application(ctx, store) {
   function execute(kind, target) {
     target.kind = kind;
     job = target;
-    target.cancel = run(ctx, kind, { id: target.id, generation: target.generation, digest: target.digest, profile: target.profile, router: target.router, force: target.force, interrupted },
+    target.cancel = dispatch(ctx, kind, { id: target.id, generation: target.generation, digest: target.digest, profile: target.profile, router: target.router, force: target.force, interrupted },
       (reply) => finish(kind, target, reply));
   }
 
   function advance() {
     if (closed || job || !ctx.live) return;
     const config = store();
-    if (config.installing) { timer.set(500); return; }
-    if (config.saving || config.queued) { timer.set(20); return; }
+    if (enabled && config.installing) { timer.set(300); return; }
+    if (enabled && (config.saving || config.queued)) { timer.set(20); return; }
+    queued = false;
     if (enabled && (config.error || config.desired_generation !== desired)) {
       failure = { generation: desired, stage: 'prepare', code: 'input_changed' };
       phase = 'failed';
@@ -209,7 +214,7 @@ export function application(ctx, store) {
   });
   timer = loop.timer(-1, advance);
   const watch = loop.interval(1000, function() {
-    if (!enabled || job || !live.pid) return;
+    if (!enabled || job || !live.pid || store().installing) return;
     if (fs.readlink('/proc/' + live.pid + '/exe') == '/usr/bin/sing-box') return;
     live = {};
     const now = millis();
@@ -227,9 +232,19 @@ export function application(ctx, store) {
 
   return {
     status, observe, refresh,
+    stop() {
+      if (!ctx.live || enabled) return;
+      failure = null;
+      schedule(true);
+    },
     reload(restart) {
       if (!enabled || !ctx.live) return;
-      force = !!restart;
+      force = force || !!restart;
+      if (prepared) {
+        discard(prepared.id);
+        prepared = null;
+        stats.discarded++;
+      }
       failure = null;
       schedule(true);
     },

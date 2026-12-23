@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import { connect } from 'ubus';
-import { clash_api, clash_request } from '../clash.uc';
+import { clash_api, clash_request } from './clash.uc';
 import { private_dir, require_ok } from '../store/transaction.uc';
 
 const name = 'hako-core';
@@ -11,6 +11,12 @@ const prefix = ['/usr/share/hako/run.sh', 'run', '-c'];
 export const base = '/var/run/hako';
 const runs = base + '/run/';
 let bus;
+
+export function switch_lock() {
+  const lock = fs.open(base + '/switch.lock', 'a', 0600);
+  require_ok(lock && lock.lock('x'));
+  return lock;
+}
 
 export function uuid() {
   return trim(fs.readfile('/proc/sys/kernel/random/uuid'));

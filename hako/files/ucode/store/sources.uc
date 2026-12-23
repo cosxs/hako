@@ -1,7 +1,8 @@
 'use strict';
 
 import * as fs from 'fs';
-import { ROOT, read_items } from '../native.uc';
+import { download } from '../system/download.uc';
+import { read_items } from '../config/native.uc';
 import { cached, profiles, document, validate } from '../config/model.uc';
 import { create } from './catalog.uc';
 import { profile_key, cache_key, require_ok } from './transaction.uc';
@@ -40,66 +41,52 @@ function find_source(db, data, req) {
   return source;
 }
 
-// Invoked by a download worker AFTER the store lock has been released.
-// Never pass caller-provided shell fragments, paths, or executable names.
+// Never hold the commit lock over HTTP or sing-box check. A downloaded
+// document stays private until its source and validation are both current.
+function spool(job, task) {
+  return fs.dirname(job) + '/source-' + task;
+}
+
+function same_source(db, data, req) {
+  const source = find_source(db, data, req);
+  for (let k in ['epoch', 'url', 'agent'])
+    require_ok(source[k] === req.source[k], 'source_changed');
+  return source;
+}
+
 export function fetch_source(db, data, req, job) {
   const src = find_source(db, data, req);
   require_ok(type(src.url) == 'string' && length(src.url) <= 4096 &&
     match(src.url, /^https?:\/\/[^[:space:]]+$/i) && !match(src.agent ?? '', /[\r\n]/), 'invalid_source');
   const file = job + '/download';
-  const rc = system(['/bin/sh', '-c',
-    'ulimit -f 2048; exec /bin/uclient-fetch --no-proxy -q -T 20 -O "$1" --user-agent "$2" "$3" >/dev/null 2>&1',
-    'fetch', file, src.agent || 'Hako-next', src.url], 23000);
-  require_ok(!rc && fs.stat(file)?.size > 0 && fs.stat(file).size <= 1048576, 'download_failed');
-  const raw = fs.readfile(file);
-  const doc = document(raw);
+  download(src.url, src.agent, file);
+  const doc = document(fs.readfile(file));
   if (src.id) require_ok(length(doc.outbounds) || length(doc.endpoints), 'empty_subscription');
-  // Validate downloaded replacements that would not pass through the
-  // active application pipeline. Never hold the writer lock during check.
-  if (ROOT == '/etc/hako' && (req.method == 'remote' ||
-      db.get('hako', 'main', 'profile') != req.profile || db.get('hako', 'main', 'enabled') != '1')) {
-    let name = req.profile;
-    if (req.method == 'remote') name = create(db, data, { ...req, content: raw }, '');
-    else if (!src.id) data[profile_key(name)] = raw;
-    else {
-      const key = cache_key(name, src.id);
-      const record = document(data[key]);
-      record.pending = { doc };
-      data[key] = sprintf('%J', record);
-    }
-    const plan = validate(db, data, name, true).config;
-    const path = job + '/check.json';
-    const bytes = sprintf('%J', plan);
-    require_ok(fs.writefile(path, bytes) === length(bytes));
-    require_ok(system(['/usr/bin/sing-box',
-      'check', '-c', path, '-D', job, '--disable-color'], 4500) == 0, 'check_failed');
-  }
-  // Keep the body in a private spool until the writer claims it.
-  const token = fs.dirname(job) + '/source-' + req.task;
-  require_ok(fs.rename(file, token));
-  return { source: src };
+  require_ok(fs.rename(file, spool(job, req.task)));
+  return { source: { url: src.url, epoch: src.epoch, agent: src.agent } };
 }
 
-export function publish_source(db, data, req, app, job) {
-  const file = fs.dirname(job) + '/source-' + req.task;
-  const text = fs.readfile(file);
-  fs.unlink(file);
+function live_target(db, req) {
+  return req.method != 'remote' && req.profile === db.get('hako','main','profile') &&
+    db.get('hako','main','enabled') == '1';
+}
+
+export function publish_source(db, data, req, app, job, current, checking) {
+  const source = same_source(db, data, req);
+  const live = live_target(db, req);
+  if (!live && !checking && req.checked !== current.commit_id) return { recheck: true };
+  const text = fs.readfile(spool(job, req.task));
   require_ok(text, 'download_failed');
-  const source = find_source(db, data, req);
-  for (let k in ['epoch', 'url', 'agent'])
-    require_ok(source[k] === req.source[k], 'source_changed');
   if (req.method == 'remote') {
     require_ok(match(req.interval ?? '', /^[0-9]+h$/), 'invalid_source');
-    const name = create(db, data, { ...req, content: text }, app);
-    return { name, runtime: false };
+    return { name: create(db, data, { ...req, content: text }, app), runtime: false };
   }
-  const active = req.profile == db.get('hako', 'main', 'profile');
   const now = time();
-  let changed = false, pending = false;
+  let changed, pending;
   if (!source.id) {
     const key = profile_key(req.profile);
     changed = data[key] !== text;
-    pending = changed && active && db.get('hako', 'main', 'enabled') == '1';
+    pending = changed && live;
     if (pending) {
       data[cache_key(req.profile, '_remote')] = sprintf('%J', { pending: { task: req.task, text, time: now } });
     } else {
@@ -112,14 +99,26 @@ export function publish_source(db, data, req, app, job) {
     const doc = document(text);
     const payload = { outbounds: doc.outbounds ?? [], endpoints: doc.endpoints ?? [] };
     changed = sprintf('%J', record.active?.doc) != sprintf('%J', payload);
-    pending = changed && active && db.get('hako', 'main', 'enabled') == '1';
+    pending = changed && live;
     const content = { time: now, doc: payload, task: req.task };
     if (pending) record.pending = content;
     else record.active = content;
     data[key] = sprintf('%J', record);
   }
-  validate(db, data, req.profile, true);
-  return { name: req.profile, runtime: active && changed, pending, updated: changed, preserve: !!source.id || pending || !changed };
+  if (!checking) validate(db, data, req.profile, true);
+  return { name: req.profile, runtime: pending, pending, updated: changed, preserve: !!source.id || pending || !changed };
+}
+
+// The inactive path is checked against a fresh snapshot after download.
+// A device edit, stop or profile switch invalidates this proof.
+export function check_source(db, data, req, job, app, current) {
+  const result = publish_source(db, data, req, app, job, current, true);
+  const plan = validate(db, data, result.name, true).config;
+  const path = job + '/check.json';
+  const bytes = sprintf('%J', plan);
+  require_ok(fs.writefile(path, bytes) === length(bytes));
+  require_ok(system(['/usr/bin/sing-box', 'check', '-c', path, '-D', job, '--disable-color'], 5000) == 0, 'check_failed');
+  return { checked: current.commit_id };
 }
 
 // Finalize only the matching candidate. Failed startup never overwrites the

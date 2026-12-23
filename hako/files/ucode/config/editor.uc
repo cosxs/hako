@@ -1,6 +1,7 @@
 // Native editor. Every edit identifies an item in a versioned snapshot.
 // The store verifies an editor revision under its single commit lock.
 'use strict';
+import { update_references } from './references.uc';
 import { read_items, save_extras, assemble, array, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
   template_items, load_document, TEMPLATES, has_api_listener, tailscale_directory } from './native.uc';
 
@@ -292,122 +293,6 @@ function change_inbounds(uci, name, site, data, revision) {
   return changed;
 }
 
-// Resolve each namespace independently, against the final result of the batch.
-// Only known references are rewritten. Transport headers and user maps are data.
-function update_references(previous, source, local, visit) {
-  const changes = { inbound: {}, outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
-  const current = {};
-  for (let item in [ ...source, ...local ])
-    if (changes[item.kind]) current[item.kind + '/' + item.id] = item.value.tag;
-  let changed = false;
-  for (let item in previous) {
-    const tag = item.value.tag;
-    if (!tag || !changes[item.kind]) continue;
-    const next = current[item.kind + '/' + item.id];
-    if (next === tag) continue;
-    changes[item.kind][tag] = next ?? null;
-    // Endpoints share the outbound namespace, but ordinary outbounds never
-    // rename an identically tagged inbound.
-    if (item.kind == 'endpoint') changes.outbound[tag] = next ?? null;
-    changed = true;
-  }
-  if (!changed && !visit) return;
-
-  let owner, field;
-  function ref(kind, value) {
-    if (visit && type(value) == 'string' && length(value)) visit(owner, field, kind, value);
-    const table = changes[kind];
-    if (type(value) != 'string' || !exists(table, value)) return value;
-    if (!table[value]) die(`仍有配置引用 ${value}，请先修改引用`);
-    return table[value];
-  }
-  function rewrite(obj, key, kind) {
-    field = key;
-    const v = obj?.[key];
-    if (type(v) == 'string') obj[key] = ref(kind, v);
-    else if (type(v) == 'array') obj[key] = map(v, (s) => ref(kind, s));
-  }
-  function resolver(obj, key) {
-    if (type(obj[key]) == 'object') rewrite(obj[key], 'server', 'dns_server');
-    else rewrite(obj, key, 'dns_server');
-  }
-  function rule_refs(rule, dns) {
-    rewrite(rule, 'rule_set', 'rule_set');
-    rewrite(rule, 'outbound', 'outbound');
-    if (dns || rule.action == 'resolve') rewrite(rule, 'server', 'dns_server');
-    for (let tag in array(rule.inbound))
-      if (exists(changes.endpoint, tag) && length(filter(local, (i) => i.kind == 'inbound' && i.value.tag === tag)))
-        die('入站与端点共用标签 ' + tag + '，请先消除规则引用歧义');
-    // A rule can name an inbound or an endpoint. Apply exactly one rename.
-    function from(tag) {
-      if (visit) visit(owner, 'inbound', 'origin', tag);
-      const kind = exists(changes.inbound, tag) ? 'inbound' : 'endpoint';
-      return exists(changes[kind], tag) ? ref(kind, tag) : tag;
-    }
-    if (type(rule.inbound) == 'array') rule.inbound = map(rule.inbound, from);
-    else if (type(rule.inbound) == 'string') rule.inbound = from(rule.inbound);
-    rewrite(rule, 'preferred_by', dns ? 'dns_server' : 'endpoint');
-    for (let key in [ 'dns_server_address', 'dns_search_domain' ]) {
-      if (type(rule[key]) != 'object' || (!visit && !length(keys(changes.dns_server)))) continue;
-      field = key;
-      const renamed = {};
-      for (let tag, value in rule[key]) {
-        const name = ref('dns_server', tag);
-        if (exists(renamed, name)) die('DNS 映射键重名');
-        renamed[name] = value;
-      }
-      rule[key] = renamed;
-    }
-    for (let child in rule.rules ?? []) rule_refs(child, dns);
-  }
-  function dial(obj, listener) {
-    if (type(obj) == 'array') {
-      for (let v in obj) dial(v);
-    } else if (type(obj) == 'object') {
-      rewrite(obj, 'detour', listener ? 'inbound' : 'outbound');
-      resolver(obj, 'domain_resolver');
-      rewrite(obj, 'http_client', 'http_client');
-      for (let key, v in obj)
-        if (!(key in [ 'headers', 'extra_headers', 'users', 'rule_set' ]) && type(v) in [ 'object', 'array' ]) dial(v);
-    }
-  }
-  function removed(tag) {
-    return exists(changes.outbound, tag) && changes.outbound[tag] == null;
-  }
-  function members(obj, key) {
-    if (obj[key] == null) return;
-    const tags = array(obj[key]);
-    if (visit) for (let name in tags) visit(owner, key, key == 'include_other_group' ? 'group' : 'outbound', name);
-    if (!length(filter(tags, (tag) => exists(changes.outbound, tag)))) return;
-    obj[key] = map(filter(tags, (s) => !removed(s)), (s) => ref('outbound', s));
-  }
-  for (let item in [ ...source, ...local ]) {
-    owner = item;
-    const v = item.value, k = item.kind;
-    if (k == 'dns') rewrite(v, 'final', 'dns_server');
-    else if (k == 'route') {
-      rewrite(v, 'final', 'outbound');
-      resolver(v, 'default_domain_resolver');
-      rewrite(v, 'default_http_client', 'http_client');
-    } else if (k in RULES) rule_refs(v, k == 'dns_rule');
-    else if (k == 'clash_api') rewrite(v, 'external_ui_download_detour', 'outbound');
-    else if (k == 'rule_set') rewrite(v, 'http_client', 'http_client');
-    else if (k == 'outbound' && v.type in GROUPS) {
-      if (v.default && removed(v.default)) delete v.default;
-      rewrite(v, 'default', 'outbound');
-      members(v, 'outbounds');
-      members(item.extra.members, 'include_other_group');
-    } else {
-      if (k == 'dns_server' && v.type == 'tailscale') rewrite(v, 'endpoint', 'endpoint');
-      if (k == 'inbound') {
-        rewrite(v, 'route_address_set', 'rule_set');
-        rewrite(v, 'route_exclude_address_set', 'rule_set');
-      }
-      dial(v, k in [ 'inbound', 'service' ]);
-    }
-  }
-}
-
 // Both device JSON and visual edits must keep Hako's control endpoint usable.
 function check_clash_controller(address) {
   if (type(address) != 'string' || !length(trim(address)))
@@ -587,21 +472,26 @@ function change_profile(uci, name, doc, site, data, revision) {
       splice(items, pos, 0, next);
     } else push(items, next);
   }
+  const scalar = length(data.ops) == 1 && data.ops[0].action == 'set' &&
+    data.ops[0].kind in SINGLE && !data.ops[0].extra && data.ops[0].id == data.ops[0].kind;
   const source = filter(items, (item) => item.kind in PROFILE);
   const local = filter(items, (item) => !(item.kind in PROFILE));
   if (profileChanged) {
     if (length(filter(data.ops, (op) => op.kind == 'dns_server')))
       check_dns_servers(previous, source);
-    update_references(previous, source, local);
+    if (!scalar) update_references(previous, source, local);
     assemble(doc, source, false);
-    save_extras(uci, name, source);
+    if (!scalar) save_extras(uci, name, source);
   }
   if (deviceChanged || sprintf('%J', site) != originalSite) {
     deviceChanged = true;
     assemble(site, local, true);
-    save_extras(uci, '@device', local);
+    if (!scalar) save_extras(uci, '@device', local);
   }
-  return { profileChanged, deviceChanged, previous, source };
+  // A single set on an existing singleton cannot change the row order,
+  // bindings or group membership. Child lists are edited separately.
+  const row = scalar ? item_view(filter(items, item => item.kind == data.ops[0].kind)[0]) : null;
+  return { profileChanged, deviceChanged, previous, source, local, row };
 }
 
-export { update_references, check_dns_servers, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { check_dns_servers, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

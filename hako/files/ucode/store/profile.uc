@@ -3,12 +3,13 @@
 import * as fs from 'fs';
 import { instance, checked_plan } from '../system/core.uc';
 import { cursor } from 'uci';
-import { ROOT, seed, read_items, set_profile } from '../native.uc';
-import { router_users, router_groups, router_services } from '../config.uc';
-import { commit, contents, hashes, lock_store, recover, require_ok, state, profile_key } from './transaction.uc';
+import { ROOT, seed, read_items, set_profile } from '../config/native.uc';
+import { sha256 } from 'digest';
+import { settings as editor_settings } from '../config/editor.uc';
+import { commit, contents, hashes, read_settings, lock_store, recover, require_ok, state, profile_key } from './transaction.uc';
 import { compile, defaults, document, profiles, references, snapshot } from '../config/model.uc';
 import { list_profiles, modify } from './catalog.uc';
-import { sources, fetch_source, publish_source, settle_source } from './sources.uc';
+import { sources, fetch_source, check_source, publish_source, settle_source } from './sources.uc';
 
 const initial = "config hako 'main'\n\toption enabled '0'\n\toption profile 'default'\n";
 // The shared native editor uses a UCI package named hako. Its cursor, delta
@@ -35,24 +36,6 @@ function result(current, data) {
 function query(db, data, current, req, name) {
   const method = req.method;
   if (method == 'profile_list') return result(current, list_profiles(db, data));
-  if (method == 'upstream_dns') {
-    const addresses = [];
-    for (let line in split(fs.readfile('/tmp/resolv.conf.d/resolv.conf.auto') ?? '', '\n')) {
-      const ip = match(line, /^[[:space:]]*nameserver[[:space:]]+([^[:space:]#;]+)/)?.[1];
-      if (ip && iptoarr(split(ip, '%')[0])) push(addresses, ip);
-    }
-    return { addresses: uniq(addresses) };
-  }
-  if (method == 'router_options')
-    return { users: router_users(), groups: router_groups(), services: sort(keys(router_services())) };
-  if (method == 'wireguard_keypair') {
-    const p = fs.popen('/usr/bin/sing-box generate wg-keypair 2>/dev/null', 'r');
-    const out = p?.read('all') ?? '';
-    const secret = match(out, /PrivateKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
-    const pub = match(out, /PublicKey: ([A-Za-z0-9+\/]{43}=)/)?.[1];
-    require_ok(secret && pub, 'core_missing');
-    return { private_key: secret, public_key: pub };
-  }
   const key = profile_key(name);
   require_ok(data[key], 'not_found');
   if (method == 'config_runtime') {
@@ -92,12 +75,29 @@ function execute(kind, root, app, job, req) {
   const lock = lock_store(root);
   recover();
   let current = state();
-  const digest = current ? hashes() : null;
+  // Stop is a control operation, independent of the health of the documents.
+  // Do not acknowledge unvalidated external changes to any other file.
+  if (kind == 'control' && req.action == 'stop' && current) {
+    if (req.desired_generation && req.desired_generation !== current.desired_generation)
+      return result(current, { error: 'revision_conflict' });
+    const raw = read_settings();
+    const db = settings(job, raw);
+    const changed = current.enabled || db.get('hako', 'main', 'enabled') != '0';
+    if (changed) {
+      require_ok(db.set('hako', 'main', 'enabled', '0'));
+      const text = serialize(db, job);
+      current = commit(current, { settings: raw }, { settings: text }, current.desired_generation + 1,
+        { ...current.hashes, settings: sha256(text) }, false);
+    }
+    return result(current, { saved: true, enabled: false, changed: changed ? ['main/enabled'] : [] });
+  }
+  const existing = kind == 'audit' && current ? null : contents();
+  const digest = current ? hashes(existing) : null;
   const external = current && sprintf('%J', current.hashes) != sprintf('%J', digest);
   if (kind == 'audit' && current && !external && current.revision === req.revision)
     return result(current, { unchanged: true });
 
-  const data = contents();
+  const data = existing ?? contents();
   if (!current) {
     for (let key, bytes in data) require_ok(bytes == null, 'unmanaged_data');
     data.profile = fs.readfile(app + '/template/default.json');
@@ -123,15 +123,18 @@ function execute(kind, root, app, job, req) {
     current = commit(null, data, { ...data, settings: raw }, 1, null, enabled);
     data.settings = raw;
   } else if (external) {
+    // Only a snapshot rebuild or audit may accept external edits.
+    if (!(kind in ['snapshot','audit'])) return result(current, { error: 'revision_conflict' });
     document(data[profile_key(active)]);
     document(data.device);
     current = commit(current, data, {}, current.desired_generation + 1, digest, enabled);
   }
   require_ok(db.get('hako', 'profile_' + active), 'settings_invalid');
 
-  if (kind in ['snapshot','audit','query','fetch','due']) {
+  if (kind in ['snapshot','audit','query','fetch','verify','due']) {
     lock.close();
     if (kind == 'query') return query(db, data, current, req, name);
+    if (kind == 'verify') return check_source(db, data, req, job, app, current);
     if (kind == 'fetch') return fetch_source(db, data, req, job);
     if (kind == 'due') {
       const due = [];
@@ -160,8 +163,9 @@ function execute(kind, root, app, job, req) {
     return result(current, { enabled, error: 'revision_conflict' });
 
   const next = { ...data };
-  const edit = kind == 'publish' ? publish_source(db, next, req, app, job) :
+  const edit = kind == 'publish' ? publish_source(db, next, req, app, job, current) :
     kind == 'settle' ? settle_source(db, next, req) : modify(db, next, req, app, current);
+  if (edit.recheck) return edit;
   if (length(keys(db.changes('hako') ?? {}))) next.settings = serialize(db, job);
   const changes = {};
   // Replace native files before UCI. The durable marker is always last.
@@ -173,9 +177,10 @@ function execute(kind, root, app, job, req) {
   const changed = keys(changes);
   if (length(changed))
     current = commit(current, data, changes, current.desired_generation + (edit.runtime ? 1 : 0), null, enabled, edit.preserve);
-  const title = db.get('hako', 'profile_' + active, 'title');
-  const ntp = next[profile_key(active)] ? document(next[profile_key(active)]).ntp : null;
-  return result(current, { enabled, saved: true, changed, title, ntp, ...edit });
+  const reply = result(current, { enabled, saved: true, changed, ...edit });
+  if (kind == 'save' && req.scope == 'settings')
+    reply.settings = editor_settings(db);
+  return reply;
 }
 
 export function run_store(kind, root, app, job, request) {

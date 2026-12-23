@@ -7,6 +7,9 @@ start_service() {
 	umask 077
 	mkdir -p /var/run/hako/uploads /var/log/hako || return 1
 	chmod 700 /var/run/hako /var/log/hako
+	# Compile once per service start in tmpfs. Never ship host bytecode.
+	ucode -s -c -o /var/run/hako/worker.new /usr/share/hako/worker.uc || return 1
+	mv /var/run/hako/worker.new /var/run/hako/worker.ucb || return 1
 	rm -f /var/run/hako/stopping
 	procd_open_instance manager
 	procd_set_param command /usr/bin/ucode /usr/share/hako/manager.uc

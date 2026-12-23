@@ -1,6 +1,7 @@
 'use strict';
 
 import * as fs from 'fs';
+import { sha256_file, sha256 } from 'digest';
 
 // All documents except the system UCI package live under the profile root. Never derive a path from an RPC,
 // a profile title, or a journal entry.
@@ -89,6 +90,8 @@ function read(path) {
   return raw;
 }
 
+export function read_settings() { return read(fixed.settings); }
+
 export function state() {
   const raw = read(marker);
   if (raw == null) return null;
@@ -107,21 +110,16 @@ export function contents() {
   return data;
 }
 
-// Use a fixed command and one invocation for the whole set. A replacement
-// written outside Hako invalidates the editor even if mtime and size match.
-export function hashes() {
-  scan();
-  // Every path consists only of fixed components and validated ASCII IDs.
-  const paths = map(keys(files), (key) => files[key]);
-  const p = fs.popen('/usr/bin/sha256sum ' + join(' ', paths), 'r');
-  require_ok(p);
+// Hash the same bytes the editor sees, including same-size external edits.
+// During an audit or a generation check no document needs to enter memory.
+export function hashes(data) {
+  if (!data) scan();
   const out = {};
   for (let key, path in files) {
-    const row = p.read('line');
-    require_ok(row && substr(row, 64) == '  ' + path + '\n');
-    out[key] = substr(row, 0, 64);
+    const digest = data ? sha256(data[key]) : sha256_file(path);
+    require_ok(type(digest) == 'string' && length(digest) == 64);
+    out[key] = digest;
   }
-  require_ok(p.close() == 0);
   return out;
 }
 
@@ -131,10 +129,10 @@ function write(path, bytes) {
   require_ok(file && file.write(bytes) === length(bytes) && file.flush() && file.close());
 }
 
-export function replace(path, value) {
+export function replace(path, value, pending) {
   const tmp = path + '.next';
   write(tmp, sprintf('%J\n', value));
-  sync([tmp]);
+  sync([tmp, ...(pending ?? [])]);
   require_ok(fs.rename(tmp, path));
   sync([fs.dirname(path)]);
 }
@@ -212,18 +210,19 @@ export function commit(previous, before, changes, generation, external, enabled,
     push(staged, path + '.next');
   }
   if (length(staged)) {
-    sync([...staged, 'transaction', 'profiles', 'subscriptions', fs.dirname(fixed.settings), '.']);
-    replace(journal, { revision, changed, previous: previous || { revision: '' } });
+    // Flush staged data together with each temporary marker, before its
+    // rename. The journal and the commit marker keep separate barriers.
+    replace(journal, { revision, changed, previous: previous || { revision: '' } },
+      [...staged, 'transaction', 'profiles', 'subscriptions', fs.dirname(fixed.settings), '.']);
     for (let key in changed) {
       const path = files[key];
       if (changes[key] == null) require_ok(fs.unlink(path));
       else require_ok(fs.rename(path + '.next', path));
     }
-    sync(['profiles', 'subscriptions', fs.dirname(fixed.settings), '.']);
   }
   const next = { commit_id: revision, revision: preserve ? previous.revision : revision, desired_generation: generation, hashes: external || hashes(),
     enabled: enabled ?? previous?.enabled ?? false };
-  replace(marker, next);
+  replace(marker, next, length(staged) ? uniq(map(changed, key => fs.dirname(resolve(key)))) : []);
   if (length(staged)) clean();
   return next;
 }

@@ -95,8 +95,29 @@ export function configuration(ctx, apply) {
         retries = 0;
         builds++;
       }
+      if (ctx.tasks.startup.state == 'running')
+        ctx.tasks.finish(ctx.tasks.startup, error);
       deliver();
     });
+  }
+
+  // Apply only projections from a confirmed commit on the current view.
+  // Batch edits, reorders and metadata changes always rebuild the snapshot.
+  function rebase(input, reply) {
+    if (!view || input.revision !== view.revision || length(reply.changed) != 1) return false;
+    if (input.scope == 'settings' && reply.changed[0] == 'settings' && reply.settings) {
+      view.settings = reply.settings;
+    } else if (input.scope == 'profile' && view.name === reply.name &&
+               type(reply.row?.value) == 'object' && reply.changed[0] != 'settings') {
+      const row = reply.row;
+      const i = index(map(view.items, item => item.kind == row.kind ? item.id : null), row.id);
+      if (i < 0) return false;
+      view.items[i] = row;
+    } else return false;
+    epoch++;
+    view.revision = reply.revision;
+    view.desired_generation = reply.desired_generation;
+    return true;
   }
 
   function drain() {
@@ -116,19 +137,22 @@ export function configuration(ctx, apply) {
         if (closed) return;
         if (reply.saved && reply.revision && type(reply.changed) == 'array') {
           if (reply.revision !== revision || length(reply.changed)) {
-            invalidate();
+            if (!rebase(entry.data, reply)) invalidate();
             revision = reply.revision;
             generation = reply.desired_generation;
             commits++;
           }
+          delete reply.settings;
+          delete reply.row;
           apply.observe(generation, reply.enabled);
+          if (entry.data.action == 'stop' && apply.status().apply_state == 'failed') apply.stop();
           if (entry.data.action == 'start' && apply.status().apply_state == 'failed') apply.reload(true);
           for (let id in reply.downloads ?? [])
             sources.enqueue({ method: 'group_update', profile: reply.name, id }, true);
           const status = apply.status();
           reply.apply_state = status.apply_state;
           reply.applied_generation = status.applied_generation;
-        } else if (!reply.error || reply.error in ['worker_failed','storage_error','revision_conflict','timeout','recovery_failed']) {
+        } else if (!reply.recheck && (!reply.error || reply.error in ['worker_failed','storage_error','revision_conflict','timeout','recovery_failed'])) {
           invalidate();
           revision = reply.revision;
           generation = reply.desired_generation;
@@ -160,7 +184,7 @@ export function configuration(ctx, apply) {
         apply.reload(action == 'restart');
         return req.reply({ saved: true, desired_generation: generation });
       }
-      if (!(action in ['start', 'stop']) || !req.args.desired_generation)
+      if (!(action in ['start', 'stop']) || (!req.args.desired_generation && (action != 'stop' || generation)))
         return req.reply({ error: 'invalid_request' });
       wait(writes, req, { job: 'control', action, desired_generation: req.args.desired_generation });
       drain();
@@ -195,7 +219,6 @@ export function configuration(ctx, apply) {
       delete data.ubus_rpc_session;
       req.reply(sources.enqueue(data));
     },
-    task: sources.status,
     query(req, method) {
       if (length(keys(lookups)) >= 8) return req.reply({ error: 'busy' });
       const data = { ...req.args, method };

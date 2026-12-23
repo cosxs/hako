@@ -25,6 +25,7 @@ trap 'exit 1' INT TERM
 mkdir "$tmp/acl" "$tmp/run"
 cp -R "$root/hako/files/ucode/." "$root/hako/files/template" "$tmp/"
 echo test > "$tmp/version"
+ucode "$root/tests/manager-scheduler.uc"
 start_bus() {
   /sbin/ubusd -s "$socket" -A "$tmp/acl" &
   bus=$!
@@ -40,7 +41,7 @@ field() {
   jsonfilter -s "$1" -e "@.$2"
 }
 await_state() {
-  for i in $(seq 1 60); do
+  for i in $(seq 1 160); do
     kill -0 "$manager"
     status=$(call status 2>/dev/null || :)
     if [ -n "$status" ] && [ "$(field "$status" task_state)" = "$1" ]; then
@@ -112,7 +113,7 @@ start_manager
 await_state failed
 stop_manager
 
-echo "import * as fs from 'fs'; if (ARGV[0] != 'probe') exit(1); fs.writefile('$tmp/pid', fs.readlink('/proc/self')); sleep(15000);" > "$tmp/worker.uc"
+echo "import * as fs from 'fs'; if (ARGV[0] != 'snapshot') exit(1); fs.writefile('$tmp/pid', fs.readlink('/proc/self')); sleep(15000);" > "$tmp/worker.uc"
 start_manager
 await_state running
 await_state timeout

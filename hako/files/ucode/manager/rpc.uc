@@ -4,7 +4,7 @@ import { STATUS_INVALID_ARGUMENT, STATUS_NOT_FOUND } from 'ubus';
 
 // uhttpd adds ubus_rpc_session after checking access. The native ucode
 // binding rejects undeclared keys. Never echo the session in a response.
-export function methods(info, started, task, config, apply, maintenance, live) {
+export function methods(info, started, tasks, config, apply, maintenance, live) {
   const session = { ubus_rpc_session: '' };
   const scope = { ...session, scope: '', profile: '' };
   const base = { ...session, profile: '' };
@@ -54,9 +54,9 @@ export function methods(info, started, task, config, apply, maintenance, live) {
     profile_refresh: rpc('profile_refresh', config.fetch, base),
     group_update: rpc('group_update', config.fetch, { ...base, id: '' }),
     group_state: rpc('group_state', config.query, { ...base, draft: '' }),
-    upstream_dns: rpc('upstream_dns', config.query, session),
-    router_options: rpc('router_options', config.query, session),
-    wireguard_keypair: rpc('wireguard_keypair', config.query, session),
+    upstream_dns: sys('upstream_dns', {}),
+    router_options: sys('router_options', {}),
+    wireguard_keypair: sys('wireguard_keypair', {}),
     network_refresh: {
       args: session,
       call(req) { req.reply({ queued: apply.refresh('manual') }); }
@@ -73,7 +73,7 @@ export function methods(info, started, task, config, apply, maintenance, live) {
       call(req) {
         function summary() {
           return { ...info, ...apply.status(), manager_uptime: clock(true)[0] - started,
-            connected: true, task_id: task.task_id, task_state: task.state, config: config.status() };
+            connected: true, task_id: tasks.startup.task_id, task_state: tasks.startup.state, config: config.status() };
         }
         if (!live) return req.reply(summary());
         maintenance.summary(req, summary);
@@ -84,10 +84,8 @@ export function methods(info, started, task, config, apply, maintenance, live) {
       call(req) {
         if (!req.args.task_id)
           return req.reply(null, STATUS_INVALID_ARGUMENT);
-        const download = maintenance.status(req.args.task_id) ?? config.task(req.args.task_id);
-        if (download) return req.reply(download);
-        if (req.args.task_id !== task.task_id)
-          return req.reply(null, STATUS_NOT_FOUND);
+        const task = tasks.status(req.args.task_id);
+        if (!task) return req.reply(null, STATUS_NOT_FOUND);
         req.reply(task);
       }
     }

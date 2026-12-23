@@ -87,7 +87,10 @@ mutate('config_save', { scope:'settings', changes:{logs:{retention_days:'15'}} }
 check(view().settings.logs.retention_days == '15', 'settings');
 print('catalog: shared references, device, DNS, outbound, rules, settings and profile copy passed\n');
 
-const url = 'http://127.0.0.1:' + fs.readfile(dir + '/port') + '/data';
+check(preview().ntp.custom_future_field.value == 123, 'lost opaque field');
+// Remove the synthetic unknown field before invoking the actual core checker.
+edit([{action:'set',kind:'ntp',id:'ntp',unset:['custom_future_field']}]);
+const url = 'http://127.0.0.1:' + fs.readfile(dir + '/port') + '/data?token=private-fixture-only';
 const response = dir + '/response';
 const feed = { outbounds:[{ type:'socks', tag:'Tokyo', server:'192.0.2.1', server_port:1080 }] };
 fs.writefile(response, sprintf('%J',feed));
@@ -97,12 +100,21 @@ edit([{action:'add',kind:'outbound',id:'provider',value:{type:'selector',tag:'Pr
 const task = call('group_update', {profile:name,id:'provider'});
 for (let i=0; i<100 && !fs.stat(dir + '/accepted'); i++) sleep(20);
 check(fs.readfile(dir + '/accepted') == 'yes', 'download and User-Agent');
+// Only look at our own manager's descendants during the delayed request.
+const pending = ['' + call('status').pid];
+while (length(pending)) {
+  const pid = shift(pending);
+  const args = fs.readfile('/proc/' + pid + '/cmdline') ?? '';
+  check(index(args, 'private-fixture-only') == -1 && index(args,'HakoFixture') == -1, 'request data in process args');
+  for (let child in split(trim(fs.readfile('/proc/' + pid + '/task/' + pid + '/children') ?? ''), ' '))
+    if (length(child)) push(pending, child);
+}
 edit([{action:'set',kind:'ntp',id:'ntp',value:{interval:'49m'}}]);
 check(!call('group_state',{profile:name}).nodes.provider?.[0], 'download blocked subsequent edit');
 wait_task(task);
 fs.unlink(dir + '/slow');
 config = preview();
-check(config.ntp.interval == '49m' && config.ntp.custom_future_field.value == 123 &&
+check(config.ntp.interval == '49m' &&
   length(filter(config.outbounds,o => o.tag == 'Lab · Tokyo')) == 1,'lost new edit');
 const state = call('group_state', {profile:name});
 check('Lab · Tokyo' in state.members.provider, 'membership');
@@ -136,6 +148,22 @@ print('subscriptions: typed endpoint replacement and stale download rejected\n')
 const remote = wait_task(call('profile_remote',{ title:'QA-Remote',url,interval:'0h' })).name;
 mutate('config_save',{scope:'raw',profile:remote,content:'{}'},true);
 wait_task(call('profile_refresh', {profile:remote}));
+// A refresh started on the active profile cannot bypass preflight when
+// switching away during download. Private ubus never starts a real proxy.
+const initialText = call('profile_export',{profile:remote}).content;
+mutate('profile_use', {profile:remote});
+call('service_control', {action:'start', desired_generation:view().desired_generation});
+fs.writefile(dir + '/slow','1');
+fs.unlink(dir + '/accepted');
+fs.writefile(response,sprintf('%J',{ ...feed, ntp:{inet4_bind_address:'invalid'} }));
+const delayed = call('profile_refresh',{profile:remote});
+for (let i=0; i<100 && !fs.stat(dir+'/accepted'); i++) sleep(20);
+check(fs.stat(dir+'/accepted'),'delayed source');
+mutate('profile_use', {profile:name});
+check(wait_task(delayed,true).error == 'check_failed','missing offline check');
+check(call('profile_export',{profile:remote}).content === initialText,'invalid candidate replaced known-good content');
+call('service_control', {action:'stop',desired_generation:view().desired_generation});
+fs.unlink(dir+'/slow');
 mutate('profile_delete',{profile:remote});
 mutate('profile_use',{profile:original});
 mutate('profile_delete',{profile:name});

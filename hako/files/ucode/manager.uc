@@ -5,17 +5,17 @@ import * as loop from 'uloop';
 import { connect } from 'ubus';
 import { readfile, readlink } from 'fs';
 import { methods } from './manager/rpc.uc';
-import { start_probe } from './manager/tasks.uc';
+import { registry, run } from './manager/tasks.uc';
 import { configuration } from './manager/cache.uc';
 import { system_tasks } from './manager/system.uc';
-import { application } from './manager/apply.uc';
+import { application } from './manager/scheduler.uc';
 import { network_events } from './manager/events.uc';
 
 // Only the private-bus tests supply a socket and a matching scratch directory.
 const socket = ARGV[0] ?? '/var/run/ubus/ubus.sock';
 const dir = ARGV[1] ?? '/var/run/hako';
 const app = sourcepath(0, true);
-const ctx = { socket, dir, live: !length(ARGV), root: ARGV[1] ? dir + '/store' : '/etc/hako', worker: app + '/worker.uc' };
+const ctx = { socket, dir, live: !length(ARGV), root: ARGV[1] ? dir + '/store' : '/etc/hako', app, worker: length(ARGV) ? app + '/worker.uc' : dir + '/worker.ucb' };
 const info = {
   object: 'luci.hako',
   version: trim(readfile(app + '/version') ?? 'development'),
@@ -23,7 +23,7 @@ const info = {
 };
 
 const started = clock(true)[0];
-let bus, object, cancel, reconnect, config, apply, events, maintenance, stopping = false, retry = 250;
+let bus, object, reconnect, config, apply, events, maintenance, stopping = false, retry = 250;
 gc('stop');
 loop.init();
 
@@ -49,17 +49,17 @@ function publish() {
     return;
   }
 
-  const task = { task_id: trim(readfile('/proc/sys/kernel/random/uuid')), kind: 'startup' };
-  apply = application(ctx, () => ({ ...config.status(), installing: maintenance.installing() }));
+  ctx.tasks = registry(dir);
+  if (ctx.live) ctx.log = '/var/log/hako/app.log';
+  apply = application(ctx, () => ({ ...config.status(), installing: maintenance.installing() }), run);
   maintenance = system_tasks(ctx, apply);
   config = configuration(ctx, apply);
-  object = bus.publish(info.object, methods(info, started, task, config, apply, maintenance, ctx.live));
+  object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live));
   if (!object)
     die('Unable to publish ' + info.object + ': ' + bus.error());
 
   retry = 250;
   if (ctx.live) events = network_events(bus, apply);
-  cancel = start_probe(ctx, task);
 }
 
 reconnect = loop.timer(-1, publish);
@@ -74,8 +74,7 @@ while (!stopping) {
   apply = null;
   if (config) config.close();
   config = null;
-  if (cancel) cancel();
-  cancel = null;
+  if (ctx.tasks) ctx.tasks.close();
   if (bus) bus.disconnect();
   bus = object = null;
   if (!stopping) warn('hako: ubus disconnected, reconnecting\n');

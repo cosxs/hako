@@ -88,14 +88,14 @@ tests/                           迁移、行为对照和路由器集成测试
 
 | 现有实现 | 目标职责 |
 | --- | --- |
-| [native.uc](../hako/files/ucode/native.uc)、[editor.uc](../hako/files/ucode/editor.uc) | `core/config` 管理编辑语义与身份，`store` 负责落盘 |
-| [generate.uc](../hako/files/ucode/generate.uc)、`profile.uc` | `core` 计算用户配置、订阅及策略组，OpenWrt 适配层补充本机参数 |
-| [manage.uc](../hako/files/ucode/manage.uc)、`ready.uc` | `app` 分开处理保存、应用和恢复，`store` 负责事务 |
+| [native.uc](../hako/files/ucode/config/native.uc)、[editor.uc](../hako/files/ucode/config/editor.uc) | `core/config` 管理编辑语义与身份，`store` 负责落盘 |
+| `generate.uc`、`profile.uc` | `core` 计算用户配置、订阅及策略组，OpenWrt 适配层补充本机参数 |
+| `manage.uc`、`ready.uc` | `app` 分开处理保存、应用和恢复，`store` 负责事务 |
 | `due.uc`、`subscription.sh`、Hako 的 cron 条目 | `app` 调度下载与日志轮转，`core/subscription` 解析内容 |
 | `config.uc`、`firewall.uc`、`inspect.uc`、`hako.hotplug` | `openwrt/network` 和 `openwrt/firewall`。确认事件覆盖后移除旧入口 |
 | `run.sh`、`common.sh`、`clash.uc`、`mode.uc`、`tailscale.uc` | `singbox` 和平台适配层接管进程、API 与清理 |
 | `core-install.sh`、[hako.init](../hako/files/hako.init) | 安装逻辑迁入 `installer`，启动脚本只做 procd 集成 |
-| [luci.hako](../luci-app-hako/root/usr/share/rpcd/ucode/luci.hako) | Go 直接注册正式对象，切换后撤下旧业务插件 |
+| `luci.hako` | Go 直接注册正式对象，切换后撤下旧业务插件 |
 | `legacy.uc`、`migrate.uc`、`native-migrate.uc` | 完成旧数据转换和回退验证后退出运行路径 |
 
 ## 3. 存储版本 12
@@ -225,7 +225,7 @@ tests/                           迁移、行为对照和路由器集成测试
 
 ## 5. 保存与异步应用
 
-当前 [manage.uc](../hako/files/ucode/manage.uc) 保存前生成并检查配置，重载时 [hako.init](../hako/files/hako.init) 再次生成和检查。[applied](../luci-app-hako/root/usr/share/rpcd/ucode/luci.hako) 每次查询还会重新生成配置，必要时也会重算防火墙规则。[前端保存逻辑](../web/src/hooks/use-save.ts) 等待这一流程结束后才关闭弹窗。
+当前 `manage.uc` 保存前生成并检查配置，重载时 [hako.init](../hako/files/hako.init) 再次生成和检查。`applied` 每次查询还会重新生成配置，必要时也会重算防火墙规则。[前端保存逻辑](../web/src/hooks/use-save.ts) 等待这一流程结束后才关闭弹窗。
 
 目标行为是**持久化成功就返回，运行就绪才报告已生效**。写入失败时保留当前编辑草稿。应用失败时保留已保存的新配置和上次可用的运行环境。
 
@@ -314,10 +314,10 @@ tests/                           迁移、行为对照和路由器集成测试
 
 ### 订阅与系统事件
 
-- Go 调度器承接 [due.uc](../hako/files/ucode/due.uc) 和 [subscription.sh](../hako/files/subscription.sh) 的职责。延续现有自动更新启停语义，间隔为 0 时仅手动更新。相同来源的任务去重，不同来源有限并发。
+- Go 调度器承接 `due.uc` 和 `subscription.sh` 的职责。延续现有自动更新启停语义，间隔为 0 时仅手动更新。相同来源的任务去重，不同来源有限并发。
 - 下载写入暂存区。完成时核对配置 ID、组 ID、来源 URL、User-Agent 和启停状态。来源已变化则丢弃迟到的结果。停用订阅保留参数及缓存，重新启用仅复用来源一致的有效缓存。
 - 候选订阅与其余配置一起检查。重名、类型变化、引用丢失或校验失败时保留旧缓存和成功时间。活动配置使用同一应用任务处理候选，成功后提交对应缓存与更新时间，避免重复生成和检查。
-- 网络接口、fw4 及相关服务事件只触发必要的状态刷新。接管策略依据现有 [firewall.uc](../hako/files/ucode/firewall.uc) 对照验证。保留系统服务绕过、网关和本机 DNS、IPv6 保护及停止清理行为。
+- 网络接口、fw4 及相关服务事件只触发必要的状态刷新。接管策略依据现有 `firewall.uc` 对照验证。保留系统服务绕过、网关和本机 DNS、IPv6 保护及停止清理行为。
 
 ### 正式 RPC 合约
 
@@ -353,7 +353,7 @@ tests/                           迁移、行为对照和路由器集成测试
 | 6 · 前端接入 | 33 个 RPC 与异步保存交互 | 对照方法签名和 ACL，验证浏览器权限、版本冲突、失败提示、上传和导出 |
 | 7 · 正式迁移 | 版本 11 升级、旧后端清理、分架构 APK | 全新安装、升级、断电恢复、回退和卸载，先验证 x86_64 与 ARM64 |
 
-保留现有 [Web 测试](../web/tests/native.test.mjs)、[迁移与生成测试](../tests/run.sh)、[原生编辑](../tests/router-native.sh)、[订阅策略](../tests/router-policy.sh)、[端点](../tests/router-endpoints.sh)和[防火墙](../tests/router-firewall.sh)的行为断言。删除旧实现前，将依赖 ucode 的测试迁移到 Go 或通过同一组输入输出执行对照。
+保留现有 [Web 测试](../web/tests/native.test.mjs)、[迁移与生成测试](../tests/run.sh)、`原生编辑`、`订阅策略`、`端点`和[防火墙](../tests/router-firewall.sh)的行为断言。删除旧实现前，将依赖 ucode 的测试迁移到 Go 或通过同一组输入输出执行对照。
 
 ### 原型数据与目标
 

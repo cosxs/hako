@@ -1,8 +1,8 @@
 'use strict';
 
 import * as fs from 'fs';
-import * as network from '../system/network.uc';
-import * as core from '../system/core.uc';
+import * as network from './network.uc';
+import * as core from './core.uc';
 import { contents, hashes, lock_store, recover, replace, require_ok, state } from '../store/transaction.uc';
 import { settings } from '../store/profile.uc';
 import { validate } from '../config/model.uc';
@@ -14,18 +14,13 @@ function target(generation, enabled, read) {
   const lock = lock_store(root);
   recover();
   const current = state();
+  const input = read ? contents() : null;
   const ok = !fs.stat(core.base + '/stopping') &&
     current?.desired_generation === generation && !!current?.enabled === enabled &&
-    sprintf('%J', current.hashes) === sprintf('%J', hashes());
-  const result = !ok ? null : read ? contents() : true;
+    sprintf('%J', current.hashes) === sprintf('%J', hashes(input));
+  const result = !ok ? null : read ? input : true;
   lock.close();
   return result;
-}
-
-export function switch_lock() {
-  const lock = fs.open(core.base + '/switch.lock', 'a', 0600);
-  require_ok(lock && lock.lock('x'));
-  return lock;
 }
 
 // Also used by init on an explicit stop of the whole management service.
@@ -37,7 +32,7 @@ function stop() {
 
 export function shutdown() {
   if (!fs.stat(core.base)) return;
-  const lock = switch_lock();
+  const lock = core.switch_lock();
   stop();
   core.prune(null);
   lock.close();
@@ -53,16 +48,22 @@ function error_code(err) {
 }
 
 export function apply_job(kind, request, job) {
-  const lock = switch_lock();
+  const lock = core.switch_lock();
   const generation = request.generation;
-  const enabled = kind != 'halt';
-  const input = target(generation, enabled, kind == 'prepare');
-  if (!input) return { stale: true };
-  if (!enabled) {
+  if (kind == 'halt') {
+    // Check the stop intent alone. A damaged JSON document must never
+    // prevent an owned proxy from being stopped.
+    const lock = lock_store(root);
+    recover();
+    const control = state();
+    lock.close();
+    if (control?.enabled || control?.desired_generation !== generation) return { stale: true };
     stop();
     core.prune(null);
     return { stopped: true };
   }
+  const input = target(generation, true, kind == 'prepare');
+  if (!input) return { stale: true };
   const record = fs.stat(history) ? json(fs.readfile(history)) : {};
   let active = core.instance();
   let good = record.good, net, mode;
