@@ -12,12 +12,8 @@ if [ -x /etc/init.d/hako ]; then
   /etc/init.d/hako stop
   [ ! -e /var/run/hako/network.json ] || { echo 'Network cleanup failed' >&2; exit 1; }
 fi
-set --
-for pkg in $(apk info 2>/dev/null | grep -E '^(hako|luci-app-hako|luci-i18n-hako-[a-z0-9-]+)$'); do
-  set -- "$@" "$pkg"
-done
-if [ "$#" -gt 0 ]; then
-  apk del "$@"
+if apk info -e luci-app-hako >/dev/null 2>&1; then
+  apk del luci-app-hako
   /etc/init.d/rpcd reload
 fi
 rm -rf /var/run/hako /var/log/hako

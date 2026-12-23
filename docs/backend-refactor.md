@@ -74,8 +74,7 @@ backend/
         ├── network/             netifd、系统 UCI、用户、服务和事件
         ├── firewall/            nftables、策略路由、接管与清理
         └── installer/           APK 下载、上传和版本检查
-hako/                            OpenWrt 后端软件包、procd 入口、模板与规则集
-luci-app-hako/                   LuCI 菜单、登录入口、ACL 和前端打包
+luci-app-hako/                   OpenWrt 服务、模板、规则集、LuCI 集成与前端打包
 web/                             React 界面
 tests/                           迁移、行为对照和路由器集成测试
 ```
@@ -88,13 +87,13 @@ tests/                           迁移、行为对照和路由器集成测试
 
 | 现有实现 | 目标职责 |
 | --- | --- |
-| [native.uc](../hako/files/ucode/config/native.uc)、[editor.uc](../hako/files/ucode/config/editor.uc) | `core/config` 管理编辑语义与身份，`store` 负责落盘 |
+| [native.uc](../luci-app-hako/root/usr/share/hako/config/native.uc)、[editor.uc](../luci-app-hako/root/usr/share/hako/config/editor.uc) | `core/config` 管理编辑语义与身份，`store` 负责落盘 |
 | `generate.uc`、`profile.uc` | `core` 计算用户配置、订阅及策略组，OpenWrt 适配层补充本机参数 |
 | `manage.uc`、`ready.uc` | `app` 分开处理保存、应用和恢复，`store` 负责事务 |
 | `due.uc`、`subscription.sh`、Hako 的 cron 条目 | `app` 调度下载与日志轮转，`core/subscription` 解析内容 |
 | `config.uc`、`firewall.uc`、`inspect.uc`、`hako.hotplug` | `openwrt/network` 和 `openwrt/firewall`。确认事件覆盖后移除旧入口 |
 | `run.sh`、`common.sh`、`clash.uc`、`mode.uc`、`tailscale.uc` | `singbox` 和平台适配层接管进程、API 与清理 |
-| `core-install.sh`、[hako.init](../hako/files/hako.init) | 安装逻辑迁入 `installer`，启动脚本只做 procd 集成 |
+| `core-install.sh`、[/etc/init.d/hako](../luci-app-hako/root/etc/init.d/hako) | 安装逻辑迁入 `installer`，启动脚本只做 procd 集成 |
 | `luci.hako` | Go 直接注册正式对象，切换后撤下旧业务插件 |
 | `legacy.uc`、`migrate.uc`、`native-migrate.uc` | 完成旧数据转换和回退验证后退出运行路径 |
 
@@ -166,7 +165,7 @@ tests/                           迁移、行为对照和路由器集成测试
 
 ### 3.3 原生文档与扩展
 
-沿用 [设备模板](../hako/files/template/sing-box.json) 和 [默认配置模板](../hako/files/template/default.json)。原生文档只包含 sing-box 字段。Hako 扩展采用强类型结构，原生文档按需读取字段，保留未编辑的未知字段、嵌套对象、数字精度、数组顺序和单值形式。区分缺失、`false`、`0` 和空列表。
+沿用 [设备模板](../luci-app-hako/root/usr/share/hako/template/sing-box.json) 和 [默认配置模板](../luci-app-hako/root/usr/share/hako/template/default.json)。原生文档只包含 sing-box 字段。Hako 扩展采用强类型结构，原生文档按需读取字段，保留未编辑的未知字段、嵌套对象、数字精度、数组顺序和单值形式。区分缺失、`false`、`0` 和空列表。
 
 下面是本地配置的元数据节选。订阅地址为示例，不加入默认模板。
 
@@ -225,7 +224,7 @@ tests/                           迁移、行为对照和路由器集成测试
 
 ## 5. 保存与异步应用
 
-当前 `manage.uc` 保存前生成并检查配置，重载时 [hako.init](../hako/files/hako.init) 再次生成和检查。`applied` 每次查询还会重新生成配置，必要时也会重算防火墙规则。[前端保存逻辑](../web/src/hooks/use-save.ts) 等待这一流程结束后才关闭弹窗。
+当前 `manage.uc` 保存前生成并检查配置，重载时 [/etc/init.d/hako](../luci-app-hako/root/etc/init.d/hako) 再次生成和检查。`applied` 每次查询还会重新生成配置，必要时也会重算防火墙规则。[前端保存逻辑](../web/src/hooks/use-save.ts) 等待这一流程结束后才关闭弹窗。
 
 目标行为是**持久化成功就返回，运行就绪才报告已生效**。写入失败时保留当前编辑草稿。应用失败时保留已保存的新配置和上次可用的运行环境。
 
@@ -336,7 +335,7 @@ tests/                           迁移、行为对照和路由器集成测试
 
 ### 交付和切换
 
-- `hako` 改为按 CPU 架构构建，`luci-app-hako` 保持架构无关。同步调整 [CI](../.github/workflows/build.yml)、[软件包](../hako/Makefile)和[安装脚本](../install.sh)，按 `DISTRIB_ARCH` 选包。迁移当前 `common.sh` 中由 CI 和安装器共用的内核版本基线。
+- 当前 [`luci-app-hako`](../luci-app-hako/Makefile) 是架构无关的单包。如果未来加入 Go 可执行文件，需要同步调整 [CI](../.github/workflows/build.yml) 和[安装脚本](../install.sh)，按 `DISTRIB_ARCH` 构建和选包。迁移当前 `common.sh` 中由 CI 和安装器共用的内核版本基线。
 - 移除 Hako 自身的 UCI 配置时，同时清理 [LuCI 菜单](../luci-app-hako/root/usr/share/luci/menu.d/luci-app-hako.json)的 `depends.uci.hako`、对应 UCI ACL、软件包 conffiles 声明及 `procd_add_reload_trigger hako`。保留 LuCI 菜单、登录入口、ubus 方法授权和必要的系统 UCI 访问。
 - 升级前备份版本 11 的 UCI、原生 JSON、扩展记录和订阅缓存。迁移到独立暂存区，对照配置、缓存和权限，检查运行结果，再切换存储和服务。迁移可重复执行，失败时仍能启动原版本。更早版本先通过原有升级链到达版本 11。
 - 同机对照期间只允许一个后端写正式数据、管理 sing-box 和接管网络。正式切换先停止旧管理路径并注销旧对象，再由 Go 注册 `luci.hako`。失败时先停止新控制方，恢复旧包、配置和服务，核对连接与防火墙。确认成功后再清理旧文件和 Hako 自有的 cron 条目。

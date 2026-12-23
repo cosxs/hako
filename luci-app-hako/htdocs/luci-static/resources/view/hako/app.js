@@ -8,10 +8,10 @@ return view.extend({
     try {
       localStorage.setItem('hako.session', L.env.sessionid);
     } catch (e) {
-      return E('p', {}, _('Hako needs the storage of the browser to open.'));
+      return E('p', {}, 'Allow access to browser storage to open Hako.');
     }
     location.replace('/hako/');
-    return E('p', {}, _('Opening Hako…'));
+    return E('p', {}, 'Opening Hako…');
   },
 
   handleSave: null,

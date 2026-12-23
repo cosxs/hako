@@ -72,7 +72,7 @@ call config_reload "$scope" >"$tmp/old" & reader=$!
 ucode -e 'sleep(220)'
 [ "$(field "$(call status)" config.building)" = true ]
 [ "$(field "$(save "$rev" 61m latest)" saved)" = true ]
-cp "$root/hako/files/ucode/store/profile.uc" "$tmp/store/profile.uc"
+cp "$src/store/profile.uc" "$tmp/store/profile.uc"
 wait "$reader"
 assert_pair 61m latest
 [ "$(field "$(cat "$tmp/old")" revision)" = "$(field "$view" revision)" ]
@@ -86,7 +86,7 @@ sed -i '/const view = snapshot(db, data, active, current);/a\
     view.items = null;' "$tmp/store/profile.uc"
 [ "$(field "$(call config_reload "$scope")" error)" = snapshot_invalid ]
 [ "$(field "$(read_view)" error)" = snapshot_invalid ]
-cp "$root/hako/files/ucode/store/profile.uc" "$tmp/store/profile.uc"
+cp "$src/store/profile.uc" "$tmp/store/profile.uc"
 sed -i '/lock.close();/a\
     sleep(500);' "$tmp/store/profile.uc"
 call config_reload "$scope" >"$tmp/reload" & reload=$!
@@ -97,7 +97,7 @@ read_view >"$tmp/view3" & client3=$!
 wait "$reload"; wait "$client1"; wait "$client2"; wait "$client3"
 for i in 1 2 3; do cmp -s "$tmp/reload" "$tmp/view$i"; done
 [ "$(field "$(call status)" config.builds)" = "$((n + 1))" ]
-cp "$root/hako/files/ucode/store/profile.uc" "$tmp/store/profile.uc"
+cp "$src/store/profile.uc" "$tmp/store/profile.uc"
 echo 'store: malformed snapshot rejected and concurrent reads coalesced'
 
 # Edits outside Hako invalidate earlier versions. Preserve unrelated fields.

@@ -24,29 +24,20 @@ umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-TAR="hako_openwrt-25.12.tar.gz"
-URL="https://github.com/$REPO/releases/latest/download/$TAR"
+APK="luci-app-hako.apk"
+URL="https://github.com/$REPO/releases/latest/download/$APK"
 
 echo "Downloading Hako..."
-wget -qO "$tmp/$TAR" "$URL"
-wget -qO "$tmp/$TAR.sha256" "$URL.sha256"
+wget -qO "$tmp/$APK" "$URL"
+wget -qO "$tmp/$APK.sha256" "$URL.sha256"
 # busybox sha256sum -c resolves names relative to the cwd
-if ! (cd "$tmp" && sha256sum -c -s "$TAR.sha256"); then
+if ! (cd "$tmp" && sha256sum -c -s "$APK.sha256"); then
   echo "Checksum verification failed." >&2
   exit 1
 fi
-tar -xzf "$tmp/$TAR" -C "$tmp"
-
-set -- "$tmp"/hako-[0-9]*.apk "$tmp"/luci-app-hako-[0-9]*.apk
-[ -f "$1" ] && [ -f "$2" ] || { echo "Incomplete release" >&2; exit 1; }
-for lang in $(apk info 2> /dev/null | sed -n 's/^luci-i18n-base-//p'); do
-  for file in "$tmp"/luci-i18n-hako-"$lang"-[0-9]*.apk; do
-    [ ! -f "$file" ] || set -- "$@" "$file"
-  done
-done
 
 apk update
-apk add --allow-untrusted "$@"
+apk add --allow-untrusted "$tmp/$APK"
 /etc/init.d/rpcd reload
 /etc/init.d/hako enable
 /etc/init.d/hako running || /etc/init.d/hako start

@@ -12,29 +12,20 @@ permissions:
 
 jobs:
   build:
-    name: ${{ matrix.branch }}
+    name: openwrt-25.12
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # all packages are arch-independent, so one SDK is enough
-        branch:
-          - openwrt-25.12
 
     steps:
       - uses: actions/checkout@v6
 
-      # a release v<version> ships both packages at that PKG_VERSION
       - if: startsWith(github.ref, 'refs/tags/v')
         name: check version
         run: |
-          for makefile in hako/Makefile luci-app-hako/Makefile; do
-            version=$(sed -n 's/^PKG_VERSION:=//p' "$makefile")
-            if [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
-              echo "::error file=$makefile::PKG_VERSION $version does not match the tag $GITHUB_REF_NAME"
-              exit 1
-            fi
-          done
+          version=$(sed -n 's/^PKG_VERSION:=//p' luci-app-hako/Makefile)
+          if [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error file=luci-app-hako/Makefile::PKG_VERSION $version does not match the tag $GITHUB_REF_NAME"
+            exit 1
+          fi
 
       # the SDK has no Node, so the frontend is built here into luci-app-hako
       - uses: pnpm/action-setup@v6
@@ -79,7 +70,7 @@ jobs:
             if curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" \
                "https://raw.githubusercontent.com/SagerNet/sing-$kind/rule-set/$file" &&
                [ "$(head -c 3 "$RUNNER_TEMP/$file")" = SRS ]; then
-              mv "$RUNNER_TEMP/$file" "hako/files/rule-set/$file"
+              mv "$RUNNER_TEMP/$file" "luci-app-hako/root/usr/share/hako/rule-set/$file"
             else
               echo "::warning::$file not updated, shipping the one in the repository"
             fi
@@ -87,22 +78,25 @@ jobs:
 
       - uses: openwrt/gh-action-sdk@v11
         env:
-          ARCH: x86_64-${{ matrix.branch }}
+          ARCH: x86_64-openwrt-25.12
           FEEDNAME: hako
-          PACKAGES: hako luci-app-hako
+          PACKAGES: luci-app-hako
           NO_REFRESH_CHECK: true
 
-      - name: pack
+      - name: prepare release
         run: |
-          tar -czf hako_${{ matrix.branch }}.tar.gz -C bin/packages/x86_64/hako .
-          sha256sum hako_${{ matrix.branch }}.tar.gz > hako_${{ matrix.branch }}.tar.gz.sha256
+          mkdir -p dist
+          cp bin/packages/x86_64/hako/luci-app-hako-[0-9]*.apk dist/luci-app-hako.apk
+          cd dist
+          sha256sum luci-app-hako.apk > luci-app-hako.apk.sha256
 
       - uses: actions/upload-artifact@v7
         with:
-          name: hako_${{ matrix.branch }}
+          name: luci-app-hako
+          if-no-files-found: error
           path: |
-            hako_${{ matrix.branch }}.tar.gz
-            hako_${{ matrix.branch }}.tar.gz.sha256
+            dist/luci-app-hako.apk
+            dist/luci-app-hako.apk.sha256
 
   test:
     name: test
@@ -149,7 +143,7 @@ jobs:
 
       - name: install sing-box
         run: |
-          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' hako/files/common.sh)
+          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' luci-app-hako/root/usr/share/hako/common.sh)
           test -n "$SING_BOX_VERSION"
           mkdir -p "$RUNNER_TEMP/sing-box"
           curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box-$SING_BOX_VERSION-linux-amd64.tar.gz" |
@@ -160,7 +154,6 @@ jobs:
       - name: run tests
         run: tests/run.sh
 
-  # a tag is released only when every package is built and the tests pass
   release:
     name: release
     if: startsWith(github.ref, 'refs/tags/v')
@@ -172,12 +165,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: hako_*
-          merge-multiple: true
+          name: luci-app-hako
 
       - uses: softprops/action-gh-release@v3
         with:
           fail_on_unmatched_files: true
           files: |
-            hako_*.tar.gz
-            hako_*.tar.gz.sha256
+            luci-app-hako.apk
+            luci-app-hako.apk.sha256

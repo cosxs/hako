@@ -6,7 +6,7 @@ SING_BOX=${SING_BOX:-sing-box}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CASES="$ROOT/tests/cases"
-SCRIPTS="$ROOT/hako/files/ucode"
+SHARE="$ROOT/luci-app-hako/root/usr/share"
 
 update=0
 if [ "$1" = "--update" ]; then
@@ -23,10 +23,6 @@ done
 
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT INT TERM
-
-# the shared modules, imported as hako.<name> as they are once installed
-mkdir -p "$TMP/lib"
-ln -s "$SCRIPTS" "$TMP/lib/hako"
 
 # JSON with sorted keys, so the order of fields does not matter
 normalize() {
@@ -58,12 +54,12 @@ generate() {
   localconf=$(mktemp -d "$TMP/stage.XXXXXX") || return 1
   cp -R "$1/." "$localconf/"
   mkdir -p "$localconf/.uci"
-  HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" -L "$TMP/lib/*.uc" "$ROOT/tests/render.uc" "$localconf" > "$2" || return 1
+  HAKO_PASSWD="$ROOT/tests/passwd" "$UCODE" -L "$SHARE/*.uc" "$ROOT/tests/render.uc" "$localconf" > "$2" || return 1
 
   # sing-box reads the local rule sets, which may not be installed
   rm -rf "$TMP/sing-box"
   mkdir -p "$TMP/sing-box"
-  sed "s|\"/usr/share/hako/rule-set/|\"$ROOT/hako/files/rule-set/|" "$2" > "$TMP/sing-box/config.json"
+  sed "s|\"/usr/share/hako/rule-set/|\"$SHARE/hako/rule-set/|" "$2" > "$TMP/sing-box/config.json"
   "$SING_BOX" check -c "$TMP/sing-box/config.json" -D "$TMP/sing-box"
 }
 
@@ -95,8 +91,8 @@ if [ $# = 0 ]; then
   # The native editor also runs on the host with ucode and an isolated UCI directory.
   mkdir -p "$TMP/editor/.uci" || exit 1
   cp "$CASES/default/hako" "$TMP/editor/hako" || exit 1
-  HAKO_CONFDIR="$TMP/editor" HAKO_SAVEDIR="$TMP/editor/.uci" HAKO_TEMPLATE_DIR="$ROOT/hako/files/template" \
-    "$UCODE" -L "$TMP/lib/*.uc" "$ROOT/tests/native-editor.uc" || exit 1
+  HAKO_CONFDIR="$TMP/editor" HAKO_SAVEDIR="$TMP/editor/.uci" HAKO_TEMPLATE_DIR="$SHARE/hako/template" \
+    "$UCODE" -L "$SHARE/*.uc" "$ROOT/tests/native-editor.uc" || exit 1
   for dir in "$CASES"/*/; do
     dir=${dir%/}
     set -- "$@" "${dir##*/}"

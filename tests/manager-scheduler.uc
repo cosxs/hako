@@ -2,8 +2,8 @@
 // a fake worker, including requests received during an existing job.
 'use strict';
 import * as loop from 'uloop';
-import { application } from '../hako/files/ucode/manager/scheduler.uc';
-import { created } from '../hako/files/ucode/system/network.uc';
+import { application } from '../luci-app-hako/root/usr/share/hako/manager/scheduler.uc';
+import { created } from '../luci-app-hako/root/usr/share/hako/system/network.uc';
 
 function check(ok, message) { if (!ok) die(message); }
 const rules = {

@@ -28,7 +28,7 @@ React useSave
   → 等待查询刷新 → 关闭编辑弹窗
 ```
 
-`预检与安装`和[服务启动](../hako/files/hako.init)各自生成候选。`ready.uc` 在第一次检查前就等待 250 ms。[前端](../web/src/api/runtime.ts)在写请求返回后仍可能每隔 150 ms 查询一次，最长约 20 秒。即使内核无需重启，`安装条件`也会让部分 `native`、`settings` 和 `site` 操作进入重载流程。
+`预检与安装`和[服务启动](../luci-app-hako/root/etc/init.d/hako)各自生成候选。`ready.uc` 在第一次检查前就等待 250 ms。[前端](../web/src/api/runtime.ts)在写请求返回后仍可能每隔 150 ms 查询一次，最长约 20 秒。即使内核无需重启，`安装条件`也会让部分 `native`、`settings` 和 `site` 操作进入重载流程。
 
 此前在双核 x86_64 QEMU TCG 测试机上，每项独立采样三次，生成配置约 54 ms，内核检查约 319 ms，单次 `applied` 查询约 101 ms。这些是分项均值，不能相加当成一次真实保存耗时。优先消除重复工作和前台等待，再评估性能。
 
@@ -39,8 +39,8 @@ React useSave
 | P0 | `subscription.sh` 持锁运行整个 `manage.uc`，`模式和启用操作`又直接提交 UCI | 下载或重载会挡住编辑，部分写入绕过同一并发检查 | 所有写入经过一个短事务，下载和应用各自独立执行 |
 | P0 | `install()` 逐个替换文件，旧内容只放在进程内的 `originals` | 捕获异常可以回滚，断电或进程被杀可能留下混合版本 | 区分文件提交失败与运行失败，分别设计恢复路径 |
 | P0 | `applied` 和 `profile_view` 都调用生成器 | 观察状态会触发计算，预览值和真正运行的内容容易混淆 | 分开读取原文、预览和实际运行副本 |
-| P1 | [editor.uc](../hako/files/ucode/config/editor.uc)、[生成器中的端点检查](../hako/files/ucode/config/render.uc)、`manage.uc` 和[前端](../web/src/lib/outbounds.ts)分别判断引用 | 同一标签在添加、删除、改名、订阅刷新时可能按不同规则解释 | 统一带类型的引用遍历，所有路径共用候选集和校验 |
-| P1 | [native.uc](../hako/files/ucode/config/native.uc) 根据标签、内容指纹和出现次数关联扩展，[save_extras()](../hako/files/ucode/config/native.uc) 先删再重建所属记录 | 改名和重排增加身份匹配成本，改一个字段可能重写整组扩展 | 稳定 ID、稀疏扩展、差量写入，指纹只辅助匹配 |
+| P1 | [editor.uc](../luci-app-hako/root/usr/share/hako/config/editor.uc)、[生成器中的端点检查](../luci-app-hako/root/usr/share/hako/config/render.uc)、`manage.uc` 和[前端](../web/src/lib/outbounds.ts)分别判断引用 | 同一标签在添加、删除、改名、订阅刷新时可能按不同规则解释 | 统一带类型的引用遍历，所有路径共用候选集和校验 |
+| P1 | [native.uc](../luci-app-hako/root/usr/share/hako/config/native.uc) 根据标签、内容指纹和出现次数关联扩展，[save_extras()](../luci-app-hako/root/usr/share/hako/config/native.uc) 先删再重建所属记录 | 改名和重排增加身份匹配成本，改一个字段可能重写整组扩展 | 稳定 ID、稀疏扩展、差量写入，指纹只辅助匹配 |
 | P1 | `luci.hako` 共 1,012 行，混合 RPC、系统探测、安装、测速和服务控制 | 业务只能通过路由器环境测试，阻塞调用影响同进程其他请求 | RPC 只解析参数、分派请求和返回结果 |
 | P2 | `legacy.uc`、`migrate.uc`、`native-migrate.uc` 共 1,301 行 | 旧字段翻译、备份与首次初始化交织，测试也依赖迁移器 | 提取全新安装必需的初始化，其余旧版路径删除 |
 
@@ -100,7 +100,7 @@ flowchart TD
 - 管理器使用一个事件循环处理 RPC、版本和缓存、到期任务、系统事件、超时与子进程退出。状态直接读取内存。短写入和首次读取使用 [ubus 延迟回复](https://github.com/jow-/ucode/blob/b885dd0f/lib/ubus.c#L1753)，请求在完成、超时或取消时只结束一次。长任务立即返回任务 ID。客户端断开不能撤销已经提交的写入。
 - 管理器通过 [uloop.process](https://github.com/jow-/ucode/blob/b885dd0f/lib/uloop.c#L930)启动固定任务入口。工作进程只接收任务种类和服务端 ID，在独立私有目录读输入、写结果。管理器检查任务身份、输入版本、退出结果和完整的结果文件。只有退出码或 PID 不能证明成功。
 - 前端、定时更新、启停和手动重载都经过同一管理器。取消 Hako 的 cron 条目、订阅锁脚本和常驻服务绕过监听进程。由管理器接收接口、fw4、服务事件并合并重复通知。只在已配置服务绕过时跟踪相关服务。系统 cron 与其他服务不受影响。
-- 沿用两个架构无关的软件包和独立安装的官方内核。无额外 HTTP 服务、私有 ubusd、数据库、Go 工程或自定义配置语法。
+- `luci-app-hako` 作为单个架构无关的软件包发布，官方内核独立安装。无额外 HTTP 服务、私有 ubusd、数据库、Go 工程或自定义配置语法。
 
 ### 2.2 服务生命周期
 
@@ -129,17 +129,17 @@ flowchart TD
 
 ## 3. 目标目录与职责
 
-[后端包](../hako/Makefile) 将 `hako/files/ucode/` 下的模块按目录安装到 `/usr/share/hako/`，与模板、规则集和系统脚本一起发布。[前端包](../luci-app-hako/Makefile) 提供登录入口、菜单、ACL 和 React 构建产物。翻译包跟随 LuCI 构建。
+[`luci-app-hako`](../luci-app-hako/Makefile) 同时安装管理服务、LuCI 入口和 React 界面。`root/` 对应设备根目录，`root/usr/share/hako/` 存放管理器、模板、规则集和系统脚本，`root/www/hako/` 存放 Web 构建产物。构建时将包版本写入 `/usr/share/hako/version`，供 procd 和管理器读取。
 
 | 源码 | 责任 |
 | --- | --- |
-| [hako.init](../hako/files/hako.init)、[manager.uc](../hako/files/ucode/manager.uc) | procd 守护、ubus 注册与重连、首份快照就绪确认、定时回收 |
-| [manager/](../hako/files/ucode/manager/) | RPC、快照、写队列、订阅调度、应用状态、任务和网络事件 |
-| [worker.uc](../hako/files/ucode/worker.uc)、[system/apply.uc](../hako/files/ucode/system/apply.uc) | 子进程入口、准备候选、核对目标、切换、就绪与回退 |
-| [store/](../hako/files/ucode/store/) | 配置操作、文件事务、日志恢复、订阅缓存 |
-| [config/](../hako/files/ucode/config/)、[editor.uc](../hako/files/ucode/config/editor.uc)、[native.uc](../hako/files/ucode/config/native.uc) | 原生字段和元数据映射、表单差量、引用检查 |
-| [render.uc](../hako/files/ucode/config/render.uc)、[firewall-plan.uc](../hako/files/ucode/system/firewall-plan.uc) | 从同一份输入生成运行配置及防火墙规则 |
-| [system/](../hako/files/ucode/system/) | procd 内核实例、网络接管、系统查询、策略、日志、安装与 Tailscale |
+| [/etc/init.d/hako](../luci-app-hako/root/etc/init.d/hako)、[manager.uc](../luci-app-hako/root/usr/share/hako/manager.uc) | procd 守护、ubus 注册与重连、首份快照就绪确认、定时回收 |
+| [manager/](../luci-app-hako/root/usr/share/hako/manager/) | RPC、快照、写队列、订阅调度、应用状态、任务和网络事件 |
+| [worker.uc](../luci-app-hako/root/usr/share/hako/worker.uc)、[system/apply.uc](../luci-app-hako/root/usr/share/hako/system/apply.uc) | 子进程入口、准备候选、核对目标、切换、就绪与回退 |
+| [store/](../luci-app-hako/root/usr/share/hako/store/) | 配置操作、文件事务、日志恢复、订阅缓存 |
+| [config/](../luci-app-hako/root/usr/share/hako/config/)、[editor.uc](../luci-app-hako/root/usr/share/hako/config/editor.uc)、[native.uc](../luci-app-hako/root/usr/share/hako/config/native.uc) | 原生字段和元数据映射、表单差量、引用检查 |
+| [render.uc](../luci-app-hako/root/usr/share/hako/config/render.uc)、[firewall-plan.uc](../luci-app-hako/root/usr/share/hako/system/firewall-plan.uc) | 从同一份输入生成运行配置及防火墙规则 |
+| [system/](../luci-app-hako/root/usr/share/hako/system/) | procd 内核实例、网络接管、系统查询、策略、日志、安装与 Tailscale |
 | [前端请求](../web/src/api/client.ts)、[应用状态](../web/src/components/layout/apply-status.tsx) | 版本冲突、异步任务、当前应用进度、失败原因和重试 |
 
 ## 4. 存储与身份
@@ -197,7 +197,7 @@ config extension 'group_hk'
 2. **表单按 ID 修改。** 后端保留原文对象，只写变更键。显式移除与写入 `false`、`0`、空数组分别处理。数组替换保留未编辑条目和未知子字段。排序只重排所选集合，元数据跟随条目移动。
 3. **原生 JSON 也经过同一个编辑入口。** 先解析成候选文档，再协调身份。优先匹配作用域、类型和标签。单独改名可按去掉标签后的完整内容或唯一的 Tailscale 身份路径匹配。无标签规则用规范化内容和重复序号缩小范围，并核对完整内容。存在歧义且会丢失扩展时拒绝保存并定位条目，禁止用位置或短指纹直接认定身份。
 4. **只更新变化的 UCI 记录。** 同一事务内更新原文、身份和引用。没有扩展变更时不重写 UCI。更新成功时间不改变编辑版本，也不触发内核重载。
-5. **首次初始化幂等。** 仅有包内 UCI 初值且尚无用户数据时，按[本机模板](../hako/files/template/sing-box.json)和[默认配置](../hako/files/template/default.json)创建并显式绑定内置 ID。使用同一事务写入首次提交标记。后续启动不能因一条规则内容与模板相似，就把它认作内置项。缺文件、无法解析、首次安装三种情况分别处理。
+5. **首次初始化幂等。** 仅有包内 UCI 初值且尚无用户数据时，按[本机模板](../luci-app-hako/root/usr/share/hako/template/sing-box.json)和[默认配置](../luci-app-hako/root/usr/share/hako/template/default.json)创建并显式绑定内置 ID。使用同一事务写入首次提交标记。后续启动不能因一条规则内容与模板相似，就把它认作内置项。缺文件、无法解析、首次安装三种情况分别处理。
 
 ### 4.3 提交和恢复
 
@@ -472,15 +472,15 @@ config extension 'group_hk'
 
 #### 0.1.0-r7 后端复查与回归
 
-服务启动时，设备本机将工作进程编译到 `/var/run/hako/worker.ucb`，重启后重新生成。安装包仍然分发源码。启动任务跟踪第一份有效配置快照，所有异步任务的状态查询、过期回收和超时集中在 [tasks.uc](../hako/files/ucode/manager/tasks.uc)。[scheduler.uc](../hako/files/ucode/manager/scheduler.uc) 管理应用意图，[system/apply.uc](../hako/files/ucode/system/apply.uc) 执行切换。系统观测与业务配置写队列分开。
+服务启动时，设备本机将工作进程编译到 `/var/run/hako/worker.ucb`，重启后重新生成。安装包仍然分发源码。启动任务跟踪第一份有效配置快照，所有异步任务的状态查询、过期回收和超时集中在 [tasks.uc](../luci-app-hako/root/usr/share/hako/manager/tasks.uc)。[scheduler.uc](../luci-app-hako/root/usr/share/hako/manager/scheduler.uc) 管理应用意图，[system/apply.uc](../luci-app-hako/root/usr/share/hako/system/apply.uc) 执行切换。系统观测与业务配置写队列分开。
 
 | 检查项 | 现行行为 |
 | --- | --- |
-| 远程配置和订阅 | 使用 [uclient](../hako/files/ucode/system/download.uc) 在工作进程内请求，URL 与 User-Agent 不进入命令行。实时目标走应用预检，离线发布先检查最新输入，提交标识变化后重新核对。无效内容保留原缓存 |
+| 远程配置和订阅 | 使用 [uclient](../luci-app-hako/root/usr/share/hako/system/download.uc) 在工作进程内请求，URL 与 User-Agent 不进入命令行。实时目标走应用预检，离线发布先检查最新输入，提交标识变化后重新核对。无效内容保留原缓存 |
 | 停机与重启 | 停机独立读取启停设置和代次，不解析损坏的原生配置。重启在网络核对期间排队，下载内核期间允许停机，替换 APK 时仍持有切换锁 |
 | 网络 | 根据内核进程持有的 TUN 设备和实际路由匹配接口名。核对规则的表、标记和跳转条件，仅记录实际添加的 UID 例外 |
 | 状态 | 运行实例对应的配置决定标题。系统 DNS、用户列表、WireGuard 密钥生成不再经过配置事务 |
-| 编辑和生成 | [引用遍历](../hako/files/ucode/config/references.uc) 与 [策略组成员展开](../hako/files/ucode/config/groups.uc) 各有一个入口。稳定的单项修改和系统设置按同一基准版本更新缓存，其他修改重建快照 |
+| 编辑和生成 | [引用遍历](../luci-app-hako/root/usr/share/hako/config/references.uc) 与 [策略组成员展开](../luci-app-hako/root/usr/share/hako/config/groups.uc) 各有一个入口。稳定的单项修改和系统设置按同一基准版本更新缓存，其他修改重建快照 |
 
 **同机耗时**　OpenWrt 25.12.6 x86_64，双核 QEMU TCG，1 GiB 内存，sing-box 1.15.0-beta.3，代理停止。每类交替写入 100 次，每笔保存后立即读取并比对版本。数值为本机 ubus 请求的 P95，单位为毫秒。可用 [router-save.uc](../tests/router-save.uc) 在一次性测试机复测。
 
@@ -519,10 +519,10 @@ config extension 'group_hk'
 
 ### 第一阶段实施记录
 
-开发包 `hako-next` 独立安装到 `/usr/share/hako-next/`，使用 `hako-next.init`、独立的 `ACL` 和 `/var/run/hako-next/`。新对象 `luci.hako.next` 只提供 `status` 和 `task_status`。现有插件仍持有 `luci.hako`。正式替换时删除临时开发包及测试名称，目标仍为第 3 节的两个包。
+开发包 `hako-next` 独立安装到 `/usr/share/hako-next/`，使用 `hako-next.init`、独立的 `ACL` 和 `/var/run/hako-next/`。新对象 `luci.hako.next` 只提供 `status` 和 `task_status`。现有插件仍持有 `luci.hako`。正式替换时删除临时开发包及测试名称，当前发布结构见第 3 节。
 
-- [管理器](../hako/files/ucode/manager.uc)处理信号、总线重连与定时回收。[方法声明](../hako/files/ucode/manager/rpc.uc)接受 uhttpd 注入的会话字段，不在响应中回传。任务 ID 每次发布时重新分配，只保留本次启动自检。没有配置写入、代理控制或任意任务执行接口。
-- [自检任务](../hako/files/ucode/manager/tasks.uc)异步启动[独立客户端](../hako/files/ucode/worker.uc)回查同一对象，核对任务 ID 及完成标记，3 秒超时后终止并回收。对象可见与自检成功是两个时点。运行命令见 [README](../README.md)。
+- [管理器](../luci-app-hako/root/usr/share/hako/manager.uc)处理信号、总线重连与定时回收。[方法声明](../luci-app-hako/root/usr/share/hako/manager/rpc.uc)接受 uhttpd 注入的会话字段，不在响应中回传。任务 ID 每次发布时重新分配，只保留本次启动自检。没有配置写入、代理控制或任意任务执行接口。
+- [自检任务](../luci-app-hako/root/usr/share/hako/manager/tasks.uc)异步启动[独立客户端](../luci-app-hako/root/usr/share/hako/worker.uc)回查同一对象，核对任务 ID 及完成标记，3 秒超时后终止并回收。对象可见与自检成功是两个时点。运行命令见 [README](../README.md)。
 - 测试机通过系统 ubus 和已登录 LuCI 的 `/ubus` 读取两个方法，匿名与无授权会话均被拒绝。正常停启、重启及强制结束后 procd 拉起均通过。一次强制结束后约 1.42 秒确认新实例自检成功。原 Hako、系统 ubusd、rpcd 和 uhttpd 的 PID、正式配置、网络规则及 RPC 指纹保持一致。
 - [隔离回归](../tests/router-manager.sh)覆盖总线晚启动、重复注册、断开重连、旧任务拒绝、无结果退出和超时回收。另在私有总线上用隔离的 rpcd 实例验证重载，未重载系统 rpcd。
 - 同机直接请求管理器 `status`，单客户端 1,000 次中位数 0.62 ms、P95 为 0.89 ms，四客户端合计 2,000 次中位数 1.51 ms、P95 为 2.20 ms。两组均成功，结束后管理器 RSS 为 1,284 KiB。该阶段尚无配置缓存，不能与第 1.4 节的完整原型直接比较。
@@ -530,9 +530,9 @@ config extension 'group_hk'
 ### 第二阶段实施记录
 
 - **范围。** 继续由独立服务提供 `luci.hako.next`。在第一阶段两个查询方法之外，增加只读的 `config_read`，以及写权限下的 `config_save`、`config_reload`。作用域限定为 `profile/default`。`独立预览页`复用[现有 NTP 表单](../web/src/pages/core/ntp/index.tsx)和拨号组件。配置名称与 NTP 可一次保存，其他模块仍由原服务管理。
-- **存储。** [配置存储](../hako/files/ucode/store/profile.uc)只使用 `/etc/hako-next/`。首次初始化从包内模板创建本机与默认配置，UCI 游标使用独立目录。`revision` 是每次有效提交新生成的令牌。只改名称不推进 `desired_generation`，空操作不改变令牌。此阶段代理固定关闭，`apply_state` 为 `stopped`。不提供应用、内核或网络控制。
-- **提交。** [事务模块](../hako/files/ucode/store/transaction.uc)持文件锁，在同一文件系统准备备份和候选文件，同步清单后逐一替换，最后发布 `state.json`。标记前中断恢复旧值，标记后中断核对新内容再清理。工作进程退出且结果不明确时先重新读取。手动编辑受管文件应避免与保存并发。提交时复核文件摘要，也可手动重新读取或等待 30 秒后台检查。
-- **缓存与队列。** [管理器](../hako/files/ucode/manager/cache.uc)维护单个写入队列和一份按版本发布的 NTP 编辑视图，只返回 NTP 与必要的拨号候选。保存返回已持久化的差量，不等后台预热。多个读者共用构建结果，晚到的旧版本丢弃。状态里的 `config` 可查看版本、排队数、构建数、命中数及错误。测试服务的运行目录独立于正式 Hako。
+- **存储。** [配置存储](../luci-app-hako/root/usr/share/hako/store/profile.uc)只使用 `/etc/hako-next/`。首次初始化从包内模板创建本机与默认配置，UCI 游标使用独立目录。`revision` 是每次有效提交新生成的令牌。只改名称不推进 `desired_generation`，空操作不改变令牌。此阶段代理固定关闭，`apply_state` 为 `stopped`。不提供应用、内核或网络控制。
+- **提交。** [事务模块](../luci-app-hako/root/usr/share/hako/store/transaction.uc)持文件锁，在同一文件系统准备备份和候选文件，同步清单后逐一替换，最后发布 `state.json`。标记前中断恢复旧值，标记后中断核对新内容再清理。工作进程退出且结果不明确时先重新读取。手动编辑受管文件应避免与保存并发。提交时复核文件摘要，也可手动重新读取或等待 30 秒后台检查。
+- **缓存与队列。** [管理器](../luci-app-hako/root/usr/share/hako/manager/cache.uc)维护单个写入队列和一份按版本发布的 NTP 编辑视图，只返回 NTP 与必要的拨号候选。保存返回已持久化的差量，不等后台预热。多个读者共用构建结果，晚到的旧版本丢弃。状态里的 `config` 可查看版本、排队数、构建数、命中数及错误。测试服务的运行目录独立于正式 Hako。
 - **验证。** 两个浏览器标签页使用同一版本保存，后提交者收到冲突并保留草稿。重启开发服务后编辑值和版本保持一致。通过[隔离故障测试](../tests/manager-store.sh)验证工作进程中断、读者合并、空快照保护、外部修改与损坏文件。另用 128 KiB 独立 tmpfs 模拟写满，失败时原版本保留，释放空间后重试成功。
 - **断电。** 使用无网卡的临时 QEMU 和独立写入层，在第一个文件替换并同步后强制结束虚拟机，重启后仍是原名称和 30 分钟。再次在提交标记同步后、清理前强制结束，重启后名称和 44 分钟一起保留。断电注入只在临时副本进行。
 - **耗时。** 测试机直接调用系统 ubus，默认配置 200 次命中读取的中位数为 0.81 ms，P95 为 1.05 ms。10 次单字段 NTP 保存中位数为 90.6 ms，保存后立即读取中位数约 34 ms。此处仅测隔离 NTP 视图，未覆盖浏览器完整性能目标、全部配置快照和第三阶段的应用耗时。
@@ -547,9 +547,9 @@ config extension 'group_hk'
 | `service_control` | 写 | 传入 `action` 为 `start` 或 `stop`，同时传当前 `desired_generation`。通过配置写入队列持久化测试内核的启停意图 |
 | `apply_retry` | 写 | 携带当前失败目标的 `desired_generation`，仅重试最新目标。拒绝旧页面发起的过期重试 |
 
-[应用调度](../hako/files/ucode/manager/scheduler.uc)从配置提交和启动快照取得目标。每笔保存均落盘，500 ms 合并等待和 2 s 上限只约束后台应用。准备完成后若有写入正在提交，先等提交结果。过期候选被清理，标题变更跳过应用。实际 NTP 输入与当前健康实例一致时，确认新代次并复用原 PID。
+[应用调度](../luci-app-hako/root/usr/share/hako/manager/scheduler.uc)从配置提交和启动快照取得目标。每笔保存均落盘，500 ms 合并等待和 2 s 上限只约束后台应用。准备完成后若有写入正在提交，先等提交结果。过期候选被清理，标题变更跳过应用。实际 NTP 输入与当前健康实例一致时，确认新代次并复用原 PID。
 
-[应用任务](../hako/files/ucode/system/apply.uc)持独立切换锁。取得一致输入后释放配置锁，[内核适配器](../hako/files/ucode/system/core.uc)在独立运行目录生成候选，调用 `sing-box check`，再检查候选摘要和目标代次。只有预检通过的文件才能交给 procd。就绪需要同时确认实例命令、进程命名空间、回环监听套接字归属和携带本次运行标记的 Clash API 响应。未确认期间不显示新代次已生效。
+[应用任务](../luci-app-hako/root/usr/share/hako/system/apply.uc)持独立切换锁。取得一致输入后释放配置锁，[内核适配器](../luci-app-hako/root/usr/share/hako/system/core.uc)在独立运行目录生成候选，调用 `sing-box check`，再检查候选摘要和目标代次。只有预检通过的文件才能交给 procd。就绪需要同时确认实例命令、进程命名空间、回环监听套接字归属和携带本次运行标记的 Clash API 响应。未确认期间不显示新代次已生效。
 
 最后成功的运行 ID、代次和 NTP 输入单独原子写入 `/etc/hako-next/recovery.json`，不覆盖保存队列维护的编辑版本。预检失败保留当前进程。启动失败时根据上次成功的输入重新生成并确认旧版。切换任务中断后检查持久记录与实际进程，不能确认时恢复旧版。管理器重启可认领健康实例，已知失败的代次需要修正或手动重试。测试内核异常退出后，一分钟内最多自动恢复三次。
 
@@ -570,11 +570,11 @@ config extension 'group_hk'
 | `group_update`、`profile_remote`、`profile_refresh`、`task_status` | 异步下载策略组订阅、添加及更新远程配置、查询任务进度 |
 | `router_options`、`upstream_dns`、`wireguard_keypair` | 获取表单需要的系统选项、本机 DNS 地址与 WireGuard 密钥对 |
 
-**文档和引用。** [配置目录](../hako/files/ucode/store/catalog.uc)使用独立 UCI 游标，原文与扩展仍由事务统一提交。入站改名会检查全部配置和嵌套条件，遇到不可改写的远程引用时拒绝。编辑、删除提示、订阅替换与预览调用同一套[引用遍历](../hako/files/ucode/config/editor.uc)和[类型校验](../hako/files/ucode/config/model.uc)。保留表单未编辑的原生字段。模板创建时绑定内置 ID，复制时保留扩展并重分配默认端点身份目录。
+**文档和引用。** [配置目录](../luci-app-hako/root/usr/share/hako/store/catalog.uc)使用独立 UCI 游标，原文与扩展仍由事务统一提交。入站改名会检查全部配置和嵌套条件，遇到不可改写的远程引用时拒绝。编辑、删除提示、订阅替换与预览调用同一套[引用遍历](../luci-app-hako/root/usr/share/hako/config/editor.uc)和[类型校验](../luci-app-hako/root/usr/share/hako/config/model.uc)。保留表单未编辑的原生字段。模板创建时绑定内置 ID，复制时保留扩展并重分配默认端点身份目录。
 
-**生成。** [公共生成器](../hako/files/ucode/config/render.uc)供旧版生成命令与新服务共同使用。预览与后台应用都经过同一套合并、策略组展开、前缀和冲突检查。后台应用另加`测试隔离限制`。独立内核只使用回环网络，不带入正式的 TUN、管理监听、缓存路径或登录凭据。恢复使用最后成功的隔离运行计划。实际接管和其他系统操作仍分别属于第五、六阶段。
+**生成。** [公共生成器](../luci-app-hako/root/usr/share/hako/config/render.uc)供旧版生成命令与新服务共同使用。预览与后台应用都经过同一套合并、策略组展开、前缀和冲突检查。后台应用另加`测试隔离限制`。独立内核只使用回环网络，不带入正式的 TUN、管理监听、缓存路径或登录凭据。恢复使用最后成功的隔离运行计划。实际接管和其他系统操作仍分别属于第五、六阶段。
 
-**订阅。** [调度器](../hako/files/ucode/manager/sources.uc)按来源去重，一次只运行一个网络下载，独立于编辑队列。启用时每分钟检查到期来源，间隔为零时不做周期刷新。首次配置或更换来源会主动下载。下载失败后自动更新退避，手动操作可以再次发起。[来源发布](../hako/files/ucode/store/sources.uc)复核地址、User-Agent、来源标识和启停版本，重新合并最新输入。活动配置先将候选内容与上次成功缓存分开存储，实际应用成功后再确认。停用保留缓存，删除所属配置时清理其缓存。缓存提交 ID 和表单版本分开，单独刷新节点不使无关表单草稿失效。
+**订阅。** [调度器](../luci-app-hako/root/usr/share/hako/manager/sources.uc)按来源去重，一次只运行一个网络下载，独立于编辑队列。启用时每分钟检查到期来源，间隔为零时不做周期刷新。首次配置或更换来源会主动下载。下载失败后自动更新退避，手动操作可以再次发起。[来源发布](../luci-app-hako/root/usr/share/hako/store/sources.uc)复核地址、User-Agent、来源标识和启停版本，重新合并最新输入。活动配置先将候选内容与上次成功缓存分开存储，实际应用成功后再确认。停用保留缓存，删除所属配置时清理其缓存。缓存提交 ID 和表单版本分开，单独刷新节点不使无关表单草稿失效。
 
 **验证。** 在独立测试机上验证了浏览器配置文件操作、配置预览与实际副本、原生 NTP 保存、策略组添加及右键更新。回环 HTTP 测试覆盖慢下载期间的并发编辑、首次下载、定时更新、无效内容、同名节点、同名端点被普通出站替换、停用时丢弃迟到结果、远程整份配置成功更新及失败保留。真实订阅凭据、公网服务连通性和真实 TUN 接管不在本轮测试中。
 
@@ -590,11 +590,11 @@ config extension 'group_hk'
 
 `拓扑脚本`直接在私有空间两端创建虚拟网卡。转发开关只在测试路由器内设置。`内核启动脚本`验证网络与挂载命名空间，隔离解析文件、fw4 配置目录和系统总线套接字。测试网不桥接正式 LAN 和 WAN。sing-tun 的 [OpenWrt 集成](https://github.com/SagerNet/sing-tun/blob/1f4fbb5fdec8/redirect_nftables_rules_openwrt.go)可能写入 fw4 文件并触发重载，因此测试进程还禁用了外部程序的 PATH 查找。
 
-**网络应用。** [共用规则生成器](../hako/files/ucode/system/firewall-plan.uc)接收实际选中的 LAN、设备范围及本机绕过设置。正式服务保留原有接口发现和表名，独立管理器只使用测试 LAN 与 `inet hako_next`。测试用 `inet sing-box` 和策略表由测试内核创建。[网络模块](../hako/files/ucode/system/network.uc)用 `nft -c` 预检，确认 TUN 文件描述符、必需的 TCP 和 UDP 监听归属、路由表和标记规则，再批量替换配套防火墙。UID 例外按实际优先级单独维护。网络规则变化无需重启健康内核。出站模式经 Clash API 设置并回读。
+**网络应用。** [共用规则生成器](../luci-app-hako/root/usr/share/hako/system/firewall-plan.uc)接收实际选中的 LAN、设备范围及本机绕过设置。正式服务保留原有接口发现和表名，独立管理器只使用测试 LAN 与 `inet hako_next`。测试用 `inet sing-box` 和策略表由测试内核创建。[网络模块](../luci-app-hako/root/usr/share/hako/system/network.uc)用 `nft -c` 预检，确认 TUN 文件描述符、必需的 TCP 和 UDP 监听归属、路由表和标记规则，再批量替换配套防火墙。UID 例外按实际优先级单独维护。网络规则变化无需重启健康内核。出站模式经 Clash API 设置并回读。
 
 **清理。** 启动前记录双栈策略规则，成功后保存本次实际新增的规则和防火墙内容。清理按完整规则匹配，单独回收内核建立的回环重定向路由。当前 sing-tun 的[退出清理](https://github.com/SagerNet/sing-tun/blob/1f4fbb5fdec8/tun_linux.go#L1274)按优先级区间操作，因此在结束进程前也记录该范围内的其他规则，结束后恢复被误删的条目。不得清空主规则集或按进程名批量终止服务。
 
-**事件。** [事件管理](../hako/files/ucode/manager/events.uc)监听网络接口、设备和防火墙事件。仅在配置服务绕过时订阅 procd 的服务变化，同时核对运行实例和 cgroup。独立网卡没有注册到主 netifd，因此额外观察测试内核的路由和地址变化，每 30 秒核对规则以补偿丢失的通知。事件由管理器合并并串行处理。`network_info` 返回隔离设备，`network_refresh` 请求重新核对，`apply_status.network` 展示生效状态。事件修复以当前运行计划为准，不会把上次失败的编辑版本误标为生效。
+**事件。** [事件管理](../luci-app-hako/root/usr/share/hako/manager/events.uc)监听网络接口、设备和防火墙事件。仅在配置服务绕过时订阅 procd 的服务变化，同时核对运行实例和 cgroup。独立网卡没有注册到主 netifd，因此额外观察测试内核的路由和地址变化，每 30 秒核对规则以补偿丢失的通知。事件由管理器合并并串行处理。`network_info` 返回隔离设备，`network_refresh` 请求重新核对，`apply_status.network` 展示生效状态。事件修复以当前运行计划为准，不会把上次失败的编辑版本误标为生效。
 
 **验证。** [网络回归](../tests/router-network.sh)和[测试端](../tests/network-peer.uc)验证了 IPv4、IPv6、TCP 与 UDP DNS、本机和 LAN、FakeIP 还原、TXT 上游、本机代理与 DNS 独立开关、MAC 和接口筛选、IPv6 防泄漏、关闭及恢复 TUN。另验证了服务启停、重复刷新、策略规则丢失、崩溃恢复、切换失败回退与模式切换。没有对正式 fw4 执行重载或对真实用户流量做注入。
 
@@ -631,5 +631,5 @@ config extension 'group_hk'
 ### 测试与发布边界
 
 - [测试入口和运行条件](../README.md) 涵盖前端、原生编辑、多文件事务、订阅、规则、实际切换和体量测试。CI 同时核对注册方法与 ACL。
-- [安装](../install.sh) 与 [卸载](../uninstall.sh) 以同版本前后端为单位。软件回退需恢复原包和对应备份。运行配置回退使用管理器保存的最近成功记录。
+- [安装](../install.sh) 与 [卸载](../uninstall.sh) 只管理 `luci-app-hako`。软件回退需恢复原包和对应备份。运行配置回退使用管理器保存的最近成功记录。
 - [Go + ubusio](backend-refactor.md) 仅保留为跨平台备选方案。

@@ -18,10 +18,9 @@
 
 ### M0 · 脚手架
 
-- 一个 feed 仓库，包含两个包：`hako`（后端）和 `luci-app-hako`（界面）。翻译由 po 文件自动生成 `luci-i18n-hako-zh-cn`。
-- 所有包都与架构无关（`PKGARCH:=all`），每个 OpenWrt 版本只需构建一次。
-- GitHub Actions：用 OpenWrt 25.12 SDK 构建，产出 apk。打 `v*` tag 时自动发布到 GitHub Release。
-- `install.sh` 从 GitHub Release 下载安装；`uninstall.sh` 负责卸载。暂不自建签名软件源（`feed.sh`）。
+- `luci-app-hako` 包含 ucode 管理服务、LuCI 集成和 React 界面，跨架构发布（`LUCI_PKGARCH:=all`）。
+- GitHub Actions 使用 OpenWrt 25.12 SDK 构建。推送 `v*` 标签并通过测试后，发布 `luci-app-hako.apk` 和 SHA-256 校验文件。
+- `install.sh` 下载、校验并安装 APK，`uninstall.sh` 停止服务并卸载该包。sing-box 内核独立安装。
 
 **完成标准**：CI 产出的包能装到 OpenWrt 25.12 上，LuCI 菜单里出现“Hako”。
 

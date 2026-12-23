@@ -13,7 +13,7 @@ indent_size = 4
 
 # make needs tabs, and the OpenWrt SDK formats init scripts with shfmt, which
 # indents with tabs
-[{Makefile,*.init}]
+[{**/Makefile,**/etc/init.d/*}]
 indent_style = tab
 
 # what migrate.uc writes through UCI, compared as it is
