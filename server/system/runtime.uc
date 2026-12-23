@@ -1,21 +1,17 @@
 'use strict';
-import { readfile, access, popen, stat, open } from 'fs';
+import { readfile, access, popen } from 'fs';
 import { connect } from 'ubus';
-import * as socket from 'socket';
 import { cursor } from 'uci';
 import { router_users, router_groups, router_services } from './accounts.uc';
-import { clash_api, clash_request } from '../core/clash.uc';
-import { dns_inbound, tun_route, tun_route_params } from '../network/tun.uc';
+import { log_read, events } from './logs.uc';
+import { latency, delay } from './latency.uc';
+import { clash_api, clash_request, select, outbounds } from '../core/clash.uc';
+import { dns_inbound } from '../network/tun.uc';
 import { instance, checked_plan, owns_listener } from '../core/process.uc';
 
 const CORE = '/usr/bin/sing-box';
 const COMMON = '/usr/share/hako/common.sh';
 const CORE_INSTALL = '/usr/share/hako/core-install.sh';
-const DELAY_TIMEOUT = 5000;
-const DELAY_TIMEOUT_MAX = 15000;
-const LOG_DIR = '/var/log/hako';
-const LOG_NAMES = [ 'app', 'core' ];
-const LOG_BYTES = 256 * 1024;
 // the leases dnsmasq writes, as OpenWrt sets it up by default
 const DHCP_LEASES = '/tmp/dhcp.leases';
 // the upstream servers of dnsmasq, those of the WAN
@@ -23,8 +19,6 @@ const UPSTREAM_DNS = '/tmp/resolv.conf.d/resolv.conf.auto';
 // what the external address is asked of when the WAN has a private one: a
 // service in the mainland, which the rules let go out directly
 const EXTERNAL_IP_URL = 'https://ip.3322.net';
-// the latest events of the plugin log
-const EVENTS = 20;
 
 /** @param {string} cmd */
 function command_output(cmd) {
@@ -171,146 +165,23 @@ function private_ipv4(address) {
   return type(address) == 'string' && match(address, /^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2[0-9]|3[01])\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)/) != null;
 }
 
-// the mark of the connections of sing-box itself, which the firewall and the
-// routes of the tun leave alone: an explicit route.default_mark or the output
-// mark of auto_redirect with a tun
-/** @param {object|null} config */
-function own_mark(config) {
-  if (!config) return null;
-  if (config.route?.default_mark > 0)
-    return config.route.default_mark;
-
-  const tun = tun_route(config);
-  return tun?.auto_redirect ? +tun_route_params(config)[3] : null;
-}
-
-/** @param {array} start */
-function elapsed_ms(start) {
-  const now = clock(true);
-  return int((now[0] - start[0]) * 1000 + (now[1] - start[1]) / 1000000);
-}
-
-// one A query for www.qq.com straight to a server, marked as sing-box's own
-// so neither the firewall nor a tun takes it over: the milliseconds to the
-// answer, or null
-/**
- * @param {string} server
- * @param {integer|null} mark
- */
-function dns_ms(server, mark) {
-  const sk = socket.create(socket.AF_INET, socket.SOCK_DGRAM);
-  if (!sk)
-    return null;
-
-  if (mark)
-    sk.setopt(socket.SOL_SOCKET, socket.SO_MARK, mark);
-  sk.setopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, { sec: 2, usec: 0 });
-
-  /** @param {integer} n */
-  const u16 = (n) => chr(n >> 8, n & 255);
-  let query = u16(0x4861) + u16(0x0100) + u16(1) + u16(0) + u16(0) + u16(0);
-  for (let label in [ 'www', 'qq', 'com' ])
-    query += chr(length(label)) + label;
-  query += chr(0) + u16(1) + u16(1);
-
-  let ms = null;
-  if (sk.connect(server, 53)) {
-    const start = clock(true);
-    if (sk.send(query) && length(sk.recv(512) ?? ''))
-      ms = elapsed_ms(start);
-  }
-
-  sk.close();
-  return ms;
-}
-
-// the round trip of one ping, in milliseconds, or null
-/** @param {string|null} address */
-function ping_ms(address) {
-  if (type(address) != 'string' || !match(address, /^[0-9a-fA-F.:]+$/))
-    return null;
-
-  const out = command_output(`ping -c 1 -W 2 ${address} 2>/dev/null`) ?? '';
-  const time = match(out, /time=([0-9.]+) ?ms/);
-
-  return time ? int(+time[1] + 0.5) : null;
-}
-
-// the clash API of the running sing-box, or why it is not available
-function instance_pid() {
-  return instance()?.pid;
-}
-
-function running_config() {
-  const active = instance();
-  return active && active.pid ? checked_plan(active.id) : null;
-}
-
 function running_clash_api() {
   const active = instance();
   if (!active || !active.pid) return { error: 'not_running' };
-  const api = clash_api(checked_plan(active.id));
-  if (!api) return { error: 'no_clash_api' };
-  if (!owns_listener(active.pid, api.port)) return { error: 'unreachable' };
-  return { api };
-}
-
-/** @param {string|null} value */
-function duration_ms(value) {
-  const units = { ms: 1, s: 1000, m: 60000 };
-  let total = 0, rest = value ?? '';
-
-  if (type(rest) != 'string' || !length(rest))
-    return null;
-
-  while (length(rest)) {
-    const part = match(rest, /^([0-9]+)(ms|s|m)/);
-    if (!part)
-      return null;
-
-    total += +part[1] * units[part[2]];
-    rest = substr(rest, length(part[0]));
-  }
-
-  return total;
-}
-
-// percent-encode a path segment, for group and outbound names
-/** @param {string} value */
-function escape_path(value) {
-  let path = '';
-  for (let i = 0; i < length(value); i++) {
-    const c = substr(value, i, 1);
-    path += match(c, /^[A-Za-z0-9._~-]$/) ? c : sprintf('%%%02X', ord(value, i));
-  }
-  return path;
-}
-
-// Policy and activity use the same test URL and timeout. URLTest groups
-// use their own URL in sing-box.
-/**
- * @param {object} api
- * @param {string} name
- * @param {boolean} group
- */
-function request_delay(api, name, group) {
-  const uci = cursor() ?? die('settings_invalid');
-  const url = uci.get('hako', 'latency', 'url');
-  const timeout = min(duration_ms(uci.get('hako', 'latency', 'timeout')) || DELAY_TIMEOUT, DELAY_TIMEOUT_MAX);
-  if (url && (type(url) != 'string' || (!group && !match(url, /^https:\/\//))))
-    return { status: 400, data: { message: '测速地址必须使用 HTTPS' } };
-  let query = `timeout=${timeout}`;
-  if (type(url) == 'string' && length(url))
-    query += `&url=${escape_path(url)}`;
-  return clash_request(api, 'GET', `/${group ? 'group' : 'proxies'}/${escape_path(name)}/delay?${query}`);
+  const config = checked_plan(active.id);
+  const api = clash_api(config);
+  if (!api) return { config, error: 'no_clash_api' };
+  if (!owns_listener(active.pid, api.port)) return { config, error: 'unreachable' };
+  return { api, config };
 }
 
 /** @param {{args: object}} req */
 function status(req) {
-  const pid = instance_pid();
+  const active = instance();
+  const pid = active?.pid;
   const uci = cursor() ?? die('settings_invalid');
   const profile = req.args.running_profile || uci.get('hako', 'main', 'profile') || '';
-  const config = pid ? running_config() : null;
+  const config = active && active.pid ? checked_plan(active.id) : null;
   return {
     profile, profile_title: uci.get('hako', 'profile_' + profile, 'title') || profile,
     uptime: pid ? process_uptime(pid) : null, version: trim(readfile('/usr/share/hako/version') ?? ''),
@@ -340,7 +211,7 @@ function overview(req) {
   const own = {};
   for (let address in net.own)
     own[address] = true;
-  for (let inbound in running_config()?.inbounds ?? [])
+  for (let inbound in running.config?.inbounds ?? [])
     for (let address in inbound.address ?? [])
       if (type(address) == 'string') own[split(address, '/')[0]] = true;
 
@@ -367,38 +238,6 @@ function overview(req) {
 }
 
 /** @param {object} req */
-function latency(req) {
-  const net = network_state();
-  const config = running_config();
-  // dns_ms uses an IPv4 socket.
-  const server = filter(upstream_dns(), (address) => type(address) == 'string' && index(address, ':') < 0)[0];
-
-  const gateway = net.wan?.gateway;
-  const result = {
-    gateway: type(gateway) == 'string' && gateway ? { address: gateway, ms: ping_ms(gateway) } : null,
-    dns: server ? { server: server, ms: dns_ms(server, instance_pid() ? own_mark(config) : null) } : null,
-    proxy: null
-  };
-
-  const running = running_clash_api();
-  if (running.error)
-    return result;
-
-  // the default outbound, followed through the groups to the node it uses
-  const proxies = clash_request(running.api, 'GET', '/proxies')?.data?.proxies ?? {};
-  let name = config?.route?.final;
-  for (let hops = 0; name && proxies[name]?.now && hops < 10; hops++)
-    name = proxies[name].now;
-  if (!name || !proxies[name])
-    return result;
-
-  const resp = request_delay(running.api, name, false);
-  result.proxy = { name: name, type: lc(proxies[name].type ?? ''), ms: resp && resp.status == 200 ? resp.data?.delay : null };
-
-  return result;
-}
-
-/** @param {object} req */
 function external_ip(req) {
   const address = network_state().wan?.address;
   if (type(address) == 'string' && address && !private_ipv4(address))
@@ -406,120 +245,6 @@ function external_ip(req) {
 
   const out = trim(command_output(`uclient-fetch -q -T 5 -O - ${EXTERNAL_IP_URL} 2>/dev/null`) ?? '');
   return match(out, /^[0-9a-fA-F.:]+$/) ? { address: out, source: 'service' } : { error: 'unreachable' };
-}
-
-/** @param {{args: object}} req */
-function log_read(req) {
-  const name = req.args?.name;
-  if (!(name in LOG_NAMES))
-    return { error: 'invalid log' };
-
-  const path = `${LOG_DIR}/${name}.log`;
-  const size = stat(path)?.size ?? 0;
-
-  // a log smaller than the offset was rotated or emptied: start over
-  let offset = max(0, +(req.args?.offset ?? 0));
-  if (offset > size)
-    offset = 0;
-
-  const start = (size - offset > LOG_BYTES) ? size - LOG_BYTES : offset;
-  let content = '';
-
-  if (size > start) {
-    const file = open(path);
-    if (file) {
-      file.seek(start);
-      content = file.read(LOG_BYTES) ?? '';
-      file.close();
-    }
-
-    // skip the partial first line when starting mid-file
-    if (start > offset)
-      content = substr(content, index(content, '\n') + 1);
-  }
-
-  return { content: content, size: size };
-}
-
-/** @param {object} req */
-function events(req) {
-  const text = log_read({ args: { name: 'app' } }).content;
-  const content = type(text) == 'string' ? trim(text) : '';
-  const lines = length(content) ? split(content, '\n') : [];
-
-  return { events: reverse(slice(lines, -EVENTS)) };
-}
-
-/** @param {object} req */
-function outbounds(req) {
-  const running = running_clash_api();
-  if (running.error)
-    return { available: false, reason: running.error };
-
-  const resp = clash_request(running.api, 'GET', '/proxies');
-  if (!resp || resp.status != 200)
-    return { available: false, reason: 'unreachable' };
-
-  const names = [], groups = {}, delays = {}, measuredAt = {};
-
-  for (let name, proxy in resp.data?.proxies ?? {}) {
-    // GLOBAL is added by the clash API itself
-    if (name == 'GLOBAL')
-      continue;
-
-    const latest = proxy.history?.[-1];
-
-    push(names, name);
-
-    if (latest?.delay > 0) {
-      delays[name] = latest.delay;
-      if (latest.time) measuredAt[name] = latest.time;
-    }
-
-    if (type(proxy.all) == 'array')
-      groups[name] = { type: lc(proxy.type), now: proxy.now, all: proxy.all };
-  }
-
-  return { available: true, names: names, groups: groups, delays: delays, measuredAt: measuredAt };
-}
-
-/** @param {{args: object}} req */
-function select(req) {
-  const running = running_clash_api();
-  if (running.error)
-    return { result: false, error: running.error };
-
-  const group = req.args?.group, outbound = req.args?.outbound;
-  if (!group || !outbound)
-    return { result: false, error: 'invalid arguments' };
-
-  const resp = clash_request(running.api, 'PUT', `/proxies/${escape_path(group)}`,
-    sprintf('%J', { name: outbound }));
-
-  return { result: resp?.status == 204 };
-}
-
-/** @param {{args: object}} req */
-function delay(req) {
-  const running = running_clash_api();
-  if (running.error)
-    return { result: false, error: running.error };
-
-  const group = req.args?.group, node = req.args?.node;
-  const name = group ?? node;
-  if (type(name) != 'string' || !length(name) || (group != null && node != null))
-    return { result: false, error: 'invalid arguments' };
-
-  const resp = request_delay(running.api, name, group != null);
-  if (node && resp?.status in [ 503, 504 ])
-    return { result: true, delays: {} };
-  if (!resp || resp.status != 200)
-    return { result: false, error: resp?.data?.message ?? 'unreachable' };
-
-  const delays = node ? {} : (resp.data ?? {});
-  if (node && resp.data?.delay > 0)
-    delays[node] = resp.data.delay;
-  return { result: true, delays: delays };
 }
 
 /** @param {object} req */
@@ -547,7 +272,14 @@ function wireguard_keypair() {
 const methods = {
   upstream_dns: () => ({ addresses: upstream_dns() }),
   router_options: () => ({ users: router_users(), groups: router_groups(), services: sort(keys(router_services())) }),
-  wireguard_keypair, status, overview, latency, external_ip, events, log_read, outbounds, select, delay, core_latest };
+  wireguard_keypair, status, overview, external_ip, events, log_read, core_latest,
+  latency: () => latency(network_state().wan, upstream_dns(), running_clash_api()),
+  outbounds: () => outbounds(running_clash_api()),
+  /** @param {{args: object}} req */
+  select: req => select(running_clash_api(), req.args),
+  /** @param {{args: object}} req */
+  delay: req => delay(running_clash_api(), req.args)
+};
 
 /**
  * @param {string} method

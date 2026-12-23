@@ -16,9 +16,11 @@ if (kind == 'shutdown') {
 }
 const job = ARGV[1] ?? die('missing job directory');
 const base = ARGV[2] ?? die('missing configuration directory');
+const lease = fs.open(job + '/input') ?? die('missing task input');
+if (!lease.lock('s')) die('cannot lock task input');
 const request = load_document(job + '/input');
 let response;
-if (kind in ['prepare', 'activate', 'halt', 'reconcile', 'network'] && base == '/etc/hako') {
+if (kind in ['prepare', 'activate', 'halt', 'cleanup', 'reconcile', 'network'] && base == '/etc/hako') {
   try { response = apply_job(kind, request, job); }
   catch (e) {
     const code = '' + e;

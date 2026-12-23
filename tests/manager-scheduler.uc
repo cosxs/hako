@@ -43,6 +43,7 @@ function worker(ctx, kind, args, done) {
       app.refresh('audit');
     } else if (kind == 'network') {
       app.reload(true);
+      check(app.status().apply_state == 'pending', 'network audit exposed a stale terminal state');
       app.reload(false);
       done(online);
     } else if (kind == 'prepare') {

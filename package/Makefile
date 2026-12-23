@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 LUCI_NAME:=luci-app-hako
 PKG_VERSION:=0.1.0
-PKG_RELEASE:=10
+PKG_RELEASE:=13
 
 HAKO_SERVER:=$(abspath $(CURDIR)/../server)
 PKG_FILE_DEPENDS:=$(HAKO_SERVER)

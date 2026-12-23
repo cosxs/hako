@@ -14,6 +14,9 @@ export function maintenance(kind, request, job) {
   if (kind == 'rotate')
     return { ok: system('. /usr/share/hako/common.sh; rotate_logs') == 0 };
   if (kind == 'install') {
+    // This lock also covers a worker left behind by a manager restart.
+    const owner = fs.open(base + '/install.lock', 'a', 0600);
+    if (!owner || !owner.lock('xn')) return { error: 'busy' };
     const path = job + '/package.apk';
     const log = base + '/install-' + request.task_id + '.log';
     if (request.source == 'upload') {
@@ -25,7 +28,10 @@ export function maintenance(kind, request, job) {
       return { ok: false };
     // Stop and network cleanup remain possible throughout the download.
     const lock = switch_lock();
-    const rc = system('/usr/share/hako/core-install.sh install ' + path + ' >>' + log + ' 2>&1', 90000);
+    if (fs.stat(job + '/cancel') || fs.stat(base + '/stopping') ||
+        match(fs.readfile('/proc/self/status') ?? '', /\nPPid:[ \t]+1\n/))
+      return { error: 'cancelled' };
+    const rc = system('/usr/share/hako/core-install.sh install ' + path + ' >>' + log + ' 2>&1');
     lock.close();
     return { ok: !rc };
   }

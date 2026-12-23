@@ -28,14 +28,25 @@ import { uuid } from './core/process.uc';
 
 const deadlines = {
   snapshot: 12000, verify: 12000, fetch: 28000, system: 32000, install: 600000,
-  activate: 16000, reconcile: 16000, network: 16000, halt: 105000
+  activate: 16000, reconcile: 16000, network: 16000, halt: 105000, cleanup: 105000
 };
+
+/** @param {string} job */
+function cleanup(job) {
+  for (let name in ['input', 'output', 'cancel', 'hako', 'delta/hako', 'package.apk', 'download', 'check.json', 'candidate.json', 'secret', 'tag', 'out', 'err', 'url', 'agent']) fs.unlink(job + '/' + name);
+  fs.rmdir(job + '/delta');
+  fs.rmdir(job);
+}
 
 // Keep public task state separate from requests, profile bodies and URLs.
 // The startup task reports actual snapshot readiness, not a synthetic RPC.
-/** @param {string} dir */
-export function registry(dir) {
+/**
+ * @param {string} dir
+ * @param {Task} [install]
+ */
+export function registry(dir, install) {
   const entries = {};
+  if (install) entries[install.task_id] = install;
   /**
    * @param {string} kind
    * @param {string} [state]
@@ -79,23 +90,34 @@ export function registry(dir) {
     }
     return task;
   }
-  const reap = loop.interval(30000, () => {
+  function reap() {
+    const now = time();
     for (let id in keys(entries)) {
       const task = entries[id];
-      if (!task.finished || time() - task.finished <= 120) continue;
+      if (!task.finished || now - task.finished <= 120) continue;
       if (task.kind == 'install') fs.unlink(dir + '/install-' + id + '.log');
       delete entries[id];
     }
-  }) ?? die('timer_failed');
-  return { startup, create, finish, status, close: () => reap.cancel() };
+    // A manager crash skips child callbacks. Never reclaim a directory a
+    // surviving worker still owns, even during a long APK installation.
+    for (let name in fs.lsdir(dir) ?? []) {
+      const path = dir + '/' + name;
+      const stat = fs.lstat(path);
+      if (!stat || now - stat.mtime < 30) continue;
+      if (stat.type == 'directory' && match(name, /^job\.[A-Za-z0-9]{6}$/)) {
+        const input = fs.open(path + '/input');
+        if (input ? input.lock('xn') : !fs.lstat(path + '/input')) cleanup(path);
+        input?.close();
+      } else if (stat.type == 'file' && now - stat.mtime > 120) {
+        const id = match(name, /^source-([0-9a-f-]{36})$/)?.[1] ??
+          match(name, /^install-([0-9a-f-]{36})\.log$/)?.[1];
+        if (id && !entries[id]) fs.unlink(path);
+      }
+    }
+  }
+  const timer = loop.interval(30000, reap) ?? die('timer_failed');
+  return { startup, create, finish, status, reap, close: () => timer.cancel() };
 };
-
-/** @param {string} job */
-function cleanup(job) {
-  for (let name in ['input', 'output', 'hako', 'delta/hako', 'package.apk', 'download', 'check.json', 'candidate.json', 'secret', 'tag', 'out', 'err', 'url', 'agent']) fs.unlink(job + '/' + name);
-  fs.rmdir(job + '/delta');
-  fs.rmdir(job);
-}
 
 // Each worker owns a single private directory. A successful exit alone is
 // insufficient: uloop may also report code 0 for a signal exit.
@@ -124,6 +146,13 @@ export function run(ctx, kind, request, callback) {
   /** @param {string} reason */
   function stop(reason) {
     if (!child || failure) return;
+    if (kind == 'install') {
+      // The worker checks this at the fetch -> install boundary. Never kill
+      // a package transaction or release its lock while apk is writing.
+      cancelled = reason == 'cancelled';
+      fs.writefile(job + '/cancel', reason);
+      return;
+    }
     failure = reason;
     cancelled = reason == 'cancelled';
     system(['/bin/kill', '-KILL', '' + child.pid()]);

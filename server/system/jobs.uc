@@ -27,10 +27,12 @@ import { run } from '../tasks.uc';
 /**
  * @param {ManagerContext} ctx
  * @param {{status: function, reload: function}} apply
+ * @param {{task: object, cancel: function, apply: object}} installation
  */
-export function system_tasks(ctx, apply) {
+export function system_tasks(ctx, apply, installation) {
   const active = {};
-  let seq = 0, installer, install, rotation, day, closed = false;
+  installation.apply = apply;
+  let seq = 0, rotation, day, closed = false;
   /**
    * @param {RpcRequest} req
    * @param {string} method
@@ -55,7 +57,7 @@ export function system_tasks(ctx, apply) {
    */
   function summary(req, current) {
     const state = current();
-    const stamp = sprintf('%J', [state.config.revision, state.core_pid, state.running_profile, install?.state]);
+    const stamp = sprintf('%J', [state.config.revision, state.core_pid, state.running_profile, installation.task?.state]);
     if (cached && cached.key == stamp && clock(true)[0] - cached.at < 3)
       return req.reply({ ...cached.value, ...current() });
     if (length(pending) >= 32) return req.reply({ error: 'busy' });
@@ -96,27 +98,28 @@ export function system_tasks(ctx, apply) {
   rotate();
   return {
     query, summary,
-    installing: () => !!installer,
+    installing: () => !!installation.cancel,
     /** @param {RpcRequest} req */
     install: function(req) {
       const source = req.args.source;
       if (!ctx.live || !(source in ['github','upload'])) return req.reply({ error: 'invalid_source' });
-      if (installer || apply.status().active_generation) return req.reply({ error: 'busy' });
+      if (installation.cancel || apply.status().active_generation) return req.reply({ error: 'busy' });
       const id = req.args.upload_id;
       if (source == 'upload' && (type(id) != 'string' || !match(id, /^[0-9a-f]{32}$/) ||
           fs.lstat(ctx.dir + '/uploads/' + id + '.apk')?.type != 'file'))
         return req.reply({ error: 'invalid_upload' });
-      install = ctx.tasks.create('install');
-      installer = run(ctx, 'install', { source, id, task_id: install.task_id }, (result) => {
-        installer = null;
-        ctx.tasks.finish(install, result.ok ? null : (result.error || 'install_failed'));
-        if (closed) return;
-        if (result.ok) apply.reload(true);
+      const task = ctx.tasks.create('install');
+      installation.task = task;
+      installation.cancel = run(ctx, 'install', { source, id, task_id: task.task_id }, (result) => {
+        installation.cancel = null;
+        ctx.tasks.finish(task, result.ok ? null : (result.error || 'install_failed'));
+        if (result.ok) installation.apply?.reload(true);
       });
-      req.reply({ task_id: install.task_id, state: install.state });
+      req.reply({ task_id: task.task_id, state: task.state });
     },
     close: function() {
       closed = true;
+      installation.apply = null;
       midnight.cancel();
       if (rotation) rotation();
       for (let id, stop in active) if (stop) stop();

@@ -103,10 +103,10 @@ export function application(ctx, store, dispatch) {
     queued = true;
     first ??= now;
     due = immediate ? now : min(now + 500, first + 2000);
-    if (!job) {
-      phase = 'pending';
-      timer?.set(max(1, due - now));
-    }
+    // A network audit keeps the previous terminal phase until an edit is
+    // queued. Its completion will arm the timer for the new generation.
+    if (!job || job.kind == 'network') phase = 'pending';
+    if (!job) timer?.set(max(1, due - now));
   }
 
   /**
@@ -141,6 +141,7 @@ export function application(ctx, store, dispatch) {
     job = null;
     if (closed) return;
     const newer = target.generation != desired.generation || queued;
+    if (kind == 'cleanup' && result.error) netError = result.error;
     if (kind == 'network') {
       lastRefresh = time();
       netError = result.network_error ?? result.error;
@@ -205,7 +206,8 @@ export function application(ctx, store, dispatch) {
       failure = { generation: desired.generation, stage: 'network', code: netError };
     }
     if (kind != 'network' || result.network?.changed) {
-      if (failure) log(sprintf('第 %d 代应用失败 (%s, %s)', target.generation, failure.code, failure.rollback));
+      if (failure?.code == 'restart_limit') log('内核连续退出，已撤销接管并暂停自动重启');
+      else if (failure) log(sprintf('第 %d 代应用失败 (%s, %s)', target.generation, failure.code, failure.rollback));
       else if (result.stopped) log('代理已停止，已清理接管规则');
       else if (live.pid && live.applied === desired.generation) log(sprintf('第 %d 代已生效，PID %d', target.generation, live.pid));
     }
@@ -287,14 +289,14 @@ export function application(ctx, store, dispatch) {
   }) ?? die('timer_failed');
   timer = loop.timer(-1, advance) ?? die('timer_failed');
   const watch = loop.interval(1000, function() {
-    if (!desired.enabled || job || !live.pid || store().installing) return;
+    if (!desired.enabled || job || prepared || queued || !live.pid || store().installing) return;
     if (fs.readlink('/proc/' + live.pid + '/exe') == '/usr/bin/sing-box') return;
     live = {};
     const now = millis();
     restarts = filter(restarts, (t) => now - t < 60000);
     if (length(restarts) >= 3) {
-      phase = 'failed';
-      failure = { generation: desired.generation, stage: 'recover', code: 'restart_limit' };
+      phase = 'stopping';
+      execute('cleanup', { generation: desired.generation });
       return;
     }
     stats.recoveries++;

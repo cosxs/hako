@@ -60,4 +60,65 @@ function clash_request(api, method, path, body) {
   }
 }
 
-export { clash_api, clash_request };
+// percent-encode a path segment, for group and outbound names
+/** @param {string} value */
+function escape_path(value) {
+  let path = '';
+  for (let i = 0; i < length(value); i++) {
+    const c = substr(value, i, 1);
+    path += match(c, /^[A-Za-z0-9._~-]$/) ? c : sprintf('%%%02X', ord(value, i));
+  }
+  return path;
+}
+
+/** @param {{api: object, error: string}} running */
+function outbounds(running) {
+  if (running.error)
+    return { available: false, reason: running.error };
+
+  const resp = clash_request(running.api, 'GET', '/proxies');
+  if (!resp || resp.status != 200)
+    return { available: false, reason: 'unreachable' };
+
+  const names = [], groups = {}, delays = {}, measuredAt = {};
+
+  for (let name, proxy in resp.data?.proxies ?? {}) {
+    // GLOBAL is added by the clash API itself
+    if (name == 'GLOBAL')
+      continue;
+
+    const latest = proxy.history?.[-1];
+
+    push(names, name);
+
+    if (latest?.delay > 0) {
+      delays[name] = latest.delay;
+      if (latest.time) measuredAt[name] = latest.time;
+    }
+
+    if (type(proxy.all) == 'array')
+      groups[name] = { type: lc(proxy.type), now: proxy.now, all: proxy.all };
+  }
+
+  return { available: true, names: names, groups: groups, delays: delays, measuredAt: measuredAt };
+}
+
+/**
+ * @param {{api: object, error: string}} running
+ * @param {{group: string, outbound: string}} args
+ */
+function select(running, args) {
+  if (running.error)
+    return { result: false, error: running.error };
+
+  const group = args?.group, outbound = args?.outbound;
+  if (!group || !outbound)
+    return { result: false, error: 'invalid arguments' };
+
+  const resp = clash_request(running.api, 'PUT', `/proxies/${escape_path(group)}`,
+    sprintf('%J', { name: outbound }));
+
+  return { result: resp?.status == 204 };
+}
+
+export { clash_api, clash_request, escape_path, outbounds, select };

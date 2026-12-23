@@ -72,6 +72,22 @@ function error_code(err) {
 export function apply_job(kind, request, job) {
   const lock = core.switch_lock();
   const generation = request.generation;
+  // A crashed core cannot release DNS redirects. Release them even if the
+  // profile is damaged, without changing the user's enable flag.
+  if (kind == 'cleanup') {
+    require_ok(!core.instance()?.pid, 'service_conflict');
+    stop();
+    core.prune(null);
+    const failure = { generation, stage: 'recover', code: 'restart_limit' };
+    const path = root + '/' + history;
+    try {
+      const prior = fs.stat(path) ? document(fs.readfile(path)) : {};
+      replace(path, { good: prior.good, failure });
+    } catch (e) {
+      warn('hako: unable to record restart limit\n');
+    }
+    return { stopped: true, failure };
+  }
   if (kind == 'halt') {
     // Check the stop intent alone. A damaged JSON document must never
     // prevent an owned proxy from being stopped.
@@ -141,6 +157,10 @@ export function apply_job(kind, request, job) {
   }
 
   if (kind == 'reconcile' || kind == 'network') {
+    // A bus reconnect must not restart a crash loop. An explicit retry
+    // goes through prepare/activate and replaces the failure receipt.
+    if (!active?.pid && record.failure?.code == 'restart_limit' && record.failure.generation === generation)
+      return { stopped: true, failure: record.failure };
     if (good && active?.id === good.id && core.ready(active)) {
       try {
         mode = core.outbound_mode(active, good.router.mode);

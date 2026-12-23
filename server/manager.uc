@@ -23,6 +23,8 @@ const info = {
 };
 
 const started = clock(true)[0];
+// An installation belongs to the process, not to a ubus connection.
+const installation = {};
 let bus, object, reconnect, config, apply, events, maintenance, stopping = false, retry = 250;
 gc('stop');
 loop.init();
@@ -49,15 +51,16 @@ function publish() {
     return;
   }
 
-  ctx.tasks = registry(dir);
+  ctx.tasks = registry(dir, installation.task);
   if (ctx.live) ctx.log = '/var/log/hako/app.log';
   apply = application(ctx, () => ({ ...config?.status(), installing: maintenance?.installing() }), run);
-  maintenance = system_tasks(ctx, apply);
+  maintenance = system_tasks(ctx, apply, installation);
   config = configuration(ctx, apply);
   object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live));
   if (!object)
     die('Unable to publish ' + info.object + ': ' + bus.error());
 
+  ctx.tasks.reap();
   retry = 250;
   if (ctx.live) events = network_events(bus, apply);
 }
@@ -80,4 +83,5 @@ while (!stopping) {
   bus = object = null;
   if (!stopping) warn('hako: ubus disconnected, reconnecting\n');
 }
+if (installation.cancel) installation.cancel();
 loop.done();

@@ -276,7 +276,10 @@ export function before_stop() {
         !(row in owned);
     });
   }
-  if (length(saved['-4']) || length(saved['-6'])) record({ ...state, protected: saved });
+  // After activation an empty snapshot is authoritative too: another
+  // service may have withdrawn the last rule since the original baseline.
+  if (state.owned || length(saved['-4']) || length(saved['-6']))
+    record({ ...state, protected: saved });
 };
 
 /**

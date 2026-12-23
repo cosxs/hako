@@ -27,6 +27,20 @@ src="$root/server"
 cp -R "$src/." "$root/package/root/usr/share/hako/template" "$tmp/"
 echo test > "$tmp/version"
 ucode "$root/tests/manager-scheduler.uc"
+# Exercise the real task runner without invoking apk or changing any service.
+mkdir "$tmp/jobs"
+cat > "$tmp/jobs/mock.uc" <<'EOF'
+import * as fs from 'fs';
+const job = ARGV[1];
+if (ARGV[0] == 'install') sleep(450);
+fs.writefile(job + '/output', '{"ok":true}');
+EOF
+for name in job.123456 job.654321; do
+  mkdir "$tmp/jobs/$name"
+  echo '{}' > "$tmp/jobs/$name/input"
+  touch -t 200001010000 "$tmp/jobs/$name"
+done
+ucode "$root/tests/manager-jobs.uc" "$tmp/jobs"
 start_bus() {
   /sbin/ubusd -s "$socket" -A "$tmp/acl" &
   bus=$!

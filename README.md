@@ -73,6 +73,8 @@ procd 启动 [ucode 管理器](server/manager.uc)，由其独占 `luci.hako`。L
 
 保存成功表示修改已写入设备。管理器合并连续修改，在后台完成预检、切换和就绪确认。页面标题旁显示应用进度。失败时保留已保存的编辑内容，尝试恢复上一次可运行的配置。可修改后再次保存，或点击「重试」。
 
+sing-box 异常退出后，Hako 会在一分钟内最多自动恢复三次。再次退出达到上限时，Hako 撤销 DNS 重定向、防火墙和策略路由接管，保留启用设置并显示 `restart_limit`。排除故障后点击「重试」即可恢复接管。
+
 ```sh
 ubus call luci.hako status
 ubus call luci.hako apply_status
@@ -142,6 +144,8 @@ SDK 在 `bin/packages/<架构>/hako/` 下生成 `luci-app-hako-<版本>-r<修订
 **以下两项会修改运行配置，只在使用默认配置的专用 OpenWrt 虚拟机上分别执行。** `ucode tests/router-apply.uc --disposable` 验证合并、端口冲突、失败回退、重试与停机。使用独立的 192.168.72.0/24 测试 LAN、网关 192.168.72.1、已启用双栈 TUN 和 kmod-veth 时，运行 `sh tests/router-network.sh --disposable` 验证 DNS、网络事件、自愈和规则清理。
 
 专用测试机还可运行 `ucode tests/router-control.uc --disposable`。该测试在默认配置运行时注入配置损坏，验证失败回退显示、停机和恢复。代理关闭且使用初始模板时，`ucode tests/router-save.uc --disposable` 交替写入日志保留天数和 NTP 间隔，分别记录保存与紧随其后的读取耗时。
+
+`sh tests/router-crash.sh --disposable` 只用于刚启动默认 TUN 配置的一次性虚拟机。它会连续终止四次内核并重启管理器，核对接管清理、其他路由保留、失败状态和手动重试。不要在承载实际流量的设备上运行。
 
 同一测试环境中，`ucode tests/router-load.uc --disposable` 临时关闭代理并在配置副本中测量 100、500、1,000 个节点的读取延迟。`sh tests/router-soak.sh --disposable` 默认运行 24 小时，反复检查提交、缓存、DNS、应用回退和管理器重启。两项测试都需要专用虚拟机，不要并发执行。
 
