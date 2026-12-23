@@ -27,7 +27,7 @@ jobs:
             exit 1
           fi
 
-      # The SDK has no Node, so build the frontend into package/root first.
+      # Build web/dist before the SDK packages the static assets.
       - uses: pnpm/action-setup@v6
         with:
           version: 12
@@ -40,8 +40,7 @@ jobs:
 
       - name: check manager packaging and RPC permissions
         run: |
-          sh -n scripts/install.sh
-          sh -n scripts/uninstall.sh
+          for file in scripts/*.sh package/scripts/*.sh package/hako.init; do sh -n "$file"; done
           python3 tests/check-package.py
 
       - name: build frontend
@@ -51,7 +50,7 @@ jobs:
           pnpm lint
           pnpm test
           pnpm build
-          test -f ../package/root/www/hako/index.html
+          test -s dist/index.html
           if command -v google-chrome >/dev/null; then
             export CHROME_BIN="$(command -v google-chrome)"
           else
@@ -70,7 +69,7 @@ jobs:
             if curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" \
                "https://raw.githubusercontent.com/SagerNet/sing-$kind/rule-set/$file" &&
                [ "$(head -c 3 "$RUNNER_TEMP/$file")" = SRS ]; then
-              mv "$RUNNER_TEMP/$file" "package/root/usr/share/hako/rule-set/$file"
+              mv "$RUNNER_TEMP/$file" "package/rule-set/$file"
             else
               echo "::warning::$file not updated, shipping the one in the repository"
             fi
@@ -144,7 +143,7 @@ jobs:
 
       - name: install sing-box
         run: |
-          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' package/root/usr/share/hako/common.sh)
+          SING_BOX_VERSION=$(sed -n 's/^CORE_MIN_VERSION="\([^"]*\)"$/\1/p' package/scripts/common.sh)
           test -n "$SING_BOX_VERSION"
           mkdir -p "$RUNNER_TEMP/sing-box"
           curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v$SING_BOX_VERSION/sing-box-$SING_BOX_VERSION-linux-amd64.tar.gz" |

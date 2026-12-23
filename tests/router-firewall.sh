@@ -3,7 +3,7 @@
 # so none of the combinations can replace the active router configuration.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-resources=$root/package/root/usr/share/hako
+resources=$root/package
 tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/.uci"

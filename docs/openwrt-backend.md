@@ -28,7 +28,7 @@ React useSave
   → 等待查询刷新 → 关闭编辑弹窗
 ```
 
-`预检与安装`和[服务启动](../package/root/etc/init.d/hako)各自生成候选。`ready.uc` 在第一次检查前就等待 250 ms。[前端](../web/src/api/runtime.ts)在写请求返回后仍可能每隔 150 ms 查询一次，最长约 20 秒。即使内核无需重启，`安装条件`也会让部分 `native`、`settings` 和 `site` 操作进入重载流程。
+`预检与安装`和[服务启动](../package/hako.init)各自生成候选。`ready.uc` 在第一次检查前就等待 250 ms。[前端](../web/src/api/runtime.ts)在写请求返回后仍可能每隔 150 ms 查询一次，最长约 20 秒。即使内核无需重启，`安装条件`也会让部分 `native`、`settings` 和 `site` 操作进入重载流程。
 
 此前在双核 x86_64 QEMU TCG 测试机上，每项独立采样三次，生成配置约 54 ms，内核检查约 319 ms，单次 `applied` 查询约 101 ms。这些是分项均值，不能相加当成一次真实保存耗时。优先消除重复工作和前台等待，再评估性能。
 
@@ -129,11 +129,11 @@ flowchart TD
 
 ## 3. 目标目录与职责
 
-[打包定义](../package/Makefile) 将 `server/` 中的 ucode 源码与 `package/root/usr/share/hako/` 中的脚本、模板和规则集合并到设备的 `/usr/share/hako/`。包版本写入同一目录的 `version` 文件，供 procd 和管理器读取。React 的构建产物安装至 `/www/hako/`。所有文件由 `luci-app-hako` 一个包管理。
+[打包定义](../package/Makefile) 将 `server/` 的 ucode 源码、`package/scripts/` 的运行脚本以及 `package/template/`、`package/rule-set/` 两个资源目录安装到设备的 `/usr/share/hako/`。包版本写入同一目录的 `version` 文件，供 procd 和管理器读取。`package/luci/` 提供跳转页、菜单与权限声明，`web/dist/` 的 React 构建产物安装至 `/www/hako/`。所有文件随 `luci-app-hako` 发布，详见[安装路径对照表](../README.md#openwrt-安装路径)。
 
 | 源码 | 职责 |
 | --- | --- |
-| [启动脚本](../package/root/etc/init.d/hako)、[manager.uc](../server/manager.uc) | procd 守护、ubus 注册与重连、模块初始化和退出 |
+| [启动脚本](../package/hako.init)、[manager.uc](../server/manager.uc) | procd 守护、ubus 注册与重连、模块初始化和退出 |
 | [rpc.uc](../server/rpc.uc)、[tasks.uc](../server/tasks.uc)、[worker.uc](../server/worker.uc) | RPC 分派、任务登记、工作进程调度与执行入口 |
 | [config/](../server/config/) | 快照与写队列、表单编辑、引用检查、策略组和运行配置生成 |
 | [store/](../server/store/) | 配置目录、原生文档读写、多文件事务和恢复 |
@@ -201,7 +201,7 @@ config extension 'group_hk'
 2. **表单按 ID 修改。** 后端保留原文对象，只写变更键。显式移除与写入 `false`、`0`、空数组分别处理。数组替换保留未编辑条目和未知子字段。排序只重排所选集合，元数据跟随条目移动。
 3. **原生 JSON 也经过同一个编辑入口。** 先解析成候选文档，再协调身份。优先匹配作用域、类型和标签。单独改名可按去掉标签后的完整内容或唯一的 Tailscale 身份路径匹配。无标签规则用规范化内容和重复序号缩小范围，并核对完整内容。存在歧义且会丢失扩展时拒绝保存并定位条目，禁止用位置或短指纹直接认定身份。
 4. **只更新变化的 UCI 记录。** 同一事务内更新原文、身份和引用。没有扩展变更时不重写 UCI。更新成功时间不改变编辑版本，也不触发内核重载。
-5. **首次初始化幂等。** 仅有包内 UCI 初值且尚无用户数据时，按[本机模板](../package/root/usr/share/hako/template/sing-box.json)和[默认配置](../package/root/usr/share/hako/template/default.json)创建并显式绑定内置 ID。使用同一事务写入首次提交标记。后续启动不能因一条规则内容与模板相似，就把它认作内置项。缺文件、无法解析、首次安装三种情况分别处理。
+5. **首次初始化幂等。** 仅有包内 UCI 初值且尚无用户数据时，按[本机模板](../package/template/sing-box.json)和[默认配置](../package/template/default.json)创建并显式绑定内置 ID。使用同一事务写入首次提交标记。后续启动不能因一条规则内容与模板相似，就把它认作内置项。缺文件、无法解析、首次安装三种情况分别处理。
 
 ### 4.3 提交和恢复
 
@@ -406,7 +406,7 @@ config extension 'group_hk'
 
 新增 `config_references` 支持删除前查看依赖，`apply_retry` 允许重试最新失败目标。同步替换前端调用、RPC 签名和 ACL，旧方法名不再注册。
 
-[ACL](../package/root/usr/share/rpcd/acl.d/luci-app-hako.json) 按方法区分普通状态和管理权限。原始配置、运行配置、日志、任务详情、Tailscale、凭据和所有写请求需要管理权限。安装包通过 LuCI 上传到独立的临时目录，每次使用随机文件名。安装服务仅接受符合格式的标识，接收后移入当前任务目录。匿名请求不能访问 Hako。
+[ACL](../package/luci/acl.json) 按方法区分普通状态和管理权限。原始配置、运行配置、日志、任务详情、Tailscale、凭据和所有写请求需要管理权限。安装包通过 LuCI 上传到独立的临时目录，每次使用随机文件名。安装服务仅接受符合格式的标识，接收后移入当前任务目录。匿名请求不能访问 Hako。
 
 ### 7.2 保存与查询
 

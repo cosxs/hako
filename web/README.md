@@ -27,9 +27,7 @@ pnpm test:browser
 
 浏览器回归使用 Playwright Core 控制 Chrome，直接读取生产构建，接口响应在本地模拟。默认使用系统 Chrome，可通过 `CHROME_BIN` 指定可执行文件。`pnpm bench:browser` 可测量 100、500、1,000 条本地节点和规则的渲染耗时。`HAKO_TEST_DIST` 可指向另一份已构建的前端作对照。
 
-产物输出到 `../package/root/www/hako/`，随 luci-app-hako 安装到 `/www/hako/`，经 `http://路由器/hako/` 访问。构建产物不进 git。
-
-不放在 `htdocs/` 下：luci.mk 会对 `htdocs/` 里的 JS、CSS 跑 jsmin 和 csstidy，jsmin 会改写模板字符串，损坏 Vite 的产物；`root/` 下的文件原样安装。
+Vite 将生产构建写入 `web/dist/`。该目录由 Git 忽略。[OpenWrt 打包脚本](../package/Makefile) 将目录内容原样安装至 `/www/hako/`，浏览器测试直接读取同一份产物。[LuCI 入口](../package/luci/entry.js) 在登录后将浏览器跳转到 `/hako/`。
 
 ## 目录与依赖
 

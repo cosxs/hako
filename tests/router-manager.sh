@@ -24,7 +24,7 @@ trap 'exit 1' INT TERM
 
 mkdir "$tmp/acl" "$tmp/run"
 src="$root/server"
-cp -R "$src/." "$root/package/root/usr/share/hako/template" "$tmp/"
+cp -R "$src/." "$root/package/template" "$tmp/"
 echo test > "$tmp/version"
 ucode "$root/tests/manager-scheduler.uc"
 # Exercise the real task runner without invoking apk or changing any service.

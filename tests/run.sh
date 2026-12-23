@@ -6,7 +6,7 @@ SING_BOX=${SING_BOX:-sing-box}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CASES="$ROOT/tests/cases"
-RESOURCES="$ROOT/package/root/usr/share/hako"
+RESOURCES="$ROOT/package"
 
 update=0
 if [ "$1" = "--update" ]; then

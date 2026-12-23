@@ -41,10 +41,7 @@ export default defineConfig(({ mode }) => {
         '/luci-static': { target: router, changeOrigin: true },
       },
     },
-    // Ship static files directly. luci.mk minifies htdocs a second time.
     build: {
-      outDir: '../package/root/www/hako',
-      emptyOutDir: true,
       rolldownOptions: {
         output: {
           // React and the router and queries of every page in a chunk of
