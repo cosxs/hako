@@ -20,7 +20,7 @@ type ConfigRow<T> = {
   toggleDisabledReason?: string
 }
 
-type Column<T> = { title: string; width?: string; style?: string; render?: (item: T, text: string) => ReactNode }
+type Column<T> = { title: string; width?: string; render?: (item: T, text: string) => ReactNode }
 
 export type ConfigTableProps<T> = {
   title: string
@@ -67,15 +67,15 @@ export function ConfigTable<T>({
   const table = (
     <Table aria-label={title} aria-rowcount={shown.length + 1} className={cn('table-fixed select-none', minWidth)}>
       <TableHeader>
-        <TableRow className="hover:bg-transparent">
-          <TableHead className="w-11 pl-4"><span className="sr-only">启用</span></TableHead>
+        <TableRow>
+          <TableHead className="w-11"><span className="sr-only">启用</span></TableHead>
           {columns.map((col) => <TableHead key={col.title} className={col.width}>{col.title}</TableHead>)}
         </TableRow>
       </TableHeader>
       <TableBody ref={bodyRef}>
         <Spacer pixels={before} columns={columns.length + 1} />
         {loading ? Array.from({ length: 6 }, (_, index) => (
-          <TableRow key={index}><TableCell colSpan={columns.length + 1} className="px-4"><Skeleton className="h-5 w-full" /></TableCell></TableRow>
+          <TableRow key={index}><TableCell colSpan={columns.length + 1}><Skeleton className="h-5 w-full" /></TableCell></TableRow>
         )) : !shown.length ? (
           <TableRow><TableCell colSpan={columns.length + 1} className="h-20 text-center text-muted-foreground">
             {query ? `没有匹配的${noun}` : emptyText ?? `暂无${noun}`}
@@ -86,17 +86,17 @@ export function ConfigTable<T>({
             ...rowActions(id, selected, onSelect, editable ? () => onOpen(item) : undefined,
               editable && onDelete ? () => onDelete(item) : undefined, !!sortable),
             'aria-rowindex': start + i + 2,
-            className: 'cursor-default bg-background data-disabled:opacity-100',
+            className: 'data-disabled:opacity-100',
           }
           const content = (
             <>
-              <TableCell className="pl-4" title={toggleDisabledReason}>
+              <TableCell title={toggleDisabledReason}>
                 <Checkbox checked={enabled} disabled={busy || readOnly || !!toggleDisabledReason} aria-label={`启用${noun} ${cells.slice(0, 2).join(' ')}`}
                   onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}
                   onCheckedChange={(checked) => onToggle(item, !!checked)} />
               </TableCell>
               {columns.map((col, i) => (
-                <TableCell key={col.title} title={cells[i]} className={cn('truncate', col.style)}>
+                <TableCell key={col.title} title={cells[i]} className="truncate">
                   {col.render ? col.render(item, cells[i]) : cells[i]}
                 </TableCell>
               ))}
@@ -115,7 +115,7 @@ export function ConfigTable<T>({
   )
 
   return (
-    <div className="@container flex min-w-0 flex-col overflow-hidden rounded-xl border shadow-xs">
+    <div className="@container flex min-w-0 flex-col">
       {onReorder && !query ? (
         <Sortable aria-busy={busy} className={cn('transition-opacity', busy && 'pointer-events-none opacity-60')}
           value={ids} getItemValue={identity}

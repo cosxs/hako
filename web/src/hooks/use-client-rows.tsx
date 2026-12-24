@@ -23,7 +23,7 @@ export const spoofMethods = namedChoices('wrong-sequence', 'wrong-checksum', 'wr
 
 type Control = 'text' | 'switch' | 'requiredSwitch' | 'lines' | 'number' | 'mbps' | Choices
 
-export function useClientRows({ value, onChange, errors }: ClientFieldsProps, width?: string) {
+export function useClientRows({ value, onChange, errors }: ClientFieldsProps) {
   const id = useId()
   return function row(key: string, control: Control = 'text', parent?: string, itemLabel?: string) {
     const path = parent ? `${parent}.${key}` : key
@@ -46,7 +46,6 @@ export function useClientRows({ value, onChange, errors }: ClientFieldsProps, wi
       <OptionField
         id={`${id}-${path}`}
         label={key}
-        width={key === 'certificate_public_key_sha256' ? 'w-full @min-[34rem]:w-1/2' : width}
         value={current}
         switchDisabled={control === 'requiredSwitch'}
         itemLabel={itemLabel}

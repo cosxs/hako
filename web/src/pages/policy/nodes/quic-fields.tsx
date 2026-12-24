@@ -5,15 +5,13 @@ import type { Profile } from '@/lib/profile'
 import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
 import { usesRealm } from '@/pages/policy/nodes/quic'
 
-export const quicWidth = 'w-full @min-[20rem]:w-[calc(100%-10.5rem)]'
 const layout = 'grid grid-cols-1 items-start gap-5 md:grid-cols-2'
 
-export function QuicNodeField({ name, choices, width = quicWidth, ...props }: NodeFieldProps & {
+export function QuicNodeField({ name, choices, ...props }: NodeFieldProps & {
   name: string
   choices?: Record<string, string>
-  width?: string
 }) {
-  return <NodeOption {...props} name={name} width={width} choices={choices}
+  return <NodeOption {...props} name={name} choices={choices}
     itemLabel={name === 'realm_stun_servers' ? 'STUN 服务器' : '端口范围'} />
 }
 

@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
 
-import { FieldRow } from '@/components/fields'
+import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 
 type EditorProps<T> = {
@@ -19,12 +19,13 @@ type RowProps<T> = EditorProps<T> & { invalid: boolean }
 
 export function FieldsDialogRow<T extends object>({ id, value, invalid, label, ...props }: RowProps<T>) {
   return (
-    <FieldRow label={label} htmlFor={id} wide>
+    <Field orientation="horizontal" data-invalid={invalid}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex items-center justify-end gap-2">
-        {invalid && <span role="alert" className="text-xs text-destructive">请检查{label}</span>}
+        {invalid && <FieldError>请检查{label}</FieldError>}
         <FieldsDialog id={id} label={label} value={value} {...props} />
       </div>
-    </FieldRow>
+    </Field>
   )
 }
 
@@ -43,18 +44,20 @@ export function FieldsDialog<T extends object>({ id, value, onChange, label, com
         setTried(false)
       }}
     >
-      <DialogTrigger id={id} render={<Button type="button" variant="outline" size="sm" className="bg-background" />}>
+      <DialogTrigger id={id} render={<Button type="button" variant="outline" />}>
         配置…
       </DialogTrigger>
-      <DialogContent showCloseButton={false} className={cn(
-        'flex max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0',
-        compact ? 'sm:max-w-xl' : 'sm:max-w-[960px]',
+      <DialogContent className={cn(
+        'flex max-h-[calc(100dvh-2rem)] flex-col',
+        compact ? 'sm:max-w-xl' : 'sm:max-w-[min(960px,calc(100%-2rem))]',
       )}>
-        <DialogTitle className="sr-only">{label}</DialogTitle>
-        <DialogDescription className="sr-only">点击完成后，回到页面保存设置。</DialogDescription>
+        <DialogHeader>
+          <DialogTitle>{label}</DialogTitle>
+          <DialogDescription className="sr-only">点击完成后，回到页面保存设置。</DialogDescription>
+        </DialogHeader>
         <form
           noValidate
-          className="flex min-h-0 flex-col"
+          className="flex min-h-0 flex-col gap-6"
           onSubmit={(event) => {
             event.preventDefault()
             event.stopPropagation()
@@ -64,10 +67,10 @@ export function FieldsDialog<T extends object>({ id, value, onChange, label, com
             setDraft(null)
           }}
         >
-          <div className="@container min-h-0 overflow-y-auto px-6 py-5">
+          <div className="@container min-h-0 overflow-y-auto -mx-4 px-4">
             {draft && children({ value: draft, onChange: setDraft, errors })}
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit">完成</Button>
           </DialogFooter>

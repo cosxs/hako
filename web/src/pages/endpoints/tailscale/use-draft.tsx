@@ -9,7 +9,6 @@ export function useTailscaleDraft({ profile, id, section, subscribed }: Endpoint
   const [value, setValue] = useState(initial)
   return {
     tabs: tailscaleTabs,
-    typeWidth: 'w-full @min-[24rem]:w-[calc(100%-9rem)]',
     tag: value.tag,
     setTag: tag => setValue({ ...value, tag }),
     dial: value.dial,

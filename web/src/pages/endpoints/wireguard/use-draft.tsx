@@ -29,7 +29,6 @@ export function useWireGuardDraft({ profile, section, subscribed }: EndpointCont
 
   return {
     tabs: wireguardTabs,
-    typeWidth: 'w-full @min-[19rem]:w-[calc(100%-8rem)]',
     tag: value.tag,
     setTag: tag => setValue({ ...value, tag }),
     dial: value.dial,

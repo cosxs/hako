@@ -18,7 +18,7 @@ export function ModeSwitch({ mode, modes }: ClashMode) {
     <Tabs className="min-w-0" value={current} onValueChange={next => next !== current && mutation.mutate(String(next))}>
       <TabsList className="max-w-full" aria-label="出站模式">
         {[...modes].sort((a, b) => rank(a) - rank(b)).map(name => (
-          <TabsTrigger key={name} value={name} disabled={mutation.isPending} className="px-2.5">
+          <TabsTrigger key={name} value={name} disabled={mutation.isPending}>
             {modeName(name)}
           </TabsTrigger>
         ))}

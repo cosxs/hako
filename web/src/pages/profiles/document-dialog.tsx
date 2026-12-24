@@ -9,6 +9,7 @@ import { downloadJSON, importedTitle } from './files'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Spinner } from '@/components/ui/spinner'
+import { Textarea } from '@/components/ui/textarea'
 
 export type DocumentType = 'raw' | 'site' | 'runtime' | 'actual'
 
@@ -63,8 +64,8 @@ export function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEn
   }, '已保存配置', () => onOpenChange(false), { outbounds: true, onDiscard: () => onOpenChange(false) })
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(44rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
-        <DialogHeader className="border-b px-6 pt-5 pb-3.5">
+      <DialogContent className="flex h-[min(44rem,calc(100dvh-2rem))] flex-col sm:max-w-[min(960px,calc(100%-2rem))]">
+        <DialogHeader>
           <DialogTitle>{device ? '本机配置 · sing-box.json' : profile.title + (runtime ? (kind === 'actual' ? ' · 实际运行' : ' · 配置预览') : ' · 原始配置')}</DialogTitle>
           <DialogDescription>
             {device ? '所有配置共享。入站和 API 的启用状态在对应页面管理。' :
@@ -74,7 +75,7 @@ export function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEn
               '保存时检查合并结果。入站、日志、API 和缓存使用本机设置，订阅节点在运行时展开。'}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-5 py-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {isPending && <Skeleton className="h-full w-full rounded-lg" />}
           {local && <p className="text-sm text-amber-700 dark:text-amber-400">已把未重名的自定义入站加入本机草稿。新增 Mixed 和 TProxy 默认停用，其他入站请确认监听地址和端口。</p>}
           {data && draft === null && missingDNS && <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -87,11 +88,11 @@ export function ViewDialog({ profile, kind, onOpenChange }: { profile: ProfileEn
           </div>}
           {(error || save.error) && <pre className="max-h-32 overflow-auto text-sm whitespace-pre-wrap text-destructive">{(error || save.error)?.message}</pre>}
           {data?.warnings && <pre className="max-h-24 overflow-auto text-xs whitespace-pre-wrap text-muted-foreground">{data.warnings}</pre>}
-          {data && <textarea aria-label="sing-box JSON" readOnly={readOnly} value={content} onChange={e => setDraft(e.target.value)}
+          {data && <Textarea aria-label="sing-box JSON" readOnly={readOnly} value={content} onChange={e => setDraft(e.target.value)}
             wrap="off" spellCheck={false} autoCapitalize="off" autoComplete="off"
-            className="min-h-0 w-full flex-1 resize-none rounded-lg border bg-muted/30 p-4 font-mono text-[13px] leading-5 [tab-size:2] outline-none focus-visible:ring-2 focus-visible:ring-ring/40" />}
+            className="min-h-0 flex-1 resize-none field-sizing-fixed p-4 font-mono leading-5 [tab-size:2]" />}
         </div>
-        <DialogFooter className="border-t px-5 py-3">
+        <DialogFooter>
           <Button className="mr-auto" variant="outline" disabled={!data} onClick={() => downloadJSON(device ? 'sing-box' : profile.title + (runtime ? '-runtime' : ''), content)}>
             {device ? '导出本机配置' : runtime ? '导出运行配置' : '导出原始配置'}
           </Button>

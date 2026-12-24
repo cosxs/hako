@@ -46,7 +46,7 @@ export function EndpointsPage() {
             <Tile key={section.id} caption={editable ? ENDPOINT_TYPES[type as EndpointType] : type} name={label(section)}
               status={<TileStatus enabled={enabled} stopped={status.data?.running === false}
                 pending={toggle.isPending && toggle.variables.section.id === section.id} />}
-              foot={<span className="truncate font-mono text-[13px]" title={addresses}>{addresses}</span>}>
+              foot={<span className="truncate" title={addresses}>{addresses}</span>}>
               {editable && (
                 <>
                   <DropdownMenuItem disabled={toggle.isPending} onClick={() => setEditor(target)}>编辑端点…</DropdownMenuItem>

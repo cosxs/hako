@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 
 import { invalidateProfile, writeScope } from '@/api/cache'
 import { addRemote, copyProfile, createProfile, importProfile, renameProfile, type ProfileEntry } from '@/api/profiles'
-import { StackedField } from '@/components/fields'
+import { FieldRow } from '@/components/fields'
 import { Input } from '@/components/ui/input'
 import { reportWriteError } from '@/hooks/use-save'
 import { Button } from '@/components/ui/button'
@@ -66,16 +66,16 @@ export function NameDialog({ revision, naming, titles, onDone }: { revision: str
             <DialogTitle>{text.heading}</DialogTitle>
             <DialogDescription className="sr-only">配置名</DialogDescription>
           </DialogHeader>
-          <StackedField label="配置名" htmlFor="profile-title">
+          <FieldRow label="配置名" htmlFor="profile-title">
             <Input id="profile-title" autoFocus value={title} aria-invalid={touched && invalid} onChange={(event) => setTitle(event.target.value)} />
-          </StackedField>
+          </FieldRow>
           {naming.kind === 'remote' && <>
-            <StackedField label="配置地址" htmlFor="profile-url">
+            <FieldRow label="配置地址" htmlFor="profile-url">
               <Input id="profile-url" type="url" required placeholder="https://" value={url} onChange={e => setUrl(e.target.value)} />
-            </StackedField>
-            <StackedField label="更新间隔（小时，0 为手动）" htmlFor="profile-interval">
+            </FieldRow>
+            <FieldRow label="更新间隔（小时，0 为手动）" htmlFor="profile-interval">
               <Input id="profile-interval" type="number" min="0" required value={hours} onChange={e => setHours(e.target.value)} />
-            </StackedField>
+            </FieldRow>
           </>}
           {['import', 'remote'].includes(naming.kind) && <p className="text-muted-foreground text-sm">仅使用可信来源。本机会覆盖入站、日志、API 和缓存文件。其他服务、规则与路径随配置生效。</p>}
           <DialogFooter>

@@ -79,10 +79,10 @@ export function RouteRules({ profile, search, defaultsOpen, onCloseDefaults }: {
         minWidth="min-w-[480px]"
         rows={rows}
         columns={[
-          { title: '类型', width: 'w-32 @3xl:w-40', style: 'font-mono text-[13px]' },
-          { title: '值', style: 'font-mono text-[13px]' },
-          { title: '动作', width: 'w-30 @3xl:w-36', style: 'font-mono text-[13px]' },
-          { title: '出站 / 服务器', width: 'w-28 @3xl:w-48', style: 'pr-4' },
+          { title: '类型', width: 'w-32 @3xl:w-40' },
+          { title: '值' },
+          { title: '动作', width: 'w-30 @3xl:w-36' },
+          { title: '出站 / 服务器', width: 'w-28 @3xl:w-48' },
         ]}
         loading={!profile}
         busy={busy}

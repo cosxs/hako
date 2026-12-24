@@ -25,7 +25,7 @@ export function RuleSetList({ profile, search }: { profile?: Profile; search: st
         minWidth="min-w-[600px]"
         columns={[
           { title: '名称', width: 'w-48' },
-          { title: '类型', width: 'w-20', style: '' },
+          { title: '类型', width: 'w-20' },
           { title: '格式', width: 'w-20' },
           '值',
         ]}

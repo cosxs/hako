@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Field, FieldContent, FieldDescription, FieldLabel, FieldTitle } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
@@ -53,13 +54,13 @@ export function MacAddressPicker({ id, value, onChange, disabled, invalid }: Mac
       setError('')
     }}>
       <PopoverTrigger render={<Button id={id} type="button" variant="outline" disabled={disabled}
-        aria-invalid={invalid} className="w-full min-w-0 justify-between bg-background font-mono text-[13px] font-normal" />}>
+        aria-invalid={invalid} className="w-full min-w-0 justify-between" />}>
         <span className="truncate">{selected.length ? selected.map((mac) => known.get(mac)?.name || mac).join(', ') : '无'}</span>
         <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-[min(26rem,var(--available-height))] w-[min(23rem,calc(100vw-2rem))] gap-0 overflow-hidden p-0">
+      <PopoverContent align="end" className="max-h-[min(26rem,var(--available-height))] w-[min(23rem,calc(100vw-2rem))] overflow-hidden">
         <PopoverTitle className="sr-only">选择设备 MAC 地址</PopoverTitle>
-        <div className="flex items-center gap-2 border-b p-2">
+        <div className="flex items-center gap-2">
           <InputGroup className="min-w-0">
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput aria-label="搜索设备" placeholder="搜索设备名、IP 或 MAC" value={search}
@@ -68,17 +69,19 @@ export function MacAddressPicker({ id, value, onChange, disabled, invalid }: Mac
           </InputGroup>
           {selected.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => onChange([])}>清空</Button>}
         </div>
-        <div className="min-h-0 overflow-y-auto p-1">
+        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
           {shown.map(({ mac, name, addresses }) => (
-            <label key={mac} className="flex cursor-pointer items-center gap-3 rounded-sm px-2.5 py-2 hover:bg-accent focus-within:bg-accent">
-              <Checkbox checked={selected.includes(mac)} aria-label={name ? `${name} ${mac}` : mac}
-                onCheckedChange={(checked) => onChange(checked ? [...selected, mac] : selected.filter((item) => item !== mac))} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5" title={[name, ...addresses, mac].filter(Boolean).join('\n')}>
-                {name && <span className="truncate font-medium">{name}</span>}
-                {addresses.length > 0 && <span className="truncate font-mono text-[13px]">{addresses.join(', ')}</span>}
-                <span className="font-mono text-xs text-muted-foreground">{mac}</span>
-              </span>
-            </label>
+            <FieldLabel key={mac} className="w-full">
+              <Field orientation="horizontal">
+                <Checkbox checked={selected.includes(mac)} aria-label={name ? `${name} ${mac}` : mac}
+                  onCheckedChange={(checked) => onChange(checked ? [...selected, mac] : selected.filter((item) => item !== mac))} />
+                <FieldContent className="min-w-0" title={[name, ...addresses, mac].filter(Boolean).join('\n')}>
+                  <FieldTitle className="max-w-full"><span className="truncate">{name || mac}</span></FieldTitle>
+                  {addresses.length > 0 && <FieldDescription className="truncate">{addresses.join(', ')}</FieldDescription>}
+                  {name && <FieldDescription>{mac}</FieldDescription>}
+                </FieldContent>
+              </Field>
+            </FieldLabel>
           ))}
           {(!shown.length || devices.error) && (
             <p className="px-2 py-4 text-center text-xs text-muted-foreground">
@@ -86,14 +89,14 @@ export function MacAddressPicker({ id, value, onChange, disabled, invalid }: Mac
             </p>
           )}
         </div>
-        <div className="border-t p-2">
+        <div className="min-w-0">
           {manual === null ? (
             <Button type="button" size="sm" variant="ghost" className="w-full justify-start"
               onClick={() => setManual(normalizeMac(search) ?? '')}><PlusIcon />手动添加 MAC 地址</Button>
           ) : (
             <>
               <div className="flex items-center gap-1.5">
-                <Input autoFocus className="min-w-0 font-mono text-[13px]" aria-label="手动输入 MAC 地址"
+                <Input autoFocus aria-label="手动输入 MAC 地址"
                   placeholder="02:11:22:33:44:55" spellCheck={false} value={manual} aria-invalid={!!error}
                   onChange={(event) => { setManual(event.target.value); setError('') }}
                   onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />

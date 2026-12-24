@@ -19,17 +19,6 @@ const units: Partial<Record<GroupFieldKey, string>> = {
   interval: '分钟', idle_timeout: '分钟', tolerance: '毫秒', update_interval: '小时',
 }
 
-const fieldWidth = 'w-full @min-[20rem]:w-[calc(100%-7rem)]'
-const sourceWidth = 'w-full @min-[22rem]:w-[calc(100%-14.25rem)]'
-const widths: Partial<Record<GroupFieldKey, string>> = {
-  url: 'w-full @min-[27.5rem]:w-[calc(100%-7rem)]',
-  policy_regex_filter: 'w-full @min-[20rem]:w-[calc(100%-11rem)]',
-  policy_path: 'w-full',
-  update_interval: sourceWidth,
-  external_policy_name_prefix: sourceWidth,
-  user_agent: sourceWidth,
-}
-
 export function GroupDialog({ profile: initialProfile, state, section, copy, onOpenChange }: OutboundEditorProps) {
   const [profile] = useState(initialProfile)
   const editing = copy ? null : section
@@ -97,21 +86,20 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
 
   const option = (name: Exclude<GroupFieldKey, 'outbounds'>, choices?: Record<string, string>) => (
     <OptionField key={name} id={`group-${name}`} label={name} value={inputs[name]} choices={choices}
-      width={widths[name] ?? fieldWidth}
       unit={units[name]} inputType={units[name] ? 'number' : undefined}
       invalid={!!errors[name]} error={errors[name]} onChange={(next) => change(name, next)} />
   )
 
   return (
     <Dialog open onOpenChange={(open) => !busy && onOpenChange(open)}>
-      <DialogContent className="flex max-h-[min(50rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1080px,calc(100%-2rem))]">
-        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
-          <DialogHeader className="border-b px-6 pt-5 pb-4">
+      <DialogContent className="flex max-h-[min(50rem,calc(100dvh-2rem))] flex-col sm:max-w-[min(1080px,calc(100%-2rem))]">
+        <form noValidate className="flex min-h-0 flex-1 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit() }}>
+          <DialogHeader>
             <DialogTitle>{editing ? '编辑策略组' : '新增策略组'}</DialogTitle>
             <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 overflow-y-auto">
-            <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 items-start gap-5 px-5 py-5 sm:px-6 md:grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] md:gap-6">
+          <div className="min-h-0 overflow-y-auto -mx-4 px-4">
+            <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-5">
                 <FieldSection title="基本信息" action={<SingBoxDocs page={`outbound/${value.type}`} />}>
                   {option('type', groupTypes)}
@@ -160,9 +148,9 @@ export function GroupDialog({ profile: initialProfile, state, section, copy, onO
               </FieldSection>
             </fieldset>
           </div>
-          {preview.error && <p role="alert" className="px-6 pb-3 text-sm text-destructive">{preview.error.message}</p>}
-          {mutation.isError && <p role="alert" className="px-6 pb-3 text-sm text-destructive">{mutation.error.message}</p>}
-          <DialogFooter className="flex-row items-center justify-end gap-2 border-t px-6 py-3.5">
+          {preview.error && <p role="alert" className="text-sm text-destructive">{preview.error.message}</p>}
+          {mutation.isError && <p role="alert" className="text-sm text-destructive">{mutation.error.message}</p>}
+          <DialogFooter>
             <DialogClose render={<Button disabled={busy} type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit" disabled={busy}>{busy && <Spinner />}保存</Button>
           </DialogFooter>

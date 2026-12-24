@@ -1,3 +1,4 @@
+import { FieldError } from '@/components/ui/field'
 import type { ReactNode } from 'react'
 
 import { DialFieldsRow } from '@/components/dial-fields'
@@ -9,9 +10,6 @@ import { SecretField } from '@/components/secret-field'
 import type { OptionErrors } from '@/lib/client-fields'
 import type { TailscaleTab, TailscaleValues } from '@/pages/endpoints/tailscale/config'
 
-const width = 'w-full @min-[19rem]:w-[calc(100%-8rem)]'
-const basicWidth = 'w-full @min-[24rem]:w-[calc(100%-9rem)]'
-const full = 'w-full @min-[28rem]:w-[calc(100%-13.5rem)]'
 const listLabels = { advertise_routes: '地址段', advertise_tags: '标签', relay_server_static_endpoints: '地址' }
 
 export function TailscaleFields({ value, onChange, tab, errors, typeField, profile, section }: Pick<EndpointContext, 'profile' | 'section'> & {
@@ -21,8 +19,8 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField, profi
   errors: OptionErrors
   typeField: ReactNode
 }) {
-  const row = (key: Exclude<keyof TailscaleValues, 'dial' | 'auth_key' | 'derp_servers' | 'derp_dialer' | 'wireguard_dialer'>, size = width) => (
-    <OptionField id={'ts-' + key} label={key} value={value[key]} width={size}
+  const row = (key: Exclude<keyof TailscaleValues, 'dial' | 'auth_key' | 'derp_servers' | 'derp_dialer' | 'wireguard_dialer'>) => (
+    <OptionField id={'ts-' + key} label={key} value={value[key]}
       itemLabel={key in listLabels ? listLabels[key as keyof typeof listLabels] : undefined}
       inputProps={{ required: key === 'tag', autoComplete: 'off', spellCheck: false }}
       inputType={['derp_region', 'listen_port', 'relay_server_port', 'system_interface_mtu', 'udp_timeout'].includes(key) ? 'number' : 'text'}
@@ -33,12 +31,12 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField, profi
 
   if (tab === 'general') return (
     <FieldSection title="Tailscale" action={docs}>
-      <FieldPair>{typeField}{row('tag', basicWidth)}</FieldPair>
-      {row('hostname', basicWidth)}
-      <SecretField id="ts-auth_key" label="auth_key" secret="认证密钥" width={basicWidth}
+      <FieldPair>{typeField}{row('tag')}</FieldPair>
+      {row('hostname')}
+      <SecretField id="ts-auth_key" label="auth_key" secret="认证密钥"
         value={value.auth_key} onChange={auth_key => onChange({ ...value, auth_key })} />
-      {row('control_url', basicWidth)}
-      {row('state_directory', basicWidth)}
+      {row('control_url')}
+      {row('state_directory')}
       <FieldPair>{row('ephemeral')}{row('on_demand')}</FieldPair>
     </FieldSection>
   )
@@ -46,10 +44,10 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField, profi
   if (tab === 'routes') return (
     <FieldSection title="路由" action={docs}>
       <FieldPair>{row('accept_routes')}{row('advertise_exit_node')}</FieldPair>
-      {row('exit_node', full)}
+      {row('exit_node')}
       {row('exit_node_allow_lan_access')}
-      {row('advertise_routes', full)}
-      {row('advertise_tags', full)}
+      {row('advertise_routes')}
+      {row('advertise_tags')}
     </FieldSection>
   )
 
@@ -57,14 +55,14 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField, profi
     <>
       <DialFieldsRow id={'ts-' + key} label={key} {...dialChoices(profile, section)}
         value={value[key]} invalid={false} onChange={next => onChange({ ...value, [key]: next })} />
-      {errors[key] && <p role="alert" className="py-1 text-xs text-destructive">{errors[key]}</p>}
+      {errors[key] && <FieldError>{errors[key]}</FieldError>}
     </>
   )
 
   if (tab === 'derp') return (
     <>
       <FieldSection title="DERP" action={docs}>
-        {row('derp_region', full)}
+        {row('derp_region')}
         {row('disable_control_derp_servers')}
         {dialer('derp_dialer')}
       </FieldSection>
@@ -80,14 +78,14 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField, profi
         {row('system_interface')}
         {value.system_interface && (
           <FieldPair>
-            {row('system_interface_name', full)}
-            {row('system_interface_mtu', full)}
+            {row('system_interface_name')}
+            {row('system_interface_mtu')}
           </FieldPair>
         )}
       </FieldSection>
       <FieldSection title="中继服务器">
-        {row('relay_server_port', 'w-full @min-[30rem]:w-[calc(100%-16rem)]')}
-        {row('relay_server_static_endpoints', 'w-full @min-[30rem]:w-[calc(100%-16rem)]')}
+        {row('relay_server_port')}
+        {row('relay_server_static_endpoints')}
       </FieldSection>
     </>
   )
@@ -102,7 +100,7 @@ export function TailscaleFields({ value, onChange, tab, errors, typeField, profi
           {row('disable_forwarding')}
         </>
       )}
-      {row('taildrop_directory', full)}
+      {row('taildrop_directory')}
     </FieldSection>
   )
 }

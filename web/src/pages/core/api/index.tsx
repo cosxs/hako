@@ -18,7 +18,7 @@ import type { Profile } from '@/lib/profile'
 import {
   deleteService, emptyListener, saveService, serviceListenErrors, serviceValues, type ServiceValues,
 } from '@/pages/core/api/config'
-import { API_INPUT_WIDTH, invalid, URL_PATTERN } from '@/pages/core/form'
+import { invalid, URL_PATTERN } from '@/pages/core/form'
 
 // Edit just the first API in the shared device file.
 export function ApiTab({ profile: latest }: { profile: Profile }) {
@@ -73,7 +73,6 @@ function ApiForm({ draft, profile, section, values }: { draft: DraftEvents; prof
       {(field) => (
         <OptionField
           id={`service-${name}`}
-          width={API_INPUT_WIDTH}
           label={key}
           value={field.state.value}
           choices={name === 'dashboardClient' ? clients : undefined}

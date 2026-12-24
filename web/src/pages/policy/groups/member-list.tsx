@@ -1,3 +1,4 @@
+import { FieldError } from '@/components/ui/field'
 import { GripVerticalIcon, PlusIcon, XIcon } from 'lucide-react'
 
 import { TagOptions } from '@/components/tag-options'
@@ -30,17 +31,15 @@ export function MemberList({ profile, name, items, available, error, onChange }:
     { title: '端点', items: options.filter((item) => item.kind === 'endpoint') },
   ].filter((choice) => choice.items.length)
   return (
-    <div id={`group-${name}`} tabIndex={-1} className="scroll-my-4 py-2 outline-none">
+    <div id={`group-${name}`} tabIndex={-1} className="scroll-my-4 outline-none">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <span className="font-mono text-[13px]">{name}</span>
+        <span>{name}</span>
         <DropdownMenu>
-          <DropdownMenuTrigger disabled={!options.length} render={
-            <button type="button" className="inline-flex h-7 items-center gap-1 text-xs text-muted-foreground hover:text-primary disabled:opacity-50" />
-          }>
+          <DropdownMenuTrigger disabled={!options.length} render={<Button type="button" variant="ghost" size="xs" />}>
             <PlusIcon className="size-3.5" />
             {name === 'outbounds' ? '添加成员' : '添加策略组'}
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-72 w-64">
+          <DropdownMenuContent align="end">
             {choices.map((choice) => (
               <DropdownMenuGroup key={choice.title}>
                 <DropdownMenuLabel>{choice.title}</DropdownMenuLabel>
@@ -55,14 +54,14 @@ export function MemberList({ profile, name, items, available, error, onChange }:
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
-      {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
+      {error && <FieldError>{error}</FieldError>}
       {!!items.length && (
-        <Sortable value={rows} getItemValue={row => row.id} onValueChange={next => onChange(next.map(row => row.ref))} className="mt-1.5 mb-1 divide-y overflow-hidden rounded-md border bg-background">
+        <Sortable value={rows} getItemValue={row => row.id} onValueChange={next => onChange(next.map(row => row.ref))} className="mt-2 space-y-2">
           {rows.map(({ ref, id }, index) => {
             const tag = referenceTag(ref)
             const section = findOutbound(profile, tag)
             return (
-              <SortableItem key={id} value={id} className="flex min-h-10 items-center gap-2 bg-background py-1.5 pr-1.5 pl-2">
+              <SortableItem key={id} value={id} className="flex items-center gap-3 rounded-md border bg-background p-3 hover:bg-accent/50">
                 <SortableItemHandle className="text-muted-foreground" aria-label={`拖动 ${tag}`}>
                   <GripVerticalIcon className="size-4" />
                 </SortableItemHandle>

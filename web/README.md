@@ -2,8 +2,7 @@
 
 Hako 的独立全屏界面，由路由器在 `/hako/` 提供，经 `/ubus` 调用常驻管理器 `luci.hako`。
 
-- 技术栈：Vite、React、TypeScript、TanStack Router（hash 路由）、TanStack Query、Tailwind v4、shadcn/ui（Base UI，vega 风格）、ReUI。
-- 组件用 shadcn 和 ReUI 的默认组件，加进项目后不改源码；颜色来自设计系统，写在 `src/index.css`。
+前端使用 Vite、React、TypeScript、TanStack Router（Hash 路由）、TanStack Query 和 Tailwind v4。
 
 ## 开发
 
@@ -13,6 +12,17 @@ HAKO_ROUTER=http://127.0.0.1:18081 pnpm dev
 ```
 
 `HAKO_ROUTER` 是开发时 `/ubus` 转发到的路由器，默认 `http://127.0.0.1:18081`（测试容器的 LuCI 经 ssh 隧道）。不要指向正在使用的路由器。
+
+## 组件安装
+
+统一用项目内的 shadcn CLI 从 [ReUI 注册表](https://reui.io/docs/registry) 安装组件。`components.json` 选择了 Base UI、Vega 样式和 Lucide 图标。保留 CLI 生成的默认源码，业务交互放在调用处，主题颜色集中在 `src/index.css`。
+
+```sh
+pnpm exec shadcn add @reui/badge @reui/sortable @reui/autocomplete
+pnpm exec shadcn add @reui/c-button-1 @reui/c-chart-13 @reui/c-sonner-1 --dry-run
+```
+
+ReUI 自有组件安装到 `src/components/reui/`。Button、Card、Chart 等基础组件通过 ReUI 的 `c-*` 示例引入，CLI 按示例依赖安装到 `src/components/ui/`。用 `--dry-run` 预览，去掉该选项执行安装。只保留项目需要的组件和依赖，排除 `src/components/examples/` 中的示例。通知使用 ReUI 示例引入的 Sonner。
 
 ## 检查与构建
 
@@ -46,7 +56,7 @@ Vite 将生产构建写入 `web/dist/`。该目录由 Git 忽略。[OpenWrt 打�
 
 ### 运行状态
 
-上传、下载卡片每秒读取一次 `traffic`。管理服务通过一个本地 Clash API `/traffic` 长连接接收每秒速率，在内存中保留最近 60 个样本。数组按时间从早到晚排列，最后一项是当前速率，单位为字节每秒。切换页面和刷新浏览器不会清除历史。内核切换后重新采样。网络信息和活动连接仍由 `overview` 每两秒刷新。
+上传、下载卡片每秒读取一次 `traffic`，通过按需加载的 Chart 和 Recharts 绘制曲线。管理服务通过一个本地 Clash API `/traffic` 长连接接收每秒速率，在内存中保留最近 60 个样本。数组按时间从早到晚排列，最后一项是当前速率，单位为字节每秒。切换页面和刷新浏览器不会清除历史。内核切换后重新采样。网络信息和活动连接仍由 `overview` 每两秒刷新。
 
 ### 内核设置
 

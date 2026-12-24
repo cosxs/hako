@@ -15,7 +15,6 @@ export function UdpNatFields({ id, value: draft, onChange: update, errors }: Udp
       <OptionField
         id={`${id}-${key}`}
         label={key}
-        width="w-full @min-[25rem]:w-[calc(100%-10rem)]"
         value={draft[key] ?? ''}
         choices={choice ? UDP_NAT_BEHAVIORS : undefined}
         inputType={choice ? undefined : 'number'}

@@ -56,21 +56,21 @@ export function RuleDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(960px,calc(100%-2rem))]">
         <form
           noValidate
-          className="flex min-h-0 flex-1 flex-col"
+          className="flex min-h-0 flex-1 flex-col gap-6"
           onSubmit={(event) => {
             event.preventDefault()
             form.handleSubmit()
           }}
         >
-          <DialogHeader className="border-b px-6 pt-5 pb-3.5">
+          <DialogHeader>
             <DialogTitle>{section ? '编辑' : '新增'}{logical ? '逻辑规则' : '普通规则'}</DialogTitle>
             <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="min-h-0 flex-1 overflow-y-auto -mx-4 px-4">
             <div className="grid items-start gap-6 md:grid-cols-2">
               <div className="flex min-w-0 flex-col gap-5">
                 {logical && (
@@ -118,7 +118,7 @@ export function RuleDialog({
             </div>
           </div>
 
-          <DialogFooter className="border-t px-6 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending && <Spinner />}

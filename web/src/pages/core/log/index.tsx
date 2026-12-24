@@ -31,7 +31,6 @@ function LogForm({ draft, profile, values }: { draft: DraftEvents; profile: Prof
           label={name}
           value={field.state.value}
           choices={name === 'level' ? levels : undefined}
-          width="w-2/3"
           invalid={false}
           onChange={next => !Array.isArray(next) && field.handleChange(next)}
         />

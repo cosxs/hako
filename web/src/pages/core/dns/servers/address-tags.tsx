@@ -20,8 +20,8 @@ export function DnsAddressTags({ server }: { server: ConfigValues['dns_server'] 
   return (
     <div className="flex flex-wrap gap-1.5">
       {addresses.map(address => (
-        <Badge key={address} variant="secondary" size="lg" title={local ? 'OpenWrt 上游 DNS · ' + address : address}
-          className="h-auto min-h-5 max-w-full font-mono leading-4 break-all whitespace-normal">
+        <Badge key={address} variant="secondary" title={local ? 'OpenWrt 上游 DNS · ' + address : address}
+          className="h-auto max-w-full break-all whitespace-normal">
           {address}
         </Badge>
       ))}

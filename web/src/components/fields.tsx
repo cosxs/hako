@@ -4,52 +4,39 @@ import type { ComponentProps, ReactNode } from 'react'
 import { ChoiceSelect } from '@/components/choice-select'
 import { ListInput } from '@/components/list-input'
 import { Button } from '@/components/ui/button'
-import { Field, FieldContent, FieldLabel } from '@/components/ui/field'
+import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { cn } from '@/lib/utils'
 
 export function FieldSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2 px-0.5">
-        <h3 className="text-[13px] font-semibold">{title}</h3>
-        {action}
-      </div>
-      <div className="divide-y rounded-lg bg-muted px-3.5">{children}</div>
-    </section>
+    <FieldSet className="min-w-0">
+      <FieldLegend className="w-full">
+        <span className="flex items-center justify-between gap-2">
+          {title}
+          {action}
+        </span>
+      </FieldLegend>
+      <FieldGroup>{children}</FieldGroup>
+    </FieldSet>
   )
 }
 
 export function FieldPair({ children }: { children: ReactNode }) {
   return (
-    <div className="grid gap-x-8 divide-y *:min-w-0 *:py-2 @min-[44rem]:grid-cols-2 @min-[44rem]:divide-y-0">
+    <div className="grid items-center gap-7 *:min-w-0 @min-[44rem]:grid-cols-2">
       {children}
     </div>
   )
 }
 
-export function FieldRow({ label, htmlFor, children, wide, responsive }: { label: string; htmlFor?: string; children: ReactNode; wide?: boolean; responsive?: boolean }) {
+export function FieldRow({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   return (
-    <Field orientation="horizontal" className={cn('items-center gap-4 py-2.5 has-[>[data-slot=field-content]]:items-center', responsive && '@container flex-wrap gap-y-1.5')}>
-      <FieldContent className={cn('min-w-0 gap-0.5', responsive && '@max-[27rem]:basis-full')}>
-        <FieldLabel htmlFor={htmlFor} className="font-normal">
-          {label}
-        </FieldLabel>
-      </FieldContent>
-      <div className={cn('shrink-0', wide ? 'w-2/3' : 'w-[56%]', responsive && '@max-[27rem]:w-full')}>{children}</div>
-    </Field>
-  )
-}
-
-// a field with its label above it, in a small dialog
-export function StackedField({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
-  return (
-    <Field>
-      <FieldLabel htmlFor={htmlFor}>{label}</FieldLabel>
+    <Field orientation={htmlFor ? 'vertical' : 'horizontal'}>
+      {htmlFor ? <FieldLabel htmlFor={htmlFor}>{label}</FieldLabel> : <FieldTitle>{label}</FieldTitle>}
       {children}
     </Field>
   )
@@ -69,12 +56,8 @@ export function SwitchRow({
   onCheckedChange: (checked: boolean) => void
 }) {
   return (
-    <Field orientation="horizontal" className="items-center gap-4 py-2.5 has-[>[data-slot=field-content]]:items-center">
-      <FieldContent className="min-w-0 gap-0.5">
-        <FieldLabel htmlFor={id} className="font-normal">
-          {label}
-        </FieldLabel>
-      </FieldContent>
+    <Field orientation="horizontal" data-disabled={disabled}>
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onCheckedChange} />
     </Field>
   )
@@ -99,7 +82,6 @@ export function TextInput({
   id,
   value,
   invalid,
-  mono,
   type,
   placeholder,
   describedBy,
@@ -109,7 +91,6 @@ export function TextInput({
   id: string
   value: string
   invalid?: boolean
-  mono?: boolean
   type?: string
   placeholder?: string
   describedBy?: string
@@ -125,7 +106,6 @@ export function TextInput({
       aria-describedby={describedBy}
       value={value}
       aria-invalid={invalid}
-      className={cn('bg-background', mono && 'font-mono text-[13px]')}
       onChange={(event) => onChange(event.target.value)}
     />
   )
@@ -147,7 +127,7 @@ export function UnitInput({
   onChange: (value: string) => void
 }) {
   return (
-    <InputGroup className="bg-background">
+    <InputGroup>
       <InputGroupInput id={id} type={numeric ? 'number' : 'text'} value={value} aria-invalid={invalid}
         inputMode={numeric ? 'decimal' : undefined} step={numeric ? 'any' : undefined}
         onChange={(event) => onChange(event.target.value)} />
@@ -158,11 +138,9 @@ export function UnitInput({
   )
 }
 
-export const OPTION_FIELD_WIDTH = 'w-full @min-[20rem]:w-[calc(100%-13.5rem)] @min-[34rem]:w-3/5'
-
 export function OptionField({
   id, label, value, onChange, invalid, error, choices, clearLabel, unit, placeholder,
-  width = OPTION_FIELD_WIDTH, itemLabel = '来源', multiline = false, inputType, inputProps, switchDisabled,
+  itemLabel = '来源', multiline = false, inputType, inputProps, switchDisabled,
 }: {
   id: string
   label: string
@@ -174,7 +152,6 @@ export function OptionField({
   clearLabel?: string
   unit?: string
   placeholder?: string
-  width?: string
   itemLabel?: string
   multiline?: boolean
   inputType?: 'number' | 'text' | 'password'
@@ -182,46 +159,41 @@ export function OptionField({
   switchDisabled?: boolean
 }) {
   return (
-    <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
-      <FieldLabel htmlFor={id} className={cn('min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]', (Array.isArray(value) || multiline) && '@sm:h-9 @sm:self-start')}>
+    <Field orientation={typeof value === 'boolean' ? 'horizontal' : 'vertical'} data-invalid={invalid}>
+      <FieldLabel htmlFor={id}>
         {label}
         {inputProps?.required && <span aria-hidden="true" className="text-destructive">*</span>}
       </FieldLabel>
       {typeof value === 'boolean' ? (
         <Switch id={id} checked={value} disabled={switchDisabled} onCheckedChange={onChange} />
+      ) : Array.isArray(value) ? (
+        <ListInput id={id} itemLabel={itemLabel} value={value} invalid={invalid} onChange={onChange} />
+      ) : multiline ? (
+        <Textarea
+          id={id}
+          value={value}
+          aria-invalid={invalid}
+          spellCheck={false}
+          className="max-h-48"
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : choices ? (
+        <ChoiceSelect id={id} items={choices} value={value} invalid={invalid} disabled={inputProps?.disabled} clearLabel={clearLabel} onChange={onChange} />
+      ) : unit ? (
+        <UnitInput id={id} unit={unit} numeric={inputType === 'number'} value={value} invalid={invalid} onChange={onChange} />
       ) : (
-        <div className={width}>
-          {Array.isArray(value) ? (
-            <ListInput id={id} itemLabel={itemLabel} value={value} invalid={invalid} onChange={onChange} />
-          ) : multiline ? (
-            <Textarea
-              id={id}
-              value={value}
-              aria-invalid={invalid}
-              spellCheck={false}
-              className="max-h-48 bg-background font-mono text-[13px]"
-              onChange={(event) => onChange(event.target.value)}
-            />
-          ) : choices ? (
-            <ChoiceSelect id={id} items={choices} value={value} invalid={invalid} disabled={inputProps?.disabled} clearLabel={clearLabel} onChange={onChange} />
-          ) : unit ? (
-            <UnitInput id={id} unit={unit} numeric={inputType === 'number'} value={value} invalid={invalid} onChange={onChange} />
-          ) : (
-            <TextInput
-              inputProps={inputProps}
-              id={id}
-              type={inputType ?? (label === 'secret' ? 'password' : 'text')}
-              mono={label !== 'secret'}
-              describedBy={invalid && error ? `${id}-error` : undefined}
-              placeholder={placeholder}
-              value={value}
-              invalid={invalid}
-              onChange={onChange}
-            />
-          )}
-          {invalid && error && <p id={`${id}-error`} role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
-        </div>
+        <TextInput
+          inputProps={inputProps}
+          id={id}
+          type={inputType ?? (label === 'secret' ? 'password' : 'text')}
+          describedBy={invalid && error ? `${id}-error` : undefined}
+          placeholder={placeholder}
+          value={value}
+          invalid={invalid}
+          onChange={onChange}
+        />
       )}
+      {invalid && error && <FieldError id={`${id}-error`}>{error}</FieldError>}
     </Field>
   )
 }

@@ -33,13 +33,13 @@ export function SingBoxSection() {
 
   return (
     <FieldSection title="sing-box">
-      <FieldRow label="版本" wide>
-        <span className="font-mono text-[13px]">{core.version || '—'}</span>
+      <FieldRow label="版本">
+        <span>{core.version || '—'}</span>
       </FieldRow>
-      <FieldRow label="架构" wide>
-        <span className="font-mono text-[13px]">{core.arch || '—'}</span>
+      <FieldRow label="架构">
+        <span>{core.arch || '—'}</span>
       </FieldRow>
-      <FieldRow label="状态" wide>
+      <FieldRow label="状态">
         <div className="flex items-center justify-between gap-2">
           <span role="status" className={!busy && error ? 'text-destructive' : undefined}>{state}</span>
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => install.mutate()}>

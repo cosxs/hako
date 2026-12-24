@@ -7,7 +7,6 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSave } from '@/hooks/use-save'
 import { copyName, subscriptionTags } from '@/lib/outbounds'
 import { label } from '@/lib/policy'
-import { cn } from '@/lib/utils'
 import { nodeErrors, saveNode, nodeValues, switchProtocol } from '@/pages/policy/nodes/config'
 import { TABS, type NodePatch, type NodeValues, type Tab } from '@/pages/policy/nodes/draft'
 import { fieldTab, NODE_FIELDS, nodeTabs, tabDisabled } from '@/pages/policy/nodes/fields'
@@ -65,12 +64,9 @@ export function NodeDialog({ profile: initialProfile, state, section, copy, onOp
 
   return (
     <Dialog open onOpenChange={(open) => !save.isPending && onOpenChange(open)}>
-      <DialogContent className={cn('flex h-[min(39rem,calc(100dvh-2rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(1080px,calc(100%-2rem))]',
-        type === 'ssh' && 'h-[min(34rem,calc(100dvh-2rem))]',
-        type === 'hysteria2' && 'h-[min(46rem,calc(100dvh-2rem))]',
-        type === 'naive' && 'h-[min(51rem,calc(100dvh-2rem))]')}>
-        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
-          <DialogHeader className="gap-3.5 border-b px-6 pt-5 pb-3.5">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(1080px,calc(100%-2rem))]">
+        <form noValidate className="flex min-h-0 flex-1 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit() }}>
+          <DialogHeader>
             <DialogTitle>{editing ? '编辑节点' : '新增节点'}</DialogTitle>
             <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
             <Tabs value={current} onValueChange={(next) => setTab(next as Tab)}>
@@ -83,10 +79,10 @@ export function NodeDialog({ profile: initialProfile, state, section, copy, onOp
               </TabsList>
             </Tabs>
           </DialogHeader>
-          <div key={current} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6">
+          <div key={current} className="min-h-0 flex-1 overflow-y-auto -mx-4 px-4">
             <NodeTabFields tab={current} profile={profile} editing={editing} values={values} invalid={invalid} onChange={change} />
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button disabled={save.isPending} type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit" disabled={save.isPending}>
               {save.isPending && <Spinner />}

@@ -2,7 +2,7 @@ import { CopyIcon, MinusIcon, PencilIcon, PlusIcon } from 'lucide-react'
 import type { ReactElement } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { actionLabel } from '@/components/tables/selection'
 
 type Props = {
@@ -24,11 +24,11 @@ export function TableActions({ label, busy, add, remove, edit, copy }: Props) {
     </Button>
   )
   return (
-    <div className="flex items-center gap-1 border-t bg-muted/50 px-3 py-2">
+    <div className="flex items-center gap-1 border-t pt-3">
       {add && (typeof add === 'function' ? button : (
         <DropdownMenu>
           <DropdownMenuTrigger render={button} />
-          <DropdownMenuContent side="top" align="start" className="w-40">{add}</DropdownMenuContent>
+          <DropdownMenuContent align="start"><DropdownMenuGroup>{add}</DropdownMenuGroup></DropdownMenuContent>
         </DropdownMenu>
       ))}
       {remove !== undefined && (

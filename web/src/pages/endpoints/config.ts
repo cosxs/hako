@@ -19,7 +19,6 @@ export type TabErrors<T extends string> = Record<T, OptionErrors>
 
 export type EndpointDraft = {
   tabs: Record<string, string>
-  typeWidth: string
   tag: string
   setTag: (tag: string) => void
   dial: ClientOptions

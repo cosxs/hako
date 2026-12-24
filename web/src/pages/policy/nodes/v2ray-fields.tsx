@@ -16,7 +16,6 @@ export function V2RayTransportFields(props: NodeFieldProps) {
     <FieldSection title="V2Ray 传输层" action={<SingBoxDocs page="shared/v2ray-transport" />}>
       {V2RAY_FIELDS.map(({ key, label }) => (
         <NodeOption key={key} name={key} {...props} message={messages[label]}
-          width="w-full @min-[22rem]:w-[calc(100%-12.5rem)] @min-[42rem]:w-2/3"
           itemLabel={label === 'headers' ? '请求头' : '主机'} />
       ))}
     </FieldSection>

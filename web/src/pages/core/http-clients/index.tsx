@@ -25,7 +25,7 @@ export function HttpClientsTab({ profile }: { profile: Profile }) {
 
   return (
     <div className="flex w-full max-w-[1120px] flex-col gap-2">
-      <h3 className="px-0.5 text-[13px] font-semibold">HTTP 客户端</h3>
+      <h3 className="text-base font-medium">HTTP 客户端</h3>
       <SectionTable
         label="HTTP 客户端"
         columns={['名称', 'HTTP 版本', '出站']}

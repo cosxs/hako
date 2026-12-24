@@ -15,7 +15,8 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -86,14 +87,14 @@ export function ProfilesPage() {
 
   return (
     <div className="flex w-full max-w-[840px] flex-col gap-4">
-      <div className="flex flex-col overflow-hidden rounded-xl border shadow-xs">
+      <div className="flex flex-col min-w-0">
         <Table className="table-fixed select-none">
           <TableHeader>
-            <TableRow className="hover:bg-transparent">
+            <TableRow>
               <TableHead className="w-10" />
               <TableHead className="w-2/5">名称</TableHead>
               <TableHead className="w-20">来源</TableHead>
-              <TableHead className="pr-4">描述</TableHead>
+              <TableHead>描述</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -102,27 +103,28 @@ export function ProfilesPage() {
                 key={profile.name}
                 tabIndex={0}
                 data-state={chosen?.name === profile.name ? 'selected' : undefined}
-                className="cursor-default"
                 onClick={() => setSelected(profile.name)}
                 onDoubleClick={() => setViewing({ profile, kind: 'raw' })}
               >
                 <TableCell className="text-center">{profile.name === current && <CheckIcon className="mx-auto size-4" aria-label="使用中" />}</TableCell>
                 <TableCell className="truncate">{profile.title}</TableCell>
                 <TableCell>{profile.type === 'remote' ? '远程' : '本地'}</TableCell>
-                <TableCell className="truncate pr-4 text-muted-foreground">{describe(profile.summary)}</TableCell>
+                <TableCell className="truncate text-muted-foreground">{describe(profile.summary)}</TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
-        <div className="flex flex-wrap items-center gap-1 border-t bg-muted/50 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-1 border-t pt-3">
           <DropdownMenu>
             <DropdownMenuTrigger disabled={busy} render={<Button variant="outline" size="icon-sm" aria-label="新建配置" />}>
               <PlusIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent>
-              <DropdownMenuItem onClick={() => setNaming({ kind: 'create' })}>从默认模板新建</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => file.current?.click()}>导入 JSON 文件…</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setNaming({ kind: 'remote' })}>添加远程配置…</DropdownMenuItem>
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={() => setNaming({ kind: 'create' })}>从默认模板新建</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => file.current?.click()}>导入 JSON 文件…</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setNaming({ kind: 'remote' })}>添加远程配置…</DropdownMenuItem>
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button variant="outline" size="icon-sm" aria-label="删除选中的配置" disabled={busy || !chosen || chosen.name === current}
@@ -144,14 +146,16 @@ export function ProfilesPage() {
               更多<ChevronDownIcon />
             </DropdownMenuTrigger>
             <DropdownMenuContent>
-              <DropdownMenuItem onClick={() => chosen && setNaming({ kind: 'rename', profile: chosen })}>重命名…</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => chosen && setNaming({ kind: 'copy', profile: chosen })}>复制为本地配置…</DropdownMenuItem>
-              {chosen?.type === 'remote' && <DropdownMenuItem onClick={() => refresh.mutate(chosen)}>更新远程配置</DropdownMenuItem>}
+              <DropdownMenuGroup>
+                <DropdownMenuItem onClick={() => chosen && setNaming({ kind: 'rename', profile: chosen })}>重命名…</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => chosen && setNaming({ kind: 'copy', profile: chosen })}>复制为本地配置…</DropdownMenuItem>
+                {chosen?.type === 'remote' && <DropdownMenuItem onClick={() => refresh.mutate(chosen)}>更新远程配置</DropdownMenuItem>}
+              </DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>
           <Button className="ml-auto" variant="outline" size="sm" disabled={!current}
             onClick={() => setViewing({ profile: data.profiles.find(p => p.name === current)!, kind: 'site' })}>本机配置…</Button>
-          <input
+          <Input
             ref={file}
             type="file"
             accept=".json,application/json,text/plain"

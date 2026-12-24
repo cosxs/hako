@@ -29,7 +29,7 @@ export function DnsServers({ profile, onSettings }: { profile: Profile; onSettin
     <>
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-          <h3 className="text-[13px] font-semibold">DNS 服务器</h3>
+          <h3 className="text-base font-medium">DNS 服务器</h3>
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" size="sm" disabled={remove.isPending} onClick={() => setShowBuiltin(true)}>
               <BookOpenIcon /> 内置 DNS 服务器

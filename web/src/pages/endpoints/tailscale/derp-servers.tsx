@@ -74,7 +74,7 @@ export function DerpServers({ value, onChange }: { value: DerpServer[]; onChange
   const [editing, setEditing] = useState<number | null>(null)
   return (
     <section className="flex min-w-0 flex-col gap-2">
-      <h3 className="font-mono text-[13px] font-semibold">derp_servers</h3>
+      <h3 className="text-base font-medium">derp_servers</h3>
       <SectionTable label="DERP 服务器" showEdit sections={value.map((v, index) => ({ id: String(index), index, ...serverValues(v) }))}
         columns={['server', 'server_port', 'stun_port']}
         cells={row => [row.server, row.server_port || '443', row.stun_port || '3478']}

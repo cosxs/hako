@@ -2,6 +2,7 @@ import { useId } from 'react'
 
 import { ChoiceSelect } from '@/components/choice-select'
 import { OptionField } from '@/components/fields'
+import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { peerTags, referenceTag } from '@/lib/outbound-reference'
 import type { EndpointReference } from '@/lib/policy'
@@ -27,13 +28,13 @@ export function TagOptions({ endpoints, value, onChange, field }: {
     clearLabel="清空 peer" placeholder={items ? '第一个对等方' : undefined} invalid={false} onChange={v => change(String(v))} />
   return (
     <div className="mt-1.5 flex min-w-0 items-center gap-2">
-      <label className="font-mono text-xs text-muted-foreground" htmlFor={id}>{key}</label>
+      <Label htmlFor={id}>{key}</Label>
       <div className="min-w-0 flex-1">
         {items ? (
           <ChoiceSelect id={id} items={items} value={options.peer ?? ''}
             placeholder="第一个对等方" clearLabel="清空 peer" onChange={change} />
         ) : (
-          <Input id={id} className="bg-background" value={options.exit_node ?? ''} onChange={e => change(e.target.value)} />
+          <Input id={id} value={options.exit_node ?? ''} onChange={e => change(e.target.value)} />
         )}
       </div>
     </div>

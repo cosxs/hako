@@ -26,17 +26,17 @@ export function BuiltinDnsServers({ profile, servers, onClose }: {
   const closeDetails = () => setOpened(null)
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[860px]">
-        <DialogHeader className="px-6 pt-5 pb-4">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(860px,calc(100%-2rem))]">
+        <DialogHeader>
           <DialogTitle>内置 DNS 服务器</DialogTitle>
           <DialogDescription className="sr-only">查看当前配置中的内置 DNS 服务器。</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto px-5 pb-5">
-          <div className="@container overflow-hidden rounded-xl border shadow-xs">
+        <div className="min-h-0 overflow-y-auto -mx-4 px-4">
+          <div className="@container min-w-0">
             <Table aria-label="内置 DNS 服务器" className="table-fixed">
               <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[30%] pl-4">名称</TableHead>
+                <TableRow>
+                  <TableHead className="w-[30%]">名称</TableHead>
                   <TableHead className="hidden w-28 @sm:table-cell">类型</TableHead>
                   <TableHead>服务器</TableHead>
                   <TableHead className="w-14 text-center @sm:w-16">操作</TableHead>
@@ -48,8 +48,8 @@ export function BuiltinDnsServers({ profile, servers, onClose }: {
                   const action = '编辑 ' + label(section)
                   return (
                     <TableRow key={section.id} onDoubleClick={() => setOpened({ section })}>
-                      <TableCell title={label(section)} className="truncate pl-4 font-mono text-[13px]">{label(section)}</TableCell>
-                      <TableCell className="hidden font-mono text-[13px] @sm:table-cell">{type}</TableCell>
+                      <TableCell title={label(section)} className="truncate">{label(section)}</TableCell>
+                      <TableCell className="hidden @sm:table-cell">{type}</TableCell>
                       <TableCell><DnsAddressTags server={section.value} /></TableCell>
                       <TableCell className="text-center">
                         <Button type="button" variant="ghost" size="icon-sm" aria-label={action} title={action} onClick={() => setOpened({ section })}>
@@ -64,7 +64,7 @@ export function BuiltinDnsServers({ profile, servers, onClose }: {
             </Table>
           </div>
         </div>
-        <DialogFooter className="border-t px-6 py-3.5">
+        <DialogFooter>
           {!servers.some(s => s.value.type === 'fakeip') && (
             <Button type="button" variant="outline" onClick={() => setOpened({ section: null })}>添加 FakeIP 服务器</Button>
           )}
@@ -90,7 +90,7 @@ function FakeipDialog({ profile: initial, section, onClose }: { profile: Profile
   })
   return (
     <Dialog open onOpenChange={open => !open && !save.isPending && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[560px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl">
         <form noValidate className="flex min-w-0 flex-col gap-5" onSubmit={e => { e.preventDefault(); form.handleSubmit() }}>
           <DialogHeader>
             <DialogTitle>{section ? '编辑 FakeIP 服务器' : '添加 FakeIP 服务器'}</DialogTitle>
@@ -98,18 +98,18 @@ function FakeipDialog({ profile: initial, section, onClose }: { profile: Profile
           </DialogHeader>
           <FieldSection title="FakeIP" action={<SingBoxDocs page="dns/server/fakeip" />}>
             <OptionField id="dns-server-type" label="type" value="fakeip" choices={{ fakeip: 'fakeip' }}
-              width="w-full @min-[20rem]:w-3/5" inputProps={{ disabled: true }} invalid={false} onChange={() => {}} />
+              inputProps={{ disabled: true }} invalid={false} onChange={() => {}} />
             {(['tag', 'inet4_range', 'inet6_range'] as const).map(name => (
               <form.Field key={name} name={name}>
                 {field => (
-                  <OptionField id={'dns-' + name} label={name} width="w-full @min-[20rem]:w-3/5"
+                  <OptionField id={'dns-' + name} label={name}
                     value={field.state.value} invalid={invalid(field.state.meta)} error={field.state.meta.errors[0]?.message}
                     onChange={next => field.handleChange(String(next))} />
                 )}
               </form.Field>
             ))}
           </FieldSection>
-          <DialogFooter className="flex-row justify-end gap-2">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" disabled={save.isPending} />}>取消</DialogClose>
             <Button type="submit" disabled={save.isPending}>{save.isPending && <Spinner />}保存</Button>
           </DialogFooter>

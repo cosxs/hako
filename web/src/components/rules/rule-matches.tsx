@@ -11,7 +11,6 @@ import {
   type Matches, type MatchRule,
 } from '@/lib/rule-matches'
 
-const width = 'w-full @min-[20rem]:w-1/2'
 const modes = { and: 'AND', or: 'OR' }
 
 type Context = {
@@ -63,7 +62,7 @@ export function RuleMatches({ rule, onChange, ...context }: Context & {
       {rule.type === 'logical' ? (
         <>
           <FieldSection title="逻辑规则">
-            <OptionField id={`${id}-mode`} width={width} label="mode" choices={modes} value={String(rule.mode ?? 'and')}
+            <OptionField id={`${id}-mode`} label="mode" choices={modes} value={String(rule.mode ?? 'and')}
               invalid={false} onChange={(mode) => onChange({ ...rule, mode })} />
           </FieldSection>
           <NativeRuleList {...context} value={childrenOf(rule)} onChange={(rules) => onChange({ ...rule, rules })} />
@@ -75,7 +74,7 @@ export function RuleMatches({ rule, onChange, ...context }: Context & {
       )}
       {!!extra.length && <p className="break-all text-xs text-muted-foreground">保留原有条件（只读） {extra.join('、')}</p>}
       <FieldSection title="选项">
-        <OptionField id={`${id}-invert`} label="invert" width={width} invalid={false} value={!!rule.invert}
+        <OptionField id={`${id}-invert`} label="invert" invalid={false} value={!!rule.invert}
           onChange={(value) => {
             const next = { ...rule }
             if (value) next.invert = true
@@ -98,19 +97,19 @@ function SubruleDialog({ initial, logical, onDone, onCancel, ...context }: Conte
   const error = subruleError(rule, context.matches)
   return (
     <Dialog open onOpenChange={(open) => !open && onCancel()}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]">
-        <DialogHeader className="border-b px-6 pt-5 pb-3.5">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl">
+        <DialogHeader>
           <DialogTitle className="flex items-center gap-3">
             {initial ? '编辑' : '添加'}{rule.type === 'logical' ? '逻辑' : '普通'}{context.depth ? '子规则' : '规则'}
             {!!context.depth && <span className="text-xs font-normal text-muted-foreground">第 {context.depth} 层</span>}
           </DialogTitle>
           <DialogDescription className="sr-only">设置匹配条件后点击完成，返回上一级编辑器。</DialogDescription>
         </DialogHeader>
-        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-6 py-5">
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto -mx-4 px-4">
           <RuleMatches {...context} rule={rule} onChange={setRule} />
           {tried && error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
-        <DialogFooter className="border-t px-6 py-3.5">
+        <DialogFooter>
           <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
           <Button type="button" onClick={() => error ? setTried(true) : onDone(rule)}>完成</Button>
         </DialogFooter>

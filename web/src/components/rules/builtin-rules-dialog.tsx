@@ -38,20 +38,20 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
   const disabled = !defaultCount || !!problem || pending
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[860px]">
-        <DialogHeader className="px-6 pt-5 pb-4">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(860px,calc(100%-2rem))]">
+        <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">查看当前配置中的{title}。</DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto px-5 pb-5">
-          <div className="@container overflow-hidden rounded-xl border shadow-xs">
+        <div className="min-h-0 overflow-y-auto -mx-4 px-4">
+          <div className="@container min-w-0">
             <Table aria-label={title} className={route ? 'min-w-[480px] table-fixed' : 'min-w-[370px] table-fixed'}>
               <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="pl-4">匹配条件</TableHead>
+                <TableRow>
+                  <TableHead>匹配条件</TableHead>
                   {route && <TableHead className="w-20 @2xl:w-36">参数</TableHead>}
                   <TableHead className={route ? 'w-30 @2xl:w-36' : 'w-30'}>动作</TableHead>
-                  <TableHead className={route ? 'w-24 pr-4 @2xl:w-40' : 'w-20 @2xl:w-32'}>{route ? '出站' : '服务器'}</TableHead>
+                  <TableHead className={route ? 'w-24 @2xl:w-40' : 'w-20 @2xl:w-32'}>{route ? '出站' : '服务器'}</TableHead>
                   {!route && <TableHead className="w-16 text-center">操作</TableHead>}
                 </TableRow>
               </TableHeader>
@@ -63,10 +63,10 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
                 )}
                 {builtin.map(({ id, summary, parameter, action, target, enabled, onEdit }) => (
                   <TableRow key={id} className={enabled ? undefined : 'text-muted-foreground'}>
-                    <TableCell title={summary} className="truncate pl-4 font-mono text-[13px]">{summary}</TableCell>
-                    {route && <TableCell title={parameter} className="truncate font-mono text-[13px]">{parameter || '—'}</TableCell>}
-                    <TableCell className="font-mono text-[13px]">{action}</TableCell>
-                    <TableCell title={target} className="truncate py-3.5 pr-4 font-mono text-[13px]">{target || '—'}</TableCell>
+                    <TableCell title={summary} className="truncate">{summary}</TableCell>
+                    {route && <TableCell title={parameter} className="truncate">{parameter || '—'}</TableCell>}
+                    <TableCell>{action}</TableCell>
+                    <TableCell title={target} className="truncate">{target || '—'}</TableCell>
                     {!route && (
                       <TableCell className="text-center">
                         <Button type="button" variant="ghost" size="icon-sm" disabled={pending}
@@ -82,7 +82,7 @@ export function BuiltinRulesDialog({ kind, builtin, count, defaultCount, problem
           </div>
           {problem && <p role="alert" className="mt-3 text-sm text-destructive">暂时无法恢复。{problem}</p>}
         </div>
-        <DialogFooter className="border-t px-6 py-3.5">
+        <DialogFooter>
           <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>关闭</DialogClose>
           <Button type="button" disabled={disabled} onClick={() => setConfirm(true)}>
             <RotateCcwIcon /> 恢复默认规则

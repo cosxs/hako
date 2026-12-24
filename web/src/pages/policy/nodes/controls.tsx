@@ -9,9 +9,8 @@ export type NodeFieldProps = {
   onChange: (patch: NodePatch) => void
 }
 
-export function NodeOption({ name, width, choices, itemLabel, message, conflict, ...props }: NodeFieldProps & {
+export function NodeOption({ name, choices, itemLabel, message, conflict, ...props }: NodeFieldProps & {
   name: string
-  width: string
   choices?: Record<string, string>
   itemLabel?: string
   message?: string
@@ -22,14 +21,14 @@ export function NodeOption({ name, width, choices, itemLabel, message, conflict,
   if (!field.show(values)) return null
   if (field.kind === 'password') {
     const secret = name === 'private_key_passphrase' ? '私钥口令' : name === 'psk' || name === 'userkey' ? name : '密码'
-    return <SecretField id={'node-' + name} label={field.label} width={width} secret={secret}
+    return <SecretField id={'node-' + name} label={field.label} secret={secret}
       value={String(nodeInput(values, field))} error={invalid[name] && name === 'password' ? '请填写密码' : invalid[name]}
       onChange={next => onChange(nodePatch(values, field, next))} />
   }
   const value = nodeInput(values, field)
   const numeric = field.unit || ['server_port', 'alter_id', 'min_idle_session', 'insecure_concurrency', 'transport_max_early_data'].includes(name)
   const input = (
-    <OptionField id={'node-' + name} label={field.label} width={width} value={value}
+    <OptionField id={'node-' + name} label={field.label} value={value}
       inputType={numeric ? 'number' : undefined} unit={field.unit} itemLabel={itemLabel}
       choices={choices ?? (field.choices && Object.fromEntries(field.choices))}
       invalid={name in invalid || !!conflict || ((name === 'security' || name === 'snell_version') && !value)}

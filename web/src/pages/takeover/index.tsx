@@ -79,7 +79,7 @@ export function TakeoverPage() {
         caption={caption}
         name={name}
         status={<TileStatus enabled={enabled} stopped={status.data?.running === false} pending={pending} managed={!editable} />}
-        foot={<span title={address} className="truncate font-mono text-[13px] text-foreground">{address}</span>}
+        foot={<span title={address} className="truncate">{address}</span>}
       >
         {editable && (
           <>

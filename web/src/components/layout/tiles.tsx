@@ -2,6 +2,7 @@ import { LockKeyholeIcon, PlusIcon } from 'lucide-react'
 import { useState, type ReactNode, type ComponentProps } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Spinner } from '@/components/ui/spinner'
 
@@ -62,51 +63,48 @@ type TileProps = {
 // actions uses the same layout without exposing an empty menu trigger.
 export function Tile({ caption, name, foot, status, children }: TileProps) {
   const [open, setOpen] = useState(false)
-  const base = 'flex min-h-26 w-full min-w-0 flex-col gap-0.5 rounded-xl border bg-card px-3.5 py-3 text-left shadow-xs'
   const content = (
     <>
-      <span className="flex w-full min-w-0 items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span className="truncate">{caption}</span>
-        {status}
-      </span>
-      <span className="max-w-full truncate text-[15px] font-semibold" title={name}>{name}</span>
-      <span className="mt-auto flex w-full min-w-0 items-center gap-1.5 text-sm">{foot}</span>
+      <CardHeader>
+        <CardTitle className="truncate" title={name}>{name}</CardTitle>
+        <CardDescription className="truncate">{caption}</CardDescription>
+        {status && <CardAction>{status}</CardAction>}
+      </CardHeader>
+      <CardContent className="mt-auto">
+        <div className="flex items-center gap-1.5">{foot}</div>
+      </CardContent>
     </>
   )
-  if (!children) return <div className={base}>{content}</div>
+  if (!children) return <Card>{content}</Card>
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger
+        nativeButton={false}
+        render={<Card />}
         onContextMenu={(event) => { event.preventDefault(); setOpen(true) }}
-        render={
-          <button
-            type="button"
-            className={`${base} transition-colors outline-none hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 data-popup-open:border-primary data-popup-open:bg-accent`}
-          />
-        }
+        className="cursor-pointer hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50"
       >
         {content}
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" className="w-72">
-        {children}
-      </DropdownMenuContent>
+      <DropdownMenuContent>{children}</DropdownMenuContent>
     </DropdownMenu>
   )
 }
 
 export function AddTile({ label, onClick, showLabel }: { label: string; onClick?: () => void; showLabel?: boolean }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
       disabled={!onClick}
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="flex min-h-26 items-center justify-center gap-1.5 rounded-xl border border-dashed text-muted-foreground transition-colors outline-none hover:border-ring hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-60"
+      className="h-auto min-h-26"
     >
-      <PlusIcon className="size-5" />
-      {showLabel && <span className="text-sm">{label}</span>}
-    </button>
+      <PlusIcon />
+      {showLabel && label}
+    </Button>
   )
 }

@@ -38,10 +38,10 @@ export function OutboundSelect({
         value={Object.hasOwn(items, tag) ? tag : null}
         onValueChange={(next) => { if (next != null) onChange(next) }}
       >
-        <SelectTrigger id={id} aria-invalid={invalid} className="w-full bg-background">
-          <SelectValue className="min-w-0 truncate" placeholder={placeholder} />
+        <SelectTrigger id={id} aria-invalid={invalid} className="w-full">
+          <SelectValue placeholder={placeholder} />
         </SelectTrigger>
-        <SelectContent className="max-h-80">
+        <SelectContent alignItemWithTrigger={false}>
           {choices.map((group, index) => (
             <SelectGroup key={group.title || index}>
               {index > 0 && <SelectSeparator />}

@@ -93,7 +93,7 @@ function RouteForm({ draft, profile, values }: { draft: DraftEvents; profile: Pr
       <FieldSection title="路由" action={<SingBoxDocs page="route" />}>
         <form.Field name="final">
           {(field) => (
-            <FieldRow label="final" htmlFor="route-final" responsive>
+            <FieldRow label="final" htmlFor="route-final">
               <OutboundSelect
                 id="route-final"
                 profile={profile}
@@ -107,7 +107,7 @@ function RouteForm({ draft, profile, values }: { draft: DraftEvents; profile: Pr
         </form.Field>
         <form.Field name="httpClient">
           {(field) => (
-            <FieldRow label="default_http_client" htmlFor="route-http-client" responsive>
+            <FieldRow label="default_http_client" htmlFor="route-http-client">
               <ChoiceSelect
                 id="route-http-client"
                 items={clients.items}
@@ -121,7 +121,7 @@ function RouteForm({ draft, profile, values }: { draft: DraftEvents; profile: Pr
         </form.Field>
         <form.Field name="domainResolver">
           {(field) => (
-            <FieldRow label="default_domain_resolver" htmlFor="route-domain-resolver" responsive>
+            <FieldRow label="default_domain_resolver" htmlFor="route-domain-resolver">
               <div className="flex min-w-0 items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <ChoiceSelect id="route-domain-resolver" items={resolvers} value={field.state.value} onChange={field.handleChange} />

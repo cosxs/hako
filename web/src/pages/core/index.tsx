@@ -35,7 +35,7 @@ export function CorePage() {
   return (
     <div className="flex flex-col gap-5">
       <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)}>
-        <TabsList className="max-w-full flex-wrap">
+        <TabsList className="max-w-full overflow-x-auto">
           {Object.entries(TABS).map(([key, { label }]) => (
             <TabsTrigger key={key} value={key}>
               {label}

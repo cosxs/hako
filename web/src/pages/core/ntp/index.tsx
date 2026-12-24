@@ -51,7 +51,6 @@ function NtpForm({ draft, profile, values }: { draft: DraftEvents; profile: Prof
           label={name}
           unit={name === 'interval' ? '分钟' : undefined}
           inputType={name === 'interval' ? 'number' : undefined}
-          width="w-full @min-[18rem]:w-3/5"
           value={field.state.value}
           invalid={invalid(field.state.meta)}
           error={field.state.meta.errors[0]?.message}

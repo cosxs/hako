@@ -54,7 +54,7 @@ export function EndpointDialog({ profile, section, onClose }: {
 
   const typeField = (
     <OptionField id="endpoint-type" label="type" value={type} choices={ENDPOINT_TYPES}
-      width={draft.typeWidth} invalid={false} inputProps={{ disabled: !!section || busy }}
+      invalid={false} inputProps={{ disabled: !!section || busy }}
       onChange={next => {
         if (section || (next !== 'wireguard' && next !== 'tailscale')) return
         const target = next === 'tailscale' ? ts : wg
@@ -67,9 +67,9 @@ export function EndpointDialog({ profile, section, onClose }: {
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}>
-      <DialogContent showCloseButton={!busy} className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(920px,calc(100%-2rem))]">
-        <form noValidate className="flex min-h-0 flex-col" onSubmit={event => { event.preventDefault(); submit(event.currentTarget) }}>
-          <DialogHeader className="gap-3.5 border-b px-5 py-4">
+      <DialogContent showCloseButton={!busy} className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(920px,calc(100%-2rem))]">
+        <form noValidate className="flex min-h-0 flex-col gap-6" onSubmit={event => { event.preventDefault(); submit(event.currentTarget) }}>
+          <DialogHeader>
             <DialogTitle className="truncate pr-8">{section ? '编辑端点 · ' + label(section) : '添加端点'}</DialogTitle>
             <DialogDescription className="sr-only">编辑当前配置文件中的端点。</DialogDescription>
             <Tabs value={tab} onValueChange={setTab}>
@@ -82,12 +82,12 @@ export function EndpointDialog({ profile, section, onClose }: {
               </TabsList>
             </Tabs>
           </DialogHeader>
-          <div key={tab} className="@container flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-4">
+          <div key={tab} className="@container flex min-h-0 flex-col gap-5 overflow-y-auto -mx-4 px-4">
             {tab === 'dial' ? (
               <DialFields {...dialChoices(profile, section)} value={draft.dial} errors={errors.dial} onChange={draft.setDial} />
             ) : draft.fields(tab, errors[tab] ?? {}, typeField)}
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-5 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>取消</DialogClose>
             <Button type="submit" disabled={busy}>{save.isPending && <Spinner />}保存</Button>
           </DialogFooter>

@@ -18,7 +18,6 @@ import {
   dnsRulesError, RECORD_FIELDS, responseChoices, SWITCH_FIELDS,
 } from '@/pages/core/dns/rules/editor'
 
-const width = 'w-full @min-[20rem]:w-[calc(100%-13rem)] @min-[26rem]:w-1/2'
 const choices = (values: string[]): Record<string, string> => Object.fromEntries(values.map((v) => [v, v]))
 const actions = choices(DNS_ACTIONS)
 const methods = choices(['default', 'drop'])
@@ -46,19 +45,17 @@ function DnsAction({ rule, servers, onChange }: {
     if (key === 'rcode') {
       const value = String(rule.rcode ?? 'NOERROR')
       return (
-        <Field key={key} orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
-          <FieldLabel htmlFor="dns-rule-rcode" className="font-mono text-[13px]">rcode</FieldLabel>
-          <div className={width}>
-            <DnsRcodeInput id="dns-rule-rcode" value={value} invalid={!!value && parseRcode(value) === undefined}
-              onChange={(rcode) => onChange({ ...rule, rcode })} />
-          </div>
+        <Field key={key}>
+          <FieldLabel htmlFor="dns-rule-rcode">rcode</FieldLabel>
+          <DnsRcodeInput id="dns-rule-rcode" value={value} invalid={!!value && parseRcode(value) === undefined}
+            onChange={(rcode) => onChange({ ...rule, rcode })} />
         </Field>
       )
     }
     const fallback = key === 'action' ? actionOf(rule) : key === 'method' ? 'default' : ''
     const value = SWITCH_FIELDS.includes(key) ? !!rule[key] : RECORD_FIELDS.includes(key) ? list(rule[key]) : String(rule[key] ?? fallback)
     return (
-      <OptionField key={key} id={`dns-rule-${key}`} label={key} width={width} value={value} invalid={false}
+      <OptionField key={key} id={`dns-rule-${key}`} label={key} value={value} invalid={false}
         choices={selects[key]} itemLabel="记录" inputType={key === 'rewrite_ttl' ? 'number' : undefined}
         onChange={(next) => change(key, next)} />
     )
@@ -122,21 +119,21 @@ export function DnsRuleDialog({ profile, rows, editor, pending, onSave, onClose 
   }
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[960px]">
-        <DialogHeader className="border-b px-6 pt-5 pb-3.5">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-[min(960px,calc(100%-2rem))]">
+        <DialogHeader>
           <DialogTitle>
             {row.builtin ? '编辑内置 DNS 规则' : `${insert ? '新增' : '编辑'} DNS ${rule.type === 'logical' ? '逻辑规则' : '普通规则'}`}
           </DialogTitle>
           <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
         </DialogHeader>
-        <div className="grid min-h-0 items-start gap-6 overflow-y-auto px-6 py-5 md:grid-cols-2">
+        <div className="grid min-h-0 items-start gap-6 overflow-y-auto -mx-4 px-4 md:grid-cols-2">
           <div className="flex min-w-0 flex-col gap-5">
             <RuleMatches matches={dnsMatches} profile={profile} rule={rule} choices={refs} onChange={(next) => { setRule(next); setError('') }} />
           </div>
           <DnsAction rule={rule} servers={servers} onChange={(next) => { setRule(next); setError('') }} />
         </div>
-        {error && <p role="alert" className="px-6 pb-3 text-sm text-destructive">{error}</p>}
-        <DialogFooter className="border-t px-6 py-3.5">
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogFooter>
           <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>取消</DialogClose>
           <Button type="button" disabled={pending} onClick={submit}>{pending && <Spinner />}保存</Button>
         </DialogFooter>

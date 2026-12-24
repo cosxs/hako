@@ -70,7 +70,7 @@ function LogSettingsFields({ values, draft }: { values: LogSettings; draft: Draf
         <FieldSection title="日志设置">
           <SwitchRow id="logs-auto-clean" label="自动清理" checked={autoClean} onCheckedChange={next => { draft.onChange(); setAutoClean(next) }} />
           {autoClean && (
-            <FieldRow label="保留天数" htmlFor="logs-days" wide>
+            <FieldRow label="保留天数" htmlFor="logs-days">
               <UnitInput id="logs-days" value={days} unit="天" invalid={touched && invalid} onChange={next => { draft.onChange(); setDays(next) }} />
             </FieldRow>
           )}

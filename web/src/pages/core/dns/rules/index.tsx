@@ -86,14 +86,14 @@ export function DnsRules({ profile }: { profile: Profile }) {
     <section className="flex min-w-0 flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
         <div className="flex items-center gap-3">
-          <h3 className="text-[13px] font-semibold">DNS 规则</h3>
+          <h3 className="text-base font-medium">DNS 规则</h3>
           <SingBoxDocs page="dns/rule" />
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Button type="button" variant="outline" size="sm" disabled={save.isPending} onClick={() => setDefaultsOpen(true)}>
             <BookOpenIcon /> 内置 DNS 规则
           </Button>
-          <InputGroup className="h-8 w-44 max-w-full flex-1 sm:w-52 sm:flex-none">
+          <InputGroup className="w-44 max-w-full flex-1 sm:w-52 sm:flex-none">
             <InputGroupAddon><SearchIcon /></InputGroupAddon>
             <InputGroupInput aria-label="搜索 DNS 规则" type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
           </InputGroup>
@@ -105,9 +105,9 @@ export function DnsRules({ profile }: { profile: Profile }) {
         minWidth="min-w-[430px]"
         rows={tableRows}
         columns={[
-          { title: '匹配条件', style: 'font-mono text-[13px]', render: matchCell },
-          { title: '动作', width: 'w-28 @2xl:w-36', style: 'font-mono text-[13px]' },
-          { title: '服务器', width: 'w-24 @2xl:w-40', style: 'pr-4 font-mono text-[13px]' },
+          { title: '匹配条件', render: matchCell },
+          { title: '动作', width: 'w-28 @2xl:w-36' },
+          { title: '服务器', width: 'w-24 @2xl:w-40' },
         ]}
         selected={selected}
         search={search}

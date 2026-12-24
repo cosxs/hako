@@ -186,13 +186,17 @@ test('speed cards use the resident 60-second window immediately and refresh both
   })
   const card = name => page.locator('[data-slot="card"]').filter({ has: page.getByText(name, { exact: true }) })
   const up = card('上传'), down = card('下载')
+  const samples = async panel => {
+    const path = await panel.locator('[data-slot="chart"] .recharts-area-curve').getAttribute('d')
+    return path.match(/[ML]/g).length
+  }
   await up.getByText('2.0MB/s', { exact: true }).waitFor()
   assert.equal(await up.getByText(/4\.0\s*MB\/s/).count(), 0)
   const label = await up.getByText('上传', { exact: true }).boundingBox()
   const rate = await up.getByText('2.0MB/s', { exact: true }).boundingBox()
   assert.ok(label.x + label.width < rate.x && label.y < rate.y + rate.height && rate.y < label.y + label.height)
   await down.getByText('512B/s', { exact: true }).waitFor()
-  assert.equal((await up.locator('polyline').getAttribute('points')).split(' ').length, 60)
+  assert.equal(await samples(up), 60)
   history.up[59] = 0
   history.down[59] = 1024
   await up.getByText('0B/s', { exact: true }).waitFor()
@@ -204,7 +208,7 @@ test('speed cards use the resident 60-second window immediately and refresh both
   await page.reload()
   await up.getByText('0B/s', { exact: true }).waitFor()
   assert.equal(await up.getByText(/4\.0\s*MB\/s/).count(), 0)
-  assert.equal((await down.locator('polyline').getAttribute('points')).split(' ').length, 60)
+  assert.equal(await samples(down), 60)
 })
 
 test('log cursor follows bytes, survives truncation, clear affects the view only', async t => {
@@ -410,4 +414,36 @@ test('WireGuard peer tags appear in the table before saving the endpoint', async
   await page.getByRole('button', { name: '添加', exact: true }).click()
   await page.getByRole('cell', { name: 'East', exact: true }).waitFor()
   assert.equal(writes(calls).length, 0)
+})
+
+test('DNS response codes show all choices on open and accept both names and numbers', async t => {
+  const { page } = await visit(t, 'core')
+  await page.getByRole('tab', { name: 'DNS', exact: true }).click()
+  await page.getByRole('button', { name: '添加 DNS 规则' }).click()
+  await page.getByRole('menuitem', { name: '普通规则' }).click()
+  await page.locator('#dns-rule-action').click()
+  await page.getByRole('option', { name: 'predefined' }).click()
+  const input = page.locator('#dns-rule-rcode')
+  assert.equal(await input.inputValue(), 'NOERROR')
+  await page.getByRole('button', { name: '选择响应码' }).click()
+  await page.getByRole('option', { name: /NXDOMAIN/ }).click()
+  assert.equal(await input.inputValue(), 'NXDOMAIN')
+  await input.fill('ref')
+  await page.getByRole('option', { name: /REFUSED/ }).waitFor()
+  assert.equal(await page.getByRole('option', { name: /NXDOMAIN/ }).count(), 0)
+  await input.fill('1234')
+  assert.equal(await input.inputValue(), '1234')
+  assert.equal(await input.getAttribute('aria-invalid'), 'false')
+})
+
+test('the profile file input still opens a local JSON draft without saving', async t => {
+  const { page, calls } = await visit(t, 'profiles')
+  await page.getByRole('button', { name: '新建配置' }).click()
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    page.getByRole('menuitem', { name: '导入 JSON 文件…' }).click(),
+  ])
+  await chooser.setFiles({ name: 'local.json', mimeType: 'application/json', buffer: Buffer.from('{"outbounds":[]}') })
+  await page.getByRole('dialog', { name: '导入配置' }).waitFor()
+  assert.ok(!calls.some(c => c.method === 'profile_import'))
 })

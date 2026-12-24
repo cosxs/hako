@@ -9,7 +9,7 @@ import { FieldRow, FieldSection, SwitchRow } from '@/components/fields'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
-import { Select, SelectContent, SelectItem, SelectTrigger } from '@/components/ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { routerOptionsQuery, saveSettings, settingsView, type Settings, type SettingsView } from '@/api/settings'
@@ -53,7 +53,7 @@ function BypassPicker({ id, kind, options, value, onChange }: {
 }) {
   const available = Object.keys(options).filter((name) => !value.includes(name)).sort()
   return (
-    <FieldRow label={`绕过${kind}`} htmlFor={id} wide>
+    <FieldRow label={`绕过${kind}`} htmlFor={id}>
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {value.map((name) => (
           <Button
@@ -61,7 +61,7 @@ function BypassPicker({ id, kind, options, value, onChange }: {
             type="button"
             variant="outline"
             size="sm"
-            className="max-w-full bg-background font-mono text-[13px]"
+            className="max-w-full "
             title={options[name] ?? '当前不可用'}
             aria-label={`移除绕过${kind} ${name}`}
             onClick={() => onChange(value.filter((item) => item !== name))}
@@ -78,15 +78,17 @@ function BypassPicker({ id, kind, options, value, onChange }: {
             if (name && available.includes(name)) onChange([...value, name])
           }}
         >
-          <SelectTrigger id={id} size="sm" aria-label={`添加${kind}`} className="bg-background text-[13px]">
+          <SelectTrigger id={id} aria-label={`添加${kind}`}>
             <PlusIcon className="size-3.5" /> 添加{kind}
           </SelectTrigger>
-          <SelectContent className="max-h-64 min-w-48" align="end" alignItemWithTrigger={false}>
-            {available.map((name) => (
-              <SelectItem key={name} value={name} className="font-mono text-[13px]">
-                {options[name]}
-              </SelectItem>
-            ))}
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {available.map((name) => (
+                <SelectItem key={name} value={name}>
+                  {options[name]}
+                </SelectItem>
+              ))}
+            </SelectGroup>
           </SelectContent>
         </Select>
       </div>
@@ -160,13 +162,12 @@ function SettingsForm({ settings: { routerExcluded, base, ...settings }, draft }
       <FieldSection title="测速">
         <form.Field name="testUrl">
           {(field) => (
-            <FieldRow label="测速地址" htmlFor="settings-test-url" wide>
+            <FieldRow label="测速地址" htmlFor="settings-test-url">
               <Input
                 id="settings-test-url"
                 title="测速地址必须使用 HTTPS"
                 value={field.state.value}
                 aria-invalid={invalid(field.state.meta)}
-                className="bg-background font-mono text-[13px]"
                 onChange={(event) => field.handleChange(event.target.value)}
               />
             </FieldRow>
@@ -174,8 +175,8 @@ function SettingsForm({ settings: { routerExcluded, base, ...settings }, draft }
         </form.Field>
         <form.Field name="testTimeout">
           {(field) => (
-            <FieldRow label="测速超时" htmlFor="settings-test-timeout" wide>
-              <InputGroup className="bg-background">
+            <FieldRow label="测速超时" htmlFor="settings-test-timeout">
+              <InputGroup>
                 <InputGroupInput
                   id="settings-test-timeout"
                   value={field.state.value}

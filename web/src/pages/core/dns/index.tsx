@@ -43,7 +43,6 @@ function DnsSettingsDialog({ profile: initial, onClose }: { profile: Profile; on
         <OptionField
           id={`dns-${name}`}
           label={name === 'optimistic_timeout' ? 'optimistic.timeout' : name}
-          width="w-full @min-[20rem]:w-3/5"
           choices={choices}
           unit={units[name]}
           inputType={units[name] ? 'number' : undefined}
@@ -60,13 +59,13 @@ function DnsSettingsDialog({ profile: initial, onClose }: { profile: Profile; on
 
   return (
     <Dialog open onOpenChange={open => !open && !save.isPending && onClose()}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[560px]">
-        <form noValidate className="flex min-h-0 flex-col" onSubmit={event => { event.preventDefault(); form.handleSubmit() }}>
-          <DialogHeader className="border-b px-6 pt-5 pb-3.5">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl">
+        <form noValidate className="flex min-h-0 flex-col gap-6" onSubmit={event => { event.preventDefault(); form.handleSubmit() }}>
+          <DialogHeader>
             <DialogTitle>DNS 设置</DialogTitle>
             <DialogDescription className="sr-only">编辑当前配置的 DNS 基础设置。</DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 overflow-y-auto px-6 py-5">
+          <div className="min-h-0 overflow-y-auto -mx-4 px-4">
             <FieldSection title="DNS" action={<SingBoxDocs page="dns" />}>
               {option('final', finals)}
               {option('strategy', STRATEGIES)}
@@ -80,7 +79,7 @@ function DnsSettingsDialog({ profile: initial, onClose }: { profile: Profile; on
               {option('client_subnet')}
             </FieldSection>
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" disabled={save.isPending} />}>取消</DialogClose>
             <SaveButton pending={save.isPending} />
           </DialogFooter>

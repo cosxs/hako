@@ -43,7 +43,7 @@ export function RulesPage() {
                 <BookOpenIcon /> 内置路由规则
               </Button>
             )}
-            <InputGroup className={cn('h-8 min-w-0', tab === 'rules' ? 'w-44 sm:w-52' : 'w-64')}>
+            <InputGroup className={cn('min-w-0', tab === 'rules' ? 'w-44 sm:w-52' : 'w-64')}>
               <InputGroupAddon><SearchIcon /></InputGroupAddon>
               <InputGroupInput
                 type="search"

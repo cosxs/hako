@@ -5,12 +5,10 @@ import { SecretField } from '@/components/secret-field'
 import { SectionTable } from '@/components/tables/section-table'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldLabel } from '@/components/ui/field'
+import { Field, FieldLabel, FieldError } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { peerErrors, peerValues, savePeer, type PeerValues } from '@/pages/endpoints/wireguard/config'
 import type { WireGuardPeer } from '@/sing-box/config'
-
-const width = 'w-full @min-[25rem]:w-[calc(100%-9rem)]'
 
 function PeerDialog({ peer, others, onSave, onClose }: {
   peer: WireGuardPeer | null
@@ -23,8 +21,7 @@ function PeerDialog({ peer, others, onSave, onClose }: {
   const errors = submitted ? peerErrors(value, others) : {}
   const change = (key: keyof PeerValues, input: string | boolean | string[]) => setValue({ ...value, [key]: input })
   const row = (key: 'tag' | 'address' | 'port' | 'public_key' | 'persistent_keepalive_interval') => (
-    <OptionField id={'peer-' + key} label={key} value={value[key]} width={key === 'persistent_keepalive_interval'
-      ? 'w-full @min-[25rem]:w-[calc(100%-16.5rem)]' : width}
+    <OptionField id={'peer-' + key} label={key} value={value[key]}
       invalid={!!errors[key]} error={errors[key]}
       inputProps={{ required: key === 'public_key', autoComplete: 'off', spellCheck: false }}
       inputType={key === 'port' || key === 'persistent_keepalive_interval' ? 'number' : 'text'}
@@ -33,43 +30,40 @@ function PeerDialog({ peer, others, onSave, onClose }: {
 
   return (
     <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden p-0 sm:max-w-[640px]">
-        <form noValidate className="flex min-h-0 flex-col" onSubmit={event => {
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl">
+        <form noValidate className="flex min-h-0 flex-col gap-6" onSubmit={event => {
           event.preventDefault()
           event.stopPropagation()
           setSubmitted(true)
           if (!Object.keys(peerErrors(value, others)).length) onSave(savePeer(peer, value))
         }}>
-          <DialogHeader className="border-b px-5 py-4">
+          <DialogHeader>
             <DialogTitle>{peer ? '编辑对等方' : '添加对等方'}</DialogTitle>
             <DialogDescription className="sr-only">确认后写入端点草稿。</DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 overflow-y-auto px-5 py-4">
+          <div className="min-h-0 overflow-y-auto -mx-4 px-4">
             <FieldSection title="WireGuard" action={<SingBoxDocs page="endpoint/wireguard" />}>
               {row('tag')}
               {row('address')}
               {row('port')}
               {row('public_key')}
-              <SecretField id="peer-pre_shared_key" label="pre_shared_key" secret="预共享密钥" width={width}
+              <SecretField id="peer-pre_shared_key" label="pre_shared_key" secret="预共享密钥"
                 value={value.pre_shared_key} error={errors.pre_shared_key} onChange={next => change('pre_shared_key', next)} />
               {row('persistent_keepalive_interval')}
-              <Field orientation="horizontal" className="@container flex-wrap justify-between gap-x-3 gap-y-1.5 py-2.5">
-                <FieldLabel htmlFor="peer-reserved-0" className="font-mono text-[13px]">reserved</FieldLabel>
-                <div className={width}>
-                  <div className="grid grid-cols-3 gap-2">
-                    {value.reserved.map((byte, index) => (
-                      <Input key={index} id={'peer-reserved-' + index} aria-label={'reserved ' + (index + 1)}
-                        type="number" inputMode="numeric" min={0} max={255} value={byte} aria-invalid={!!errors.reserved}
-                        className="bg-background font-mono text-[13px]" onChange={event =>
-                          change('reserved', value.reserved.map((v, i) => i === index ? event.target.value : v))} />
-                    ))}
-                  </div>
-                  {errors.reserved && <p role="alert" className="mt-1 text-xs text-destructive">{errors.reserved}</p>}
+              <Field data-invalid={!!errors.reserved}>
+                <FieldLabel htmlFor="peer-reserved-0">reserved</FieldLabel>
+                <div className="grid grid-cols-3 gap-2">
+                  {value.reserved.map((byte, index) => (
+                    <Input key={index} id={'peer-reserved-' + index} aria-label={'reserved ' + (index + 1)}
+                      type="number" inputMode="numeric" min={0} max={255} value={byte} aria-invalid={!!errors.reserved} onChange={event =>
+                        change('reserved', value.reserved.map((v, i) => i === index ? event.target.value : v))} />
+                  ))}
                 </div>
+                {errors.reserved && <FieldError>{errors.reserved}</FieldError>}
               </Field>
             </FieldSection>
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-5 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit">{peer ? '确定' : '添加'}</Button>
           </DialogFooter>
@@ -89,7 +83,7 @@ export function Peers({ value, error, onChange }: {
   return (
     <section className="flex min-w-0 flex-col gap-2">
       <div className="flex items-center justify-between gap-2 px-0.5">
-        <h3 className="font-mono text-[13px] font-semibold">peers</h3>
+        <h3 className="text-base font-medium">peers</h3>
         <SingBoxDocs page="endpoint/wireguard" />
       </div>
       <SectionTable label="对等方" showEdit sections={rows} minWidth="min-w-[540px]"

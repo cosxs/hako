@@ -56,11 +56,11 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose() }}>
       <DialogContent showCloseButton={!pending} className={cn(
-        'flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0',
-        tun ? 'sm:max-w-[680px]' : 'sm:max-w-[min(960px,calc(100%-2rem))]',
+        'flex max-h-[calc(100dvh-2rem)] flex-col',
+        tun ? 'sm:max-w-[min(680px,calc(100%-2rem))]' : 'sm:max-w-[min(960px,calc(100%-2rem))]',
       )}>
-        <form noValidate className="flex min-h-0 flex-col" onSubmit={(event) => { event.preventDefault(); submit() }}>
-          <DialogHeader className="gap-3.5 border-b px-5 py-4">
+        <form noValidate className="flex min-h-0 flex-col gap-6" onSubmit={(event) => { event.preventDefault(); submit() }}>
+          <DialogHeader>
             <DialogTitle className="truncate pr-8">{section ? `编辑入站 · ${inboundLabel(section)}` : '添加入站'}</DialogTitle>
             <DialogDescription className="sr-only">保存当前入站配置，启用状态在卡片菜单中切换。</DialogDescription>
             <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)}>
@@ -74,7 +74,7 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
               </TabsList>
             </Tabs>
           </DialogHeader>
-          <div key={tab} className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-4">
+          <div key={tab} className="flex min-h-0 flex-col gap-5 overflow-y-auto -mx-4 px-4">
             {value.type === 'tun' ? (
               <TunFields tab={tab} value={value} errors={errors} submitted={submitted} profile={profile} onChange={setValue} />
             ) : (
@@ -86,7 +86,7 @@ export function InboundDialog({ device, profile, section, pending, onSave, onClo
                 errors={submitted ? udpNatErrors(value.udpNat) : undefined} onChange={(next) => setValue({ ...value, udpNat: next })} />
             )}
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-5 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" disabled={pending} />}>取消</DialogClose>
             <Button type="submit" disabled={pending}>{pending && <Spinner />}保存</Button>
           </DialogFooter>

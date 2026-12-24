@@ -20,7 +20,6 @@ import {
 } from '@/pages/rules/rule-sets/config'
 
 const types = { remote: 'remote', local: 'local', inline: 'inline' }
-const width = 'w-full @min-[20rem]:w-[calc(100%-10rem)]'
 
 export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }: { profile: Profile; section: SetItem | null; onOpenChange: (open: boolean) => void }) {
   const [profile] = useState(initialProfile)
@@ -45,7 +44,7 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
   const option = (name: Exclude<keyof RuleSetValues, 'rules'>, choices?: Record<string, string>) => (
     <form.Field key={name} name={name}>
       {(field) => (
-        <OptionField id={`rule-set-${name}`} label={name} width={width} choices={choices}
+        <OptionField id={`rule-set-${name}`} label={name} choices={choices}
           value={name === 'http_client' ? field.state.value || clients.inherited : field.state.value}
           clearLabel={name === 'http_client' && field.state.value ? '清空 http_client' : undefined}
           unit={name === 'update_interval' ? '小时' : undefined}
@@ -60,21 +59,21 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
     <Dialog open onOpenChange={onOpenChange}>
       {/* framed as the rule dialogs, of one column: the fields scroll
           between the title and the buttons */}
-      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col sm:max-w-xl">
         <form
           noValidate
-          className="flex min-h-0 flex-1 flex-col"
+          className="flex min-h-0 flex-1 flex-col gap-6"
           onSubmit={(event) => {
             event.preventDefault()
             form.handleSubmit()
           }}
         >
-          <DialogHeader className="border-b px-6 pt-5 pb-3.5">
+          <DialogHeader>
             <DialogTitle>{section ? '编辑规则集' : '新增规则集'}</DialogTitle>
             <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
           </DialogHeader>
 
-          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+          <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto -mx-4 px-4">
             <FieldSection title="规则集" action={<SingBoxDocs page="rule-set" />}>
               {option('type', types)}
               {option('tag')}
@@ -106,7 +105,7 @@ export function RuleSetDialog({ profile: initialProfile, section, onOpenChange }
             )}
           </div>
 
-          <DialogFooter className="border-t px-6 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending && <Spinner />}

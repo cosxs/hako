@@ -81,7 +81,6 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
         <OptionField
           id={`dns-server-${name}`}
           label={name}
-          width="w-full @min-[20rem]:w-3/5"
           itemLabel={name === 'headers' ? '请求头' : '域名后缀'}
           inputType={name === 'server_port' ? 'number' : undefined}
           choices={name === 'type' ? DNS_TYPES : name === 'endpoint' ? endpoints : undefined}
@@ -96,18 +95,18 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
 
   return (
     <Dialog open onOpenChange={open => !mutation.isPending && onOpenChange(open)}>
-      <DialogContent className={cn('flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0',
-        tailscale ? 'sm:max-w-[600px]' : 'h-[min(39rem,calc(100dvh-2rem))] sm:max-w-[960px]')}>
+      <DialogContent className={cn('flex max-h-[calc(100dvh-2rem)] flex-col',
+        tailscale ? 'sm:max-w-[min(600px,calc(100%-2rem))]' : 'h-[min(39rem,calc(100dvh-2rem))] sm:max-w-[min(960px,calc(100%-2rem))]')}>
         <form
           noValidate
-          className="flex min-h-0 flex-1 flex-col"
+          className="flex min-h-0 flex-1 flex-col gap-6"
           onSubmit={(event) => {
             event.preventDefault()
             event.stopPropagation()
             form.handleSubmit()
           }}
         >
-          <DialogHeader className="gap-3.5 border-b px-6 pt-5 pb-3.5">
+          <DialogHeader>
             <DialogTitle>{section ? '编辑 DNS 服务器' : '新增 DNS 服务器'}</DialogTitle>
             <DialogDescription className="sr-only">保存后由后台检查并应用。</DialogDescription>
             {tabs.length > 1 && (
@@ -123,7 +122,7 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
               </Tabs>
             )}
           </DialogHeader>
-          <div key={tab} className="@container min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div key={tab} className="@container min-h-0 flex-1 overflow-y-auto -mx-4 px-4">
             {tab === 'basic' && (
               <FieldSection title="DNS 服务器" action={<SingBoxDocs page={`dns/server/${docsPage}`} />}>
                 {option('type')}
@@ -158,7 +157,7 @@ export function DnsServerDialog({ profile: initialProfile, section, onOpenChange
               </form.Field>
             )}
           </div>
-          <DialogFooter className="flex-row justify-end border-t px-6 py-3.5">
+          <DialogFooter>
             <DialogClose render={<Button disabled={mutation.isPending} type="button" variant="outline" />}>取消</DialogClose>
             <Button type="submit" disabled={mutation.isPending}>
               {mutation.isPending && <Spinner />}

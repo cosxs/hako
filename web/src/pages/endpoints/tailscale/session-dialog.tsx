@@ -53,7 +53,7 @@ export function SessionDialog({ profile, section, onClose }: {
   const busy = auth.isPending
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}>
-      <DialogContent className="sm:max-w-[480px]" showCloseButton={!busy}>
+      <DialogContent showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle className="truncate pr-7">登录与状态 · {label(section)}</DialogTitle>
           <DialogDescription className="sr-only">通过本机 sing-box API 管理 Tailscale 登录。</DialogDescription>
@@ -78,7 +78,7 @@ export function SessionDialog({ profile, section, onClose }: {
                 )}
               </FieldSection>
             )}
-        <DialogFooter className="flex-row flex-wrap items-center justify-end gap-2">
+        <DialogFooter>
           <Button type="button" size="icon" variant="outline" aria-label="刷新状态" disabled={busy || status.isFetching}
             className="mr-auto" onClick={() => status.refetch()}>{status.isFetching ? <Spinner /> : <RefreshCwIcon />}</Button>
           {!error && data?.state && (

@@ -2,12 +2,12 @@ import { revalidateLogic, useForm, useStore } from '@tanstack/react-form'
 import { useQuery } from '@tanstack/react-query'
 import { z } from 'zod'
 
-import { StackedField } from '@/components/fields'
+import { FieldRow } from '@/components/fields'
 import { KeyedListInput } from '@/components/keyed-list-input'
 import { ConditionFields } from '@/components/rules/condition-fields'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldGroup, FieldLabel, FieldError } from '@/components/ui/field'
 import { Switch } from '@/components/ui/switch'
 import {
   addressGroup, addressGroupError, addressGroups, addressMap, addressValues, DNS_SERVER_MAPS,
@@ -99,7 +99,7 @@ export function ConditionDialog({
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <form
           noValidate
           className="flex flex-col gap-4"
@@ -136,7 +136,7 @@ export function ConditionDialog({
                         onValueChange={field.handleChange}
                       />
                       {field.state.meta.isTouched && !field.state.meta.isValid && (
-                        <p role="alert" className="text-xs text-destructive">{field.state.meta.errors[0]?.message}</p>
+                        <FieldError>{field.state.meta.errors[0]?.message}</FieldError>
                       )}
                     </>
                   )}
@@ -148,7 +148,7 @@ export function ConditionDialog({
                 {(field) => {
                   const invalid = field.state.meta.isTouched && !field.state.meta.isValid
                   return (
-                    <StackedField label="值" htmlFor={`condition-${key}-key-0`}>
+                    <FieldRow label="值" htmlFor={`condition-${key}-key-0`}>
                       <KeyedListInput
                         id={`condition-${key}`}
                         keyLabel={dns ? 'DNS 服务器' : '接口'}
@@ -160,8 +160,8 @@ export function ConditionDialog({
                         validKey={servers ? (name) => Object.hasOwn(servers, name) : validInterfaceName}
                         validItem={(item) => addressValues([item]).every(key === 'dns_search_domain' ? validSearchDomain : validAddress)}
                       />
-                      {invalid && <p role="alert" className="text-xs text-destructive">{field.state.meta.errors[0]?.message}</p>}
-                    </StackedField>
+                      {invalid && <FieldError>{field.state.meta.errors[0]?.message}</FieldError>}
+                    </FieldRow>
                   )
                 }}
               </form.Field>
@@ -172,7 +172,7 @@ export function ConditionDialog({
                   <form.Field name="matchSource">
                     {(field) => (
                       <Field orientation="horizontal">
-                        <FieldLabel htmlFor="condition-match-source" className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">
+                        <FieldLabel htmlFor="condition-match-source">
                           {MATCH_SOURCE}
                         </FieldLabel>
                         <Switch id="condition-match-source" checked={field.state.value} onCheckedChange={field.handleChange} />

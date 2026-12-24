@@ -1,13 +1,13 @@
 import { FieldSection } from '@/components/fields'
+import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
 
 const grid = 'grid min-w-0 grid-cols-1 items-start gap-5 md:grid-cols-2'
-const width = 'w-full @min-[23rem]:w-[calc(100%-12rem)]'
 
 export function SshFields({ advanced, ...props }: NodeFieldProps & { advanced: boolean }) {
   const { values, onChange } = props
-  const option = (key: string, itemLabel?: string) => <NodeOption {...props} name={key} width={width} itemLabel={itemLabel} />
+  const option = (key: string, itemLabel?: string) => <NodeOption {...props} name={key} itemLabel={itemLabel} />
   if (advanced) return (
     <div className={grid}>
       <FieldSection title="主机验证">
@@ -26,9 +26,9 @@ export function SshFields({ advanced, ...props }: NodeFieldProps & { advanced: b
     <div className={grid}>
       <FieldSection title="私钥">
         <div className="flex flex-col gap-2 py-3">
-          <label htmlFor="node-private_key" className="font-mono text-[13px]">private_key</label>
+          <Label htmlFor="node-private_key">private_key</Label>
           <Textarea id="node-private_key" spellCheck={false} autoComplete="off" autoCorrect="off"
-            className="max-h-72 min-h-48 bg-background font-mono text-[13px]"
+            className="max-h-72 min-h-48 "
             value={String(values.private_key)} onChange={(event) => onChange({ private_key: event.target.value })} />
         </div>
       </FieldSection>

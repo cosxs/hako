@@ -33,7 +33,7 @@ export function SectionTable<T extends { id: string }>({
   onDelete,
 }: {
   label: string
-  columns: (string | { title: string; width?: string; style?: string })[]
+  columns: (string | { title: string; width?: string })[]
   minWidth?: string
   emptyText?: string
   loading?: boolean
@@ -49,12 +49,12 @@ export function SectionTable<T extends { id: string }>({
   const selectedSection = sections.find((section) => section.id === selected) ?? null
 
   return (
-    <div className="flex flex-col overflow-hidden rounded-xl border shadow-xs">
+    <div className="flex flex-col min-w-0">
       <Table aria-label={label} className={cn('table-fixed select-none', minWidth)}>
         <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            {headers.map(({ title, width }, index) => (
-              <TableHead key={title} className={cn(width, index === 0 && 'pl-4', index === columns.length - 1 && 'pr-4')}>
+          <TableRow>
+            {headers.map(({ title, width }) => (
+              <TableHead key={title} className={width}>
                 {title}
               </TableHead>
             ))}
@@ -62,23 +62,21 @@ export function SectionTable<T extends { id: string }>({
         </TableHeader>
         <TableBody>
           {loading ? Array.from({ length: 3 }, (_, index) => (
-            <TableRow key={index} className="hover:bg-transparent">
-              <TableCell colSpan={headers.length} className="px-4"><Skeleton className="h-5 w-full" /></TableCell>
+            <TableRow key={index}>
+              <TableCell colSpan={headers.length}><Skeleton className="h-5 w-full" /></TableCell>
             </TableRow>
           )) : sections.map((section) => {
             const name = section.id
             return (
               <TableRow
                 key={name}
-                className="cursor-default"
                 {...rowActions(name, selected, setSelected,
                   busy ? undefined : () => onOpen(section),
                   !busy && onDelete ? () => onDelete(section) : undefined)}
               >
                 {cells(section).map((cell, index) => (
                   <TableCell key={index} title={typeof cell === 'string' ? cell : undefined}
-                    className={cn('truncate', headers[index]?.style ?? 'font-mono text-[13px]',
-                      index === 0 && 'pl-4', index === columns.length - 1 && 'pr-4')}>
+                    className="truncate">
                     {cell}
                   </TableCell>
                 ))}
@@ -86,7 +84,7 @@ export function SectionTable<T extends { id: string }>({
             )
           })}
           {!loading && !sections.length && (
-            <TableRow className="hover:bg-transparent">
+            <TableRow>
               <TableCell colSpan={columns.length} className="h-20 text-center text-muted-foreground">
                 {emptyText ?? actionLabel('还没有', label)}
               </TableCell>

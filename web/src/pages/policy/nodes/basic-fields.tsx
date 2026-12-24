@@ -5,33 +5,11 @@ import { cn } from '@/lib/utils'
 import { NodeOption, type NodeFieldProps } from '@/pages/policy/nodes/controls'
 import { NaiveTlsFields } from '@/pages/policy/nodes/naive-tls-fields'
 import { QUIC_NODES, usesRealm } from '@/pages/policy/nodes/quic'
-import { QuicNodeField, quicWidth } from '@/pages/policy/nodes/quic-fields'
+import { QuicNodeField } from '@/pages/policy/nodes/quic-fields'
 import { httpErrors } from '@/pages/policy/nodes/transport'
 
-const width = 'w-full @min-[13rem]:w-[calc(100%-6.25rem)] @min-[20rem]:w-[calc(100%-7rem)]'
-const longWidth = 'w-full @min-[23rem]:w-[calc(100%-14rem)]'
 const vmessEncoding = { '': '禁用', packetaddr: 'packetaddr', xudp: 'xudp' }
 const vlessEncoding = { '': '默认（xudp）', disabled: '禁用', packetaddr: 'packetaddr', xudp: 'xudp' }
-const connectionWidth = 'w-full @min-[20rem]:w-[calc(100%-8.5rem)]'
-const widths: Record<string, string> = {
-  uuid: 'w-full @min-[28rem]:w-[calc(100%-7rem)]',
-  method: 'w-full @min-[21rem]:w-[calc(100%-7rem)]',
-  security: connectionWidth,
-  flow: connectionWidth,
-  packet_encoding: connectionWidth,
-  alter_id: connectionWidth,
-  idle_session_check_interval: longWidth,
-  idle_session_timeout: longWidth,
-  min_idle_session: longWidth,
-  client_metadata: longWidth,
-  headers: 'w-full @min-[20rem]:w-[calc(100%-8rem)]',
-  extra_headers: 'w-full @min-[20rem]:w-[calc(100%-8rem)]',
-  insecure_concurrency: longWidth,
-  naive_stream_receive_window: longWidth,
-  quic_congestion_control: longWidth,
-  naive_connection_receive_window: longWidth,
-  naive_rotation: longWidth,
-}
 const messages: Record<string, string> = {
   server: '请填写服务器地址',
   server_port: '请填写 1 到 65535 之间的端口',
@@ -80,10 +58,8 @@ export function BasicFields(props: NodeFieldProps) {
       onChange={(next) => onChange({ udp_over_tcp: next })} />
   )
   const option = (key: string, choices?: Record<string, string>) => {
-    const fieldWidth = key === 'network' && quic ? quicWidth
-      : key === 'network' && (vmess || vless) ? connectionWidth : widths[key] ?? width
     return (
-      <NodeOption {...props} name={key} width={fieldWidth} choices={choices} itemLabel="请求头"
+      <NodeOption {...props} name={key} choices={choices} itemLabel="请求头"
         conflict={httpConflicts[key]} message={key === 'uuid' && tuic ? '请填写有效的 UUID' : messages[key]} />
     )
   }
@@ -100,7 +76,7 @@ export function BasicFields(props: NodeFieldProps) {
           {option('tag')}
           {usesRealm(values) ? (
             <div className="flex items-center justify-between gap-3 py-3">
-              <span className="font-mono text-[13px]">realm</span>
+              <span>realm</span>
               <span className="truncate text-muted-foreground">{String(values.realm.realm_id ?? '') || '已启用'}</span>
             </div>
           ) : (
@@ -123,9 +99,9 @@ export function BasicFields(props: NodeFieldProps) {
           {hysteria2 && (
             <>
               <QuicNodeField {...props} name="port_hopping" />
-              <QuicNodeField {...props} name="server_ports" width="w-full @min-[18rem]:w-[calc(100%-7rem)]" />
-              <QuicNodeField {...props} name="hop_interval" width="w-full @min-[14rem]:w-[calc(100%-8.75rem)]" />
-              <QuicNodeField {...props} name="hop_interval_max" width="w-full @min-[14rem]:w-[calc(100%-8.75rem)]" />
+              <QuicNodeField {...props} name="server_ports" />
+              <QuicNodeField {...props} name="hop_interval" />
+              <QuicNodeField {...props} name="hop_interval_max" />
             </>
           )}
         </FieldSection>

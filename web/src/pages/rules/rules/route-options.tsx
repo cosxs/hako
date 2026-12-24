@@ -8,7 +8,6 @@ import { changeOption, type OptionErrors } from '@/lib/client-fields'
 import { DEFAULT_NETWORK_STRATEGY, routeOptionDisabled, routeParameterErrors, type RouteActionValues } from '@/lib/route-actions'
 
 const networkStrategies = namedChoices('default', 'hybrid', 'fallback')
-const width = 'w-full @min-[23rem]:w-[calc(100%-14.25rem)]'
 
 type RouteOptionsProps = {
   value: RouteActionValues
@@ -19,13 +18,12 @@ type RouteOptionsProps = {
 function RouteOptionRows({ value, onChange, errors }: RouteOptionsProps) {
   const id = useId()
   const change = (next: Record<string, unknown>) => onChange({ ...next, action: value.action })
-  const row = useClientRows({ value, onChange: change, errors }, width)
+  const row = useClientRows({ value, onChange: change, errors })
   // Display defaults without adding an override to an untouched rule.
   const option = (key: string, choices?: Record<string, string>, fallback = '') => (
     <OptionField
       id={`${id}-${key}`}
       label={key}
-      width={width}
       value={String(value[key] ?? fallback)}
       choices={choices}
       clearLabel={key === 'tls_fragment' ? '清空 tls_fragment' : undefined}
@@ -58,8 +56,8 @@ export function RouteOptions({ value, onChange, errors }: RouteOptionsProps) {
   }
   const invalid = Object.keys(errors ?? {}).some(key => key !== 'outbound')
   return (
-    <Field orientation="horizontal" className="flex-wrap justify-between py-2.5">
-      <FieldLabel htmlFor="rule-route-options" className="font-mono text-[13px]">route_options</FieldLabel>
+    <Field orientation="horizontal">
+      <FieldLabel htmlFor="rule-route-options">route_options</FieldLabel>
       <div className="flex items-center gap-2">
         {invalid && <span role="alert" className="text-xs text-destructive">请检查路由选项</span>}
         <FieldsDialog id="rule-route-options" label="route_options" compact

@@ -41,13 +41,12 @@ export function QuicFields(props: ClientFieldsProps & { rotation?: boolean }) {
 
 export function UdpOverTcpFields({ value, onChange, errors }: ClientFieldsProps) {
   const id = useId()
-  const width = 'w-full @min-[12rem]:w-[calc(100%-5rem)] @min-[20rem]:w-[calc(100%-7rem)]'
   return (
     <FieldSection title="UDP over TCP" action={<SingBoxDocs page="shared/udp-over-tcp" />}>
-      <OptionField id={id} label="udp_over_tcp" width={width} value={!!value.enabled} invalid={false}
+      <OptionField id={id} label="udp_over_tcp" value={!!value.enabled} invalid={false}
         onChange={(enabled) => onChange({ ...value, enabled })} />
       {!!value.enabled && (
-        <OptionField id={id + '-version'} label="version" width={width} choices={{ '1': '1', '2': '2' }}
+        <OptionField id={id + '-version'} label="version" choices={{ '1': '1', '2': '2' }}
           value={String(value.version ?? 2)} invalid={!!errors?.version} error={errors?.version}
           onChange={(version) => onChange({ ...value, version })} />
       )}

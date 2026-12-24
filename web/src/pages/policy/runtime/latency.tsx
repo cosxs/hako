@@ -33,7 +33,7 @@ export function LatencyBadge({ delay, testing }: { delay: number | null; testing
     )
 
   return (
-    <Badge variant={tone(delay).badge} size="sm" className="font-mono tabular-nums">
+    <Badge variant={tone(delay).badge} className="tabular-nums">
       {delay} ms
     </Badge>
   )
