@@ -19,7 +19,7 @@ function derpServer(id, value) {
   client.tlsFields(b, true, 'stream');
   b.value = () => {
     const next = b.read(old);
-    client.checkTls(next, false);
+    client.checkTls(next, false, old.tls);
     return typeof value === 'string' && Object.keys(next).length === 1 ? next.server : next;
   };
   return b;

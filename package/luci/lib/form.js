@@ -129,7 +129,7 @@ function bind(map, section, source) {
     }
     return next;
   }
-  return { add, get, read, timing, number, section, sid, fields };
+  return { add, get, read, timing, number, section, sid, fields, source };
 }
 
 async function parse(map) {

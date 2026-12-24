@@ -10,11 +10,14 @@ const { choices, list } = fields;
 const strategies = { prefer_ipv4: '优先 IPv4', prefer_ipv6: '优先 IPv6', ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6' };
 const routes = { action: /^(route|bypass|route-options)$/ };
 
-function httpClients(profile, inherit) {
+// Resolve implicit defaults before building choice objects. Integer-like
+// property names are enumerated first, regardless of configuration order.
+function httpClientOptions(profile, inherit = false) {
   const clients = profile.items.filter(s => s.kind === 'http_client' && s.extra.enabled).map(s => s.value.tag);
-  if (!inherit) return choices(clients);
+  if (!inherit) return { choices: choices(clients), empty: false, fallback: clients[0] };
   const selected = profile.items.find(s => s.kind === 'route')?.value.default_http_client;
-  return { '': selected || clients[0] || '未定义 HTTP 客户端', ...choices(clients) };
+  const name = selected || clients[0];
+  return { choices: { '': name ? '继承（' + name + '）' : '未定义 HTTP 客户端', ...choices(clients) } };
 }
 
 function servers(profile) {
@@ -30,17 +33,17 @@ function destinations(profile) {
   }
   for (const group of Object.values(profile.groups?.nodes || {}))
     for (const node of group) if (!node.hidden) tags.push(node.tag);
-  return choices(tags);
+  return tags;
 }
 
 function actionFields(profile, binding, old) {
   const { add, get } = binding;
   const available = destinations(profile);
-  const defaultTag = available.DIRECT || Object.keys(available)[0];
+  const defaultTag = available.includes('DIRECT') ? 'DIRECT' : available[0];
   const types = ['route', 'bypass', 'reject', 'hijack-dns', 'route-options', 'sniff', 'resolve'];
   const action = add('action', 'action', form.ListValue, { choices: choices(types), fallback: 'route', empty: false });
   const finish = client.outbound(binding, profile, old, 'action', 'outbound', { action: /^(route|bypass)$/ },
-    { '': '不指定', ...available }, !old.action || old.action === 'route' ? defaultTag : '');
+    { '': '不指定', ...choices(available) }, !old.action || old.action === 'route' ? defaultTag : '');
   add('action', 'override_address', form.Value, { when: routes });
   binding.number('action', 'override_port', { when: routes, min: 1, max: 65535 });
   add('action', 'network_strategy', form.ListValue, { when: routes, choices: choices(['default', 'hybrid', 'fallback']), fallback: 'default' });
@@ -109,4 +112,4 @@ function target(value) {
   return outbound.label(value.outbound) || '—';
 }
 
-return baseclass.extend({ httpClients, servers, destinations, actionFields, validate, target });
+return baseclass.extend({ httpClientOptions, servers, destinations, actionFields, validate, target });

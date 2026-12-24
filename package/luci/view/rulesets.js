@@ -56,7 +56,7 @@ async function edit(profile, sets, item, copy) {
   const remote = { type: 'remote' };
   add(null, 'url', form.Value, { when: remote }).rmempty = false;
   add(null, 'initial_path', form.Value, { when: remote });
-  add(null, 'http_client', form.ListValue, { when: remote, choices: route.httpClients(profile, true) });
+  add(null, 'http_client', form.ListValue, { when: remote, ...route.httpClientOptions(profile, true) });
   binding.timing(null, 'update_interval', 'h', { fallback: '24' }).depends(remote);
   add(null, 'path', form.Value, { when: { type: 'local' } }).rmempty = false;
   const rules = await inlineEditor(profile, binding, old);

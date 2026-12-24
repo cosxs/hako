@@ -61,7 +61,7 @@ function basics(b, type) {
     add('basic', 'network', form.ListValue, { choices: { '': 'TCP 和 UDP', tcp: 'TCP', udp: 'UDP' } });
   if (uot.includes(type)) {
     add('basic', 'udp_over_tcp.enabled', form.Flag);
-    add('basic', 'udp_over_tcp.version', form.ListValue, { choices: { '1': '1', '2': '2' }, fallback: '2' });
+    add('basic', 'udp_over_tcp.version', form.ListValue, { choices: { '1': '1', '2': '2' }, fallback: '2', parse: fields.uint });
   }
   if (type === 'vmess') {
     add('basic', 'security', form.ListValue, { choices: fields.choices(security), fallback: 'auto' }).rmempty = false;
@@ -142,13 +142,11 @@ function validate(next, b) {
   if (type === 'ssh' && typeof next.private_key === 'string' && next.private_key !== b.original.private_key)
     next.private_key = next.private_key.split(/\r?\n/);
   if (type === 'http' && next.version === 0) delete next.version;
-  if (next.udp_over_tcp && typeof next.udp_over_tcp === 'object') {
-    if (next.udp_over_tcp.version) next.udp_over_tcp.version = Number(next.udp_over_tcp.version);
-    else if (next.udp_over_tcp.enabled) next.udp_over_tcp.version = 2;
-  }
+  if (next.udp_over_tcp?.enabled && !b.original.udp_over_tcp?.enabled)
+    next.udp_over_tcp.version ??= 2;
   if (mandatory.includes(type) || (type === 'http' && (next.version === 3 || (next.version === 2 && next.disable_version_fallback))))
     next.tls = { ...next.tls, enabled: true };
-  if (next.tls?.enabled) client.checkTls(next, quic.includes(type) || next.version === 3);
+  if (next.tls?.enabled) client.checkTls(next, quic.includes(type) || next.version === 3, b.original.tls);
 }
 
 function open(profile, item, copy = false, switched) {
@@ -182,10 +180,12 @@ function open(profile, item, copy = false, switched) {
       const shared = { type: next, tag: b.get('tag').trim(), server: b.get('server').trim() };
       const port = b.get('server_port');
       if (port && !(selected === 'ssh' && port === '22' && !item?.value.server_port)) shared.server_port = Number(port);
+      else if (!port && item?.value.server_port != null) shared.server_port = undefined;
       const draft = b.read(base, () => false, 'dial');
       dial(draft);
+      // Carry cleared keys too, so returning to the original protocol cannot revive them.
       for (const [path, field] of Object.entries(b.fields)) {
-        if (field.tab === 'dial' && !path.includes('.') && draft[path] != null) shared[path] = draft[path];
+        if (field.tab === 'dial' && !path.includes('.')) shared[path] = draft[path];
       }
       await open(profile, item, copy, shared);
     } catch (error) {

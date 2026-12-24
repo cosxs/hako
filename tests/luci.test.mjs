@@ -61,29 +61,45 @@ test('native patches preserve unknown keys and include only actual edits', () =>
   assert.deepEqual(api.edit(row.kind, row, next), { action: 'set', kind: row.kind, id: row.id, value: { server_port: 443 }, unset: ['path'] })
 })
 
-test('conflict handling retries once only when edited keys and item identity still match', async () => {
-  for (const variant of ['unrelated', 'same-row', 'same-field', 'rename', 'profile', 'timeout', 'twice', 'delete']) {
+test('only independent log and cache edits may retry once on a confirmed conflict', async () => {
+  for (const kind of ['log', 'cache_file']) {
+    const key = kind === 'log' ? 'timestamp' : 'store_dns'
+    const item = { kind, id: kind, value: { [key]: true }, extra: {} }
+    const before = { ...profile, items: [item] }
+    for (const variant of ['unrelated', 'same-field', 'profile', 'timeout', 'twice', 'delete']) {
+      const writes = []
+      const latest = structuredClone(before)
+      latest.revision = 'v2'
+      if (variant === 'same-field') latest.items[0].value[key] = false
+      if (variant === 'profile') latest.name = 'different'
+      latest.items[0].value[kind === 'log' ? 'level' : 'path'] = kind === 'log' ? 'info' : 'cache.db'
+      const api = modules((method, args) => {
+        if (method === 'config_read') return latest
+        assert.equal(method, 'config_save')
+        writes.push(args.revision)
+        if (variant === 'timeout') throw new Error('timed out')
+        if (writes.length === 1 || variant === 'twice') return { error: 'revision_conflict', revision: 'v2' }
+        return { saved: true, revision: 'v3' }
+      })('hako.config')
+      const op = variant === 'delete' ? { action: 'delete', kind, id: kind } : api.edit(kind, item, { [key]: false })
+      if (variant === 'unrelated') assert.equal(await api.save(before, op), true)
+      else await assert.rejects(api.save(before, op))
+      assert.deepEqual(writes, ['unrelated', 'twice'].includes(variant) ? ['v1', 'v2'] : ['v1'])
+    }
+  }
+})
+
+test('a stale complex edit must stop even when a different row changed', async () => {
+  for (const kind of ['inbound', 'outbound', 'endpoint', 'dns_server', 'dns_rule', 'route_rule', 'route', 'rule_set', 'http_client', 'ntp', 'service']) {
     const writes = []
-    const latest = structuredClone(profile)
-    latest.revision = 'v2'
-    if (variant === 'same-field') latest.items[0].value.path = '/changed'
-    if (variant === 'rename') latest.items[0].value.tag = 'changed'
-    if (variant === 'profile') latest.name = 'different'
-    latest.items.push({ kind: 'ntp', id: 'ntp', value: { server_port: 123 } })
-    if (variant === 'same-row') latest.items[0].value.server_port = 8443
+    const before = { ...profile, items: [{ ...row, kind }] }
     const api = modules((method, args) => {
-      if (method === 'config_read') return latest
-      assert.equal(method, 'config_save')
-      writes.push(args.revision)
-      if (variant === 'timeout') throw new Error('timed out')
-      if (writes.length === 1 || variant === 'twice') return { error: 'revision_conflict', revision: 'v2' }
-      return { saved: true, revision: 'v3' }
+      writes.push(method)
+      return method === 'config_read' ? { ...before, revision: 'v2' } : { error: 'revision_conflict', revision: 'v2' }
     })('hako.config')
-    const op = variant === 'delete' ? { action: 'delete', kind: row.kind, id: row.id }
-      : api.edit(row.kind, row, { ...row.value, path: '/new' })
-    if (variant === 'unrelated') assert.equal(await api.save(profile, op), true)
-    else await assert.rejects(api.save(profile, op))
-    assert.deepEqual(writes, ['unrelated', 'twice'].includes(variant) ? ['v1', 'v2'] : ['v1'])
+    const op = { kind, id: row.id, action: 'set', extra: { enabled: false } }
+    await assert.rejects(api.save(before, op), { code: 'revision_conflict' })
+    assert.deepEqual(writes, ['config_save'], kind)
   }
 })
 
@@ -127,7 +143,7 @@ test('route choices, source rule sets, subscription tags and endpoint references
     { kind: 'endpoint', id: 'wg', value: { tag: 'wg', type: 'wireguard' }, extra: { enabled: true } }
   ], groups: { members: {}, nodes: { source: [{ tag: 'sub' }, { tag: 'hidden', hidden: true }] } } }
   const route = load('hako.route')
-  assert.deepEqual(Object.keys(route.destinations(data)), ['DIRECT','Global','wg','sub'])
+  assert.deepEqual(route.destinations(data), ['DIRECT','Global','wg','sub'])
   assert.equal(route.target({ outbound: { tag: 'wg', peer: 'one' } }), 'wg · one')
   assert.ok(load('hako.outbound').tags(data).has('hidden'))
   const match = load('hako.match')
@@ -137,12 +153,35 @@ test('route choices, source rule sets, subscription tags and endpoint references
   assert.throws(() => match.rcode('4096'))
 })
 
+test('numeric tags do not change defaults and inheritance retains a distinct empty value', () => {
+  const route = modules()('hako.route')
+  const data = { items: [
+    { kind: 'outbound', value: { tag: 'Proxy' }, extra: { enabled: true } },
+    { kind: 'outbound', value: { tag: '2' }, extra: { enabled: true } },
+    { kind: 'http_client', value: { tag: 'HTTP Client' }, extra: { enabled: true } },
+    { kind: 'http_client', value: { tag: '1' }, extra: { enabled: true } }
+  ] }
+  assert.equal(route.destinations(data)[0], 'Proxy')
+  assert.equal(route.httpClientOptions(data).fallback, 'HTTP Client')
+  assert.equal(route.httpClientOptions(data, true).choices[''], '继承（HTTP Client）')
+  data.items.push({ kind: 'route', value: { default_http_client: '1' } })
+  const { choices } = route.httpClientOptions(data, true)
+  assert.equal(choices[''], '继承（1）')
+  assert.equal(choices['1'], '1')
+})
+
 test('required TLS, Reality, URL version fallback and HTTP headers', () => {
   const client = modules()('hako.client')
   const node = { tls: { reality: { enabled: true, public_key: 'key' }, custom: true } }
   client.checkTls(node, false)
   assert.deepEqual(node.tls.utls, { enabled: true, fingerprint: 'chrome' })
   assert.equal(node.tls.custom, true)
+  const existing = { tls: { enabled: true, utls: { enabled: true } } }
+  const draft = structuredClone(existing)
+  client.checkTls(draft, false, existing.tls)
+  assert.deepEqual(draft, existing)
+  client.checkTls(draft, false, { utls: { enabled: false } })
+  assert.equal(draft.tls.utls.fingerprint, 'chrome')
   assert.throws(() => client.checkTls({ tls: { min_version: '1.3', max_version: '1.2' } }, false))
   const validate = client.httpFields({ add() {}, number() {} }, 'node')
   assert.throws(() => validate({ version: 2, headers: { Host: 'example.org' } }))

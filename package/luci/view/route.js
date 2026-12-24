@@ -18,9 +18,8 @@ return view.extend({
     section.tab('advanced', '高级配置');
     const b = fields.bind(map, section, source);
     const available = route.destinations(profile);
-    const finish = client.outbound(b, profile, source, 'basic', 'final', {}, available);
-    const clients = route.httpClients(profile, false);
-    b.add('basic', 'default_http_client', form.ListValue, { choices: clients, empty: false, fallback: Object.keys(clients)[0] });
+    const finish = client.outbound(b, profile, source, 'basic', 'final', {}, fields.choices(available), available[0]);
+    b.add('basic', 'default_http_client', form.ListValue, route.httpClientOptions(profile));
     b.add('basic', 'default_domain_resolver', form.ListValue, { choices: route.servers(profile), member: 'server' });
     client.resolverFields((...args) => b.add('basic', ...args), 'default_domain_resolver');
     b.add('advanced', 'auto_detect_interface', form.Flag);

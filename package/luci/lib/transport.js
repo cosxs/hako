@@ -55,7 +55,7 @@ function multiplex(b) {
   return next => {
     const mux = next.multiplex;
     if (!mux) return;
-    if (next.udp_over_tcp?.enabled) mux.enabled = false;
+    if (next.udp_over_tcp?.enabled && mux.enabled) mux.enabled = false;
     if (!mux.enabled) return;
     if (mux.max_streams && (mux.max_connections || mux.min_streams))
       throw new Error('max_streams 与 max_connections、min_streams 互斥');

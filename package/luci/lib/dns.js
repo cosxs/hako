@@ -93,7 +93,7 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
         next.path = get('path').trim() || '/dns-query';
     }
     if (!encrypted.test(type)) delete next.tls;
-    client.checkTls(next, type === 'quic' || type === 'h3');
+    client.checkTls(next, type === 'quic' || type === 'h3', old.tls);
     if (next.domain_resolver && (next.domain_resolver.server || next.domain_resolver) === tag)
       throw new Error('domain_resolver 不能选择当前 DNS 服务器');
     return next;

@@ -18,6 +18,7 @@ function runtime(initial) {
   const testing = new Set();
   const measurements = new Map();
   const cells = new Map();
+  const batchButtons = [];
   const group = name => state.available ? state.groups[name] : null;
   const ready = (tag, isGroup) => state.available && (isGroup ? group(tag) : state.names.includes(tag) && !group(tag));
 
@@ -36,7 +37,13 @@ function runtime(initial) {
     return '—';
   }
 
+  function batch(title, run) {
+    const node = controls.runtime(button(title, run, 'neutral', !state.available));
+    batchButtons.push(node);
+    return node;
+  }
   function redraw() {
+    for (const node of batchButtons) node.disabled = !state.available;
     for (const [tag, cell] of cells) {
       const g = group(tag);
       cell.rate.textContent = testing.has(tag) ? '测速中…' : delay(tag);
@@ -122,7 +129,7 @@ function runtime(initial) {
   }
 
   poll.add(refresh, 5);
-  return { cell, test, redraw, group, ready };
+  return { cell, test, redraw, group, batch };
 }
 
 async function refreshSources(profile, entries) {
@@ -170,7 +177,7 @@ return view.extend({
         ['删除', () => outbound.remove(profile, s, '节点')]
       ])
     ], () => actions(button('添加节点', () => nodes.open(profile), 'add'),
-      controls.runtime(button('测试全部节点', testAll, 'neutral', !current.available))));
+      live.batch('测试全部节点', testAll)));
 
     function groupRows(key, title, items) {
       return grid(map, key, title, items, [
@@ -189,7 +196,7 @@ return view.extend({
       ], key === 'groups' ? () => actions(
         button('添加策略组', () => groups.open(profile), 'add'),
         button('全部更新', () => refreshSources(profile, providers), 'neutral', !providers.length),
-        controls.runtime(button('测试全部策略组', () => items.forEach(s => live.test(s.value.tag, true)), 'neutral', !current.available))
+        live.batch('测试全部策略组', () => items.forEach(s => live.test(s.value.tag, true)))
       ) : null);
     }
     const visible = selectors.filter(s => s !== global && !s.extra.hidden);

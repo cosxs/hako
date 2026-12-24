@@ -74,16 +74,18 @@ function tlsFields({ add }, required, transport = required ? 'dns' : 'http') {
   for (const key of ['certificate_sha256', 'certificate_public_key_sha256']) tls(key, form.DynamicList);
 }
 
-function checkTls(next, quic) {
-  if (next.tls) {
-    const tls = next.tls;
-    if (Number(tls.min_version) > Number(tls.max_version)) throw new Error('最高 TLS 版本不能低于最低版本');
-    if (tls.reality?.enabled && !tls.reality.public_key && !quic)
-      throw new Error('请填写 Reality 公钥');
-    if (tls.reality?.enabled || tls.utls?.enabled)
-      tls.utls = { ...tls.utls, enabled: true, fingerprint: tls.utls?.fingerprint || 'chrome' };
-    if (!Object.keys(tls).length) delete next.tls;
-  }
+function checkTls(next, quic, previous) {
+  const tls = next.tls;
+  if (!tls) return;
+  if (Number(tls.min_version) > Number(tls.max_version)) throw new Error('最高 TLS 版本不能低于最低版本');
+  if (tls.reality?.enabled && !tls.reality.public_key && !quic)
+    throw new Error('请填写 Reality 公钥');
+  if (fields.same(tls, previous)) return;
+  if (tls.reality?.enabled && !tls.utls?.enabled)
+    tls.utls = { ...tls.utls, enabled: true };
+  if (tls.utls?.enabled && !previous?.utls?.enabled && !tls.utls.fingerprint)
+    tls.utls.fingerprint = 'chrome';
+  if (!Object.keys(tls).length) delete next.tls;
 }
 
 function outbound(binding, profile, old, tab, path, when = {}, options, fallback) {
@@ -94,10 +96,7 @@ function outbound(binding, profile, old, tab, path, when = {}, options, fallback
     ? s.extra.enabled && s.value.type !== 'direct' && s.id !== 'global' && s.value.tag !== old.tag
     : !s.extra.hidden || s.value.type === 'direct')).map(s => s.value.tag);
   const tags = options || choices(...outbounds, ...endpointsList.map(e => e.tag));
-  add(tab, path, form.ListValue, {
-    when, choices: tags, format: v => v.tag ?? v, empty: path !== 'final',
-    fallback: path === 'final' ? Object.keys(tags)[0] : fallback
-  });
+  add(tab, path, form.ListValue, { when, choices: tags, format: v => v.tag ?? v, empty: path !== 'final', fallback });
   for (const endpoint of endpointsList) {
     const peers = (endpoint.peers || []).map(peer => peer.tag || peer).filter(tag => typeof tag === 'string' && tag);
     const exit = endpoint.type === 'tailscale';
@@ -110,7 +109,8 @@ function outbound(binding, profile, old, tab, path, when = {}, options, fallback
       opt.value('', '第一个对等方');
       for (const name of peers) opt.value(name);
     }
-    if (old[path]?.tag === endpoint.tag) opt.default = old[path][key] || '';
+    const selected = binding.source[path];
+    if (selected?.tag === endpoint.tag) opt.default = selected[key] || '';
     endpointOptions.set(endpoint.tag, { key, opt });
   }
   return next => {

@@ -37,7 +37,7 @@ async function restore(profile) {
   const tags = route.destinations(profile);
   for (const { value } of items) {
     route.validate(value, refs);
-    if (value.outbound && !Object.hasOwn(tags, outbound.ref(value.outbound))) throw new Error('默认出站不可用：' + outbound.label(value.outbound));
+    if (value.outbound && !tags.includes(outbound.ref(value.outbound))) throw new Error('默认出站不可用：' + outbound.label(value.outbound));
     if (value.server && !refs.servers.includes(value.server)) throw new Error('默认 DNS 服务器不可用：' + value.server);
   }
   show('恢复默认路由规则', E('p', {}, '将替换全部自定义路由规则并恢复默认分流。路由设置、规则集和 DNS 规则保持不变。'),

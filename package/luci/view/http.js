@@ -23,7 +23,7 @@ async function edit(profile, clients, item) {
   return binding.open(item ? '编辑 HTTP 客户端' : '新增 HTTP 客户端', () => {
     const next = binding.read(old, tab => tab === 'basic');
     transport(next);
-    client.checkTls(next, get('version') === '3');
+    client.checkTls(next, get('version') === '3', old.tls);
     detour(next);
     return config.save(profile, config.edit('http_client', item, next, 'http_client_' + Date.now()));
   });

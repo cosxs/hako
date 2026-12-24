@@ -35,6 +35,12 @@ mkdir "$dir/acl" "$dir/run"
 socket="$dir/bus.sock"
 /sbin/ubusd -s "$socket" -A "$dir/acl" </dev/null >&2 &
 bus=$!
+# wait_for waits for an object on a connected bus, not for ubusd to start.
+for i in $(seq 1 40); do
+  ubus -s "$socket" list >/dev/null 2>&1 && break
+  kill -0 "$bus"
+  ucode -e 'sleep(50)'
+done
 ucode /usr/share/hako/manager.uc "$socket" "$dir/run" </dev/null >&2 &
 manager=$!
 ubus -t 15 -s "$socket" wait_for luci.hako
@@ -164,10 +170,12 @@ async function run() {
     await input('server', 'tag').fill('local-https')
     await tab('TLS')
     await input('server', 'tls__server_name').fill('dns.example.org')
+    await check('server', 'tls__utls__enabled').check()
     await save()
     const dns = (await read('dns_server', 'local-https')).value
     assert.equal(dns.server_port, 443)
     assert.equal(dns.tls.server_name, 'dns.example.org')
+    assert.equal(dns.tls.utls.fingerprint, 'chrome')
     await click('DNS 设置')
     await input('dns', 'optimistic_timeout').fill('36')
     await save()
@@ -264,8 +272,11 @@ async function run() {
     await input('node', 'tag').fill('proxy1')
     await input('node', 'server').fill('192.0.2.88')
     await input('node', 'server_port').fill('1080')
+    await check('node', 'udp_over_tcp__enabled').check()
     await save()
-    assert.equal((await read('outbound', 'proxy1')).value.type, 'socks')
+    const proxy = (await read('outbound', 'proxy1')).value
+    assert.equal(proxy.type, 'socks')
+    assert.deepEqual(proxy.udp_over_tcp, { enabled: true, version: 2 })
     await click('添加策略组')
     await input('group', 'tag').fill('manual')
     await tab('成员')
@@ -289,6 +300,10 @@ async function run() {
 
     await go('rules/sets')
     await click('复制')
+    const httpClient = input('set', 'http_client')
+    assert.equal(await httpClient.inputValue(), '')
+    assert.equal(await httpClient.locator('option:checked').textContent(), '继承（HTTP Client）')
+    assert.equal(await httpClient.locator('option[value="HTTP Client"]').textContent(), 'HTTP Client')
     const copy = await input('set', 'tag').inputValue()
     assert.equal(copy, 'geoip-cn 副本')
     await save()
@@ -419,6 +434,94 @@ async function run() {
     }
     assert.ok((await call('verify')).valid, 'sing-box rejected a node form')
     assert.deepEqual(failures, [])
+
+    // Exercise existing native values with intentionally omitted defaults.
+    const snapshot = await call('config_read', { scope: 'profile' })
+    const socks = { type: 'socks', tag: '2', server: '192.0.2.21', server_port: 1080,
+      bind_interface: 'lo', domain_resolver: { server: '系统 DNS', timeout: '4s' }, udp_over_tcp: { enabled: true } }
+    const tls = { enabled: true, utls: { enabled: true } }
+    const result = await call('config_save', { scope: 'profile', profile: snapshot.name, revision: snapshot.revision, ops: [
+      { kind: 'outbound', id: 'numeric', action: 'add', value: socks },
+      { kind: 'http_client', id: 'numeric_client', action: 'add', value: { tag: '1', version: 2, tls } },
+      { kind: 'dns_server', id: 'utls_dns', action: 'add', value: { type: 'tls', tag: 'utls-dns', server: '192.0.2.53', tls } },
+      { kind: 'route', id: 'route', action: 'set', unset: ['final', 'default_http_client'] }
+    ] })
+    assert.ok(result.saved, result.message)
+    await go('rules/settings')
+    assert.equal(await input('route', 'final').inputValue(), 'DIRECT')
+    assert.equal(await input('route', 'default_http_client').inputValue(), 'HTTP Client')
+
+    const editRow = name => page.locator('tr').filter({ has: page.getByText(name, { exact: true }) })
+      .getByRole('button', { name: '编辑', exact: true }).first().click()
+    for (const [path, name] of [['core/dns', 'utls-dns'], ['core/http', '1'], ['policy', '2']]) {
+      await go(path)
+      await editRow(name)
+      const start = calls.length
+      await click('保存')
+      await modal.waitFor({ state: 'hidden' })
+      assert.ok(!calls.slice(start).includes('luci.hako.config_save'), path)
+    }
+    assert.equal((await call('config_read', { scope: 'profile' })).revision, result.revision)
+
+    const batch = ['测试全部节点', '测试全部策略组'].map(name => page.getByRole('button', { name, exact: true }))
+    for (const button of batch) assert.ok(await button.isDisabled())
+    fixtures.outbounds = { available: true, groups: {}, names: ['2'], delays: { '2': 104 } }
+    await page.getByText('104 ms', { exact: true }).first().waitFor()
+    for (const button of batch) assert.ok(await button.isEnabled())
+    fixtures.outbounds = { available: false }
+    await page.getByText('104 ms', { exact: true }).first().waitFor({ state: 'hidden' })
+    for (const button of batch) assert.ok(await button.isDisabled())
+
+    await editRow('2')
+    await tab('拨号字段')
+    await input('node', 'bind_interface').fill('')
+    await input('node', 'domain_resolver').selectOption('')
+    await tab('基础')
+    for (const type of ['http', 'socks']) {
+      const previous = await input('node', 'type').elementHandle()
+      await input('node', 'type').selectOption(type)
+      await previous.waitForElementState('hidden')
+    }
+    await tab('拨号字段')
+    assert.equal(await input('node', 'bind_interface').inputValue(), '')
+    assert.equal(await input('node', 'domain_resolver').inputValue(), '')
+    await save()
+    const edited = (await read('outbound', '2')).value
+    assert.ok(!('bind_interface' in edited) && !('domain_resolver' in edited))
+    assert.deepEqual(edited.udp_over_tcp, { enabled: true })
+
+    for (const path of ['rules/list', 'core/dns']) {
+      await go(path)
+      await click('添加普通规则')
+      await tab('匹配条件')
+      await modal.locator('.cbi-dropdown:visible').first().click()
+      await modal.locator('[data-value=inbound]:visible').first().click()
+      await modal.locator('h4').first().click()
+      const inbound = field('rule_0', 'inbound')
+      await inbound.locator('.cbi-dropdown').first().click()
+      await inbound.locator('[data-value="tun-in"]').first().waitFor({ state: 'attached' })
+      assert.equal(await inbound.locator('[data-value="mixed-in"]').count(), 0)
+      await click('取消')
+    }
+
+    // A different client enables a listener after the UI has checked the old snapshot.
+    const device = await call('config_read', { scope: 'inbound' })
+    const other = await call('config_save', { scope: 'inbound', revision: device.revision, ops: [
+      { kind: 'inbound', id: 'mixed_other', action: 'add', value: { ...listener.value, tag: 'other' }, extra: { enabled: false } }
+    ] })
+    assert.ok(other.saved)
+    await go('takeover')
+    const competing = await call('config_save', { scope: 'inbound', revision: other.revision, ops: [
+      { kind: 'inbound', id: 'mixed_other', action: 'set', extra: { enabled: true } }
+    ] })
+    assert.ok(competing.saved)
+    const startCalls = calls.length
+    await page.locator('tr').filter({ hasText: 'mixed-in' }).getByRole('button', { name: '启用' }).click()
+    await page.getByText(/配置已更新，请刷新/).first().waitFor()
+    assert.equal(calls.slice(startCalls).filter(m => m === 'luci.hako.config_save').length, 1)
+    assert.deepEqual(failures, ['config_save: revision_conflict'])
+    assert.equal((await read('inbound', 'mixed-in', 'inbound')).extra.enabled, false)
+    assert.ok((await call('verify')).valid, 'sing-box rejected the regression fixtures')
     console.log('LuCI private bus: 16 views, ' + operations.length + ' saved transactions and config_preview passed')
   } finally {
     if (browser) await browser.close()

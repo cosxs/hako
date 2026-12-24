@@ -13,20 +13,22 @@ async function read(scope = 'profile') {
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const untouched = (a, b, keys) => keys.every(k => equal(a?.[k], b?.[k]));
 
-// Retry only a confirmed conflict on disjoint keys. Never replay a timed-out write.
+// A different row can invalidate an edit (e.g. another listener took the port).
+// Only independent settings may be replayed against a fresh revision.
+function retryable(params) {
+  return params.scope === 'settings' || params.ops.every(op =>
+    op.action === 'set' && !op.extra && ['log', 'cache_file'].includes(op.kind));
+}
+
 function canRebase(before, after, params) {
   if (before.name !== after.name || before.revision === after.revision || before.readonly !== after.readonly) return false;
   if (params.changes)
     return Object.entries(params.changes).every(([key, patch]) =>
       untouched(before.settings[key], after.settings[key], Object.keys(patch)));
   return params.ops.every(op => {
-    if (!before.items || op.action !== 'set' || ['route_rule', 'dns_rule'].includes(op.kind)) return false;
     const find = s => s.id === op.id && s.kind === op.kind;
     const a = before.items.find(find), b = after.items.find(find);
-    if (!a || !b) return false;
-    if (!['log', 'cache_file'].includes(op.kind)) return equal(a, b);
-    return untouched(a.value, b.value, ['type', 'tag', ...Object.keys(op.value || {}), ...(op.unset || [])]) &&
-      untouched(a.extra, b.extra, Object.keys(op.extra || {}));
+    return a && b && untouched(a.value, b.value, [...Object.keys(op.value || {}), ...(op.unset || [])]);
   });
 }
 
@@ -36,7 +38,7 @@ async function commit(source, params, reload = true) {
   try {
     result = await send(source.revision);
   } catch (error) {
-    if (error.code !== 'revision_conflict' || !error.revision) throw error;
+    if (error.code !== 'revision_conflict' || !error.revision || !retryable(params)) throw error;
     const fresh = await read(params.scope);
     if (!canRebase(source, fresh, params)) throw error;
     result = await send(fresh.revision);
