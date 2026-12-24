@@ -3,7 +3,7 @@
 'use strict';
 import { cursor } from 'uci';
 import { array, read_items, load_document, seed, TEMPLATES } from '../server/config/native.uc';
-import { change_profile, change_settings, settings, item_view, template_rules } from '../server/config/editor.uc';
+import { change_profile, change_settings, settings, item_view, default_dns_rules } from '../server/config/editor.uc';
 
 const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR')) ?? die('UCI cursor failed');
 const name = 'editor_test';
@@ -126,12 +126,10 @@ if (ordered[0].id != route[0].id || ordered[4].id != 'manual_rule' || ordered[6]
 edit([ { kind: 'dns_rule', action: 'restore' } ]);
 if (length(doc.dns.rules) != 2 || length(doc.route.rules) != 7 || doc.dns.rules[1].rewrite_ttl !== 30 ||
     items('dns_rule')[1].extra.builtin != 'fakeip') die('DNS reset touched other config');
-edit([ { kind: 'route_rule', action: 'restore' } ]);
-if (length(doc.route.rules) != 6 || doc.ntp.server_port !== 125 || items('route_rule')[0].extra.builtin != 'sniff')
-  die('route reset touched other config');
-if (doc.route.rules[2].clash_mode != 'Direct' || doc.route.rules[2].outbound != 'DIRECT' ||
-    doc.route.rules[4].outbound != 'DIRECT' || doc.route.rules[5].outbound != 'DIRECT')
-  die('restored rules must keep the Direct mode and reference the DIRECT outbound');
+rejected({ kind: 'route_rule', action: 'restore' });
+if (items('route_rule')[0].extra.builtin != 'sniff' || doc.route.rules[2].clash_mode != 'Direct' ||
+    doc.route.rules[2].outbound != 'DIRECT' || doc.route.rules[4].outbound != 'DIRECT' ||
+    doc.route.rules[5].outbound != 'DIRECT') die('unexpected default route targets');
 
 const systemDns = items('dns_server')[0], pool = items('dns_server')[1];
 if (systemDns.value.tag != '系统 DNS' || systemDns.extra.builtin || pool.value.tag != 'Fake IP' ||
@@ -151,14 +149,14 @@ rejected({ kind: 'dns_server', action: 'set', id: pool.id, value: { type: 'udp' 
 edit([ { kind: 'dns_server', action: 'set', id: pool.id, value: { tag: 'Pool', inet4_range: '198.19.0.0/16' } } ]);
 if (doc.dns.rules[1].server != 'Pool') die('renamed FakeIP target');
 edit([ { kind: 'dns_server', action: 'add', id: 'ordinary', value: { type: 'udp', tag: 'Fake IP', server: '192.0.2.1' } } ]);
-const dnsPreview = template_rules('dns_rule', items('dns_server'));
+const dnsPreview = default_dns_rules(items('dns_server'));
 edit([ { kind: 'dns_rule', action: 'restore' } ]);
 if (dnsPreview[1].value.server != 'Pool' || doc.dns.rules[1].server != 'Pool' ||
     doc.dns.servers[1].inet4_range != '198.19.0.0/16' || doc.dns.rules[1].rewrite_ttl !== 30)
   die('DNS rule restore used the wrong pool');
 for (let current in [ [], [ { kind: 'dns_server', extra: { enabled: '0' }, value: { type: 'fakeip', tag: 'off' } } ] ]) {
   let failed = false;
-  try { template_rules('dns_rule', current); } catch (e) { failed = true; }
+  try { default_dns_rules(current); } catch (e) { failed = true; }
   if (!failed) die('restore allowed without an active FakeIP server');
 }
 

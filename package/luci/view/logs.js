@@ -31,7 +31,7 @@ return view.extend({
   load() { return config.read('settings'); },
   async render(snapshot) {
     const old = snapshot.settings.logs || {};
-    const map = new form.JSONMap({ logs: {} }, 'Hako · 运行日志');
+    const map = new form.JSONMap({ logs: {} });
     const section = map.section(form.NamedSection, 'logs', 'logs', '日志设置');
     const { add, get } = fields.bind(map, section, {
       auto_clean: old.auto_clean !== '0', retention_days: old.retention_days || '7'

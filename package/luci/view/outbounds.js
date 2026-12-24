@@ -132,16 +132,8 @@ function runtime(initial) {
   return { cell, test, redraw, group, batch };
 }
 
-async function refreshSources(profile, entries) {
-  const failures = [];
-  for (const item of entries) {
-    try {
-      await api.download('group_update', { profile: profile.name, id: item.id });
-    } catch (error) {
-      failures.push(item.value.tag + ' · ' + error.message);
-    }
-  }
-  if (failures.length) throw new Error(failures.join('；'));
+async function refreshSource(profile, item) {
+  await api.download('group_update', { profile: profile.name, id: item.id });
   window.location.reload();
 }
 
@@ -151,11 +143,10 @@ return view.extend({
       L.resolveDefault(api.call('status'), {})]);
   },
   async render([profile, current, status]) {
-    const map = controls.profileMap(profile, 'Hako · 出站策略');
+    const map = controls.profileMap(profile);
     const data = profile.items.filter(s => s.kind === 'outbound');
     const proxies = data.filter(s => !outbound.isGroup(s.value) && !s.extra.hidden);
     const selectors = data.filter(s => outbound.isGroup(s.value));
-    const providers = selectors.filter(s => s.extra.enabled && s.extra.subscription?.enabled);
     const global = selectors.find(s => s.id === 'global');
     const globalMode = (status.clash_api?.mode || profile.mode || '').toLowerCase() === 'global';
     const live = runtime(current);
@@ -190,12 +181,11 @@ return view.extend({
         s !== global && button('编辑', () => groups.open(profile, s)),
         live.cell(s).test,
         s !== global && controls.menu('策略组操作 ' + s.value.tag, [
-          s.extra.subscription?.enabled && s.extra.enabled && ['更新订阅', () => refreshSources(profile, [s])],
+          s.extra.subscription?.enabled && s.extra.enabled && ['更新订阅', () => refreshSource(profile, s)],
           ['复制', () => groups.open(profile, s, true)], ['删除', () => outbound.remove(profile, s, '策略组')]
         ])
       ], key === 'groups' ? () => actions(
         button('添加策略组', () => groups.open(profile), 'add'),
-        button('全部更新', () => refreshSources(profile, providers), 'neutral', !providers.length),
         live.batch('测试全部策略组', () => items.forEach(s => live.test(s.value.tag, true)))
       ) : null);
     }

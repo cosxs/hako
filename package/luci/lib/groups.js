@@ -32,63 +32,60 @@ function available(profile, group) {
 }
 
 // Preserve explicit member order, including distinct peers of a single endpoint.
-function memberList(b, name, items, names, endpoints, changed) {
-  const rows = E('div');
-  const select = E('select', { class: 'cbi-input-select', 'aria-label': '添加 ' + name });
-  fields.slot(b, 'members', name, name, E('div', {}, [rows, select]));
+async function memberList(b, name, items, names, endpoints, changed) {
+  const map = new form.JSONMap({});
   const current = list(items).slice();
-  function draw() {
+  const select = E('select', { class: 'cbi-input-select', 'aria-label': '添加 ' + name });
+  function render(member, i) {
+    const tag = ref(member);
+    const endpoint = endpoints.get(tag);
+    const node = E('div', {}, [E('strong', {}, [tag]), ' ']);
+    const change = (key, v) => {
+      const previous = current[i];
+      current[i] = v ? { tag, [key]: v } : tag;
+      changed(previous, current[i]);
+    };
+    if (endpoint?.type === 'tailscale' || member.exit_node) {
+      const input = E('input', { class: 'cbi-input-text', placeholder: 'exit_node', value: member.exit_node || '', 'aria-label': tag + ' exit_node' });
+      input.addEventListener('change', () => change('exit_node', input.value.trim()));
+      node.append(input, ' ');
+    } else if (endpoint?.peers?.length || member.peer) {
+      const input = E('select', { class: 'cbi-input-select', 'aria-label': tag + ' peer' }, [E('option', { value: '' }, '第一个对等方')]);
+      const tags = (endpoint?.peers || []).map(p => typeof p === 'string' ? p : p.tag);
+      for (const peer of new Set([...tags, member.peer]))
+        if (peer) input.append(E('option', { value: peer }, [peer]));
+      input.value = member.peer || '';
+      input.addEventListener('change', () => change('peer', input.value));
+      node.append(input, ' ');
+    }
+    return node;
+  }
+  controls.grid(map, name, null, current, [['成员', render]], (_, i) => [
+    button('移除', async () => {
+      const [removed] = current.splice(i, 1);
+      await draw();
+      changed(removed, '');
+    }, 'remove')
+  ], null, () => changed());
+
+  async function draw() {
     const used = new Set(current.map(ref));
     select.replaceChildren(E('option', { value: '' }, '添加成员…'));
     for (const tag of names) {
       if (!used.has(tag) || endpoints.has(tag)) select.append(E('option', { value: tag }, [tag]));
     }
-    rows.replaceChildren();
-    current.forEach((member, i) => {
-      const tag = ref(member);
-      const endpoint = endpoints.get(tag);
-      const node = E('p', {}, [E('strong', {}, [tag]), ' ']);
-      const change = (key, v) => {
-        const previous = current[i];
-        current[i] = v ? { tag, [key]: v } : tag;
-        changed(previous, current[i]);
-      };
-      if (endpoint?.type === 'tailscale' || member.exit_node) {
-        const input = E('input', { class: 'cbi-input-text', placeholder: 'exit_node', value: member.exit_node || '', 'aria-label': tag + ' exit_node' });
-        input.addEventListener('change', () => change('exit_node', input.value.trim()));
-        node.append(input, ' ');
-      } else if (endpoint?.peers?.length || member.peer) {
-        const input = E('select', { class: 'cbi-input-select', 'aria-label': tag + ' peer' }, [E('option', { value: '' }, '第一个对等方')]);
-        const tags = (endpoint?.peers || []).map(p => typeof p === 'string' ? p : p.tag);
-        for (const peer of new Set([...tags, member.peer]))
-          if (peer) input.append(E('option', { value: peer }, [peer]));
-        input.value = member.peer || '';
-        input.addEventListener('change', () => change('peer', input.value));
-        node.append(input, ' ');
-      }
-      function move(offset) {
-        const [item] = current.splice(i, 1);
-        current.splice(i + offset, 0, item);
-        draw();
-        changed();
-      }
-      if (i > 0) node.append(button('上移', () => move(-1), 'neutral'), ' ');
-      if (i + 1 < current.length) node.append(button('下移', () => move(1), 'neutral'), ' ');
-      node.append(button('移除', () => {
-        const [removed] = current.splice(i, 1);
-        draw();
-        changed(removed, '');
-      }, 'remove'));
-      rows.append(node);
-    });
+    const rows = await map.render();
+    rows.id = 'cbi-group-' + name;
+    rows.hidden = !current.length;
+    return rows;
   }
-  select.addEventListener('change', () => {
+  select.addEventListener('change', async () => {
     if (!select.value) return;
     current.push(select.value);
-    draw();
+    await draw();
     changed();
   });
-  draw();
+  fields.slot(b, 'members', name, name, E('div', {}, [await draw(), select]));
   return current;
 }
 
@@ -97,7 +94,7 @@ function key(v) {
   return JSON.stringify([ref(v), v.peer || '', v.exit_node || '']);
 }
 
-function open(profile, item, copy = false) {
+async function open(profile, item, copy = false) {
   const editing = copy ? null : item;
   const old = item?.value || { type: 'selector' };
   const extra = item?.extra || {};
@@ -146,8 +143,8 @@ function open(profile, item, copy = false) {
   const options = candidates.map(s => s.value.tag).concat([...endpoints.keys()]);
   let timer, sequence = 0;
   let prefix = sub.external_policy_name_prefix;
-  const outbounds = memberList(b, 'outbounds', old.outbounds, options, endpoints, changed);
-  const groups = memberList(b, 'include_other_group', oldMembers.include_other_group,
+  const outbounds = await memberList(b, 'outbounds', old.outbounds, options, endpoints, changed);
+  const groups = await memberList(b, 'include_other_group', oldMembers.include_other_group,
     candidates.filter(s => isGroup(s.value)).map(s => s.value.tag), new Map(), changed);
   add('members', 'include_all_proxies', form.Flag).onchange = () => changed();
   add('members', 'policy_regex_filter').onchange = () => changed();

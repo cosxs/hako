@@ -47,86 +47,16 @@
     "title": "路由规则",
     "order": 50,
     "action": {
-      "type": "firstchild"
-    }
-  },
-  "admin/services/hako/rules/list": {
-    "title": "规则",
-    "order": 10,
-    "action": {
       "type": "view",
       "path": "hako/rules"
-    }
-  },
-  "admin/services/hako/rules/sets": {
-    "title": "规则集",
-    "order": 20,
-    "action": {
-      "type": "view",
-      "path": "hako/rulesets"
-    }
-  },
-  "admin/services/hako/rules/settings": {
-    "title": "设置",
-    "order": 30,
-    "action": {
-      "type": "view",
-      "path": "hako/route"
     }
   },
   "admin/services/hako/core": {
     "title": "内核设置",
     "order": 60,
     "action": {
-      "type": "firstchild"
-    }
-  },
-  "admin/services/hako/core/log": {
-    "title": "日志",
-    "order": 10,
-    "action": {
       "type": "view",
-      "path": "hako/logging"
-    }
-  },
-  "admin/services/hako/core/dns": {
-    "title": "DNS",
-    "order": 20,
-    "action": {
-      "type": "view",
-      "path": "hako/dns"
-    }
-  },
-  "admin/services/hako/core/ntp": {
-    "title": "NTP",
-    "order": 30,
-    "action": {
-      "type": "view",
-      "path": "hako/ntp"
-    }
-  },
-  "admin/services/hako/core/http": {
-    "title": "HTTP 客户端",
-    "order": 40,
-    "action": {
-      "type": "view",
-      "path": "hako/http"
-    }
-  },
-  "admin/services/hako/core/api": {
-    "title": "sing-box API",
-    "order": 50,
-    "action": {
-      "type": "view",
-      "path": "hako/api"
-    }
-  },
-  "admin/services/hako/core/experimental": {
-    "title": "实验性",
-    "order": 60,
-    "action": {
-      "type": "view",
-      "path": "hako/experimental"
+      "path": "hako/core"
     }
   },
   "admin/services/hako/profiles": {

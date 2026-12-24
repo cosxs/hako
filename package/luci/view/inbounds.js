@@ -80,14 +80,23 @@ function defaults(items, type) {
   return { type, tag, listen: '::', listen_port: port };
 }
 
-async function editListener(device, profile, type, item) {
+async function editListener(device, profile, type, item, draft) {
   const old = item?.value || defaults(device.items, type);
+  if (draft) Object.assign(old, draft);
   const mixed = type === 'mixed';
   const tabs = { basic: '基础', listen: '监听字段' };
   if (!mixed) tabs.udp = 'UDP NAT';
   const source = { ...old, listen: old.listen || '::' };
   if (Array.isArray(old.network)) source.network = old.network.length > 1 ? '' : old.network[0];
   const binding = fields.editor('listener', source, tabs);
+  if (!item) fields.typeOption(binding, { mixed: names.mixed, tproxy: names.tproxy }, (next, tag) => {
+    const initial = defaults(device.items, type);
+    const shared = { listen: binding.get('listen') };
+    if (tag !== initial.tag) shared.tag = tag;
+    const port = binding.get('listen_port');
+    if (port && Number(port) !== initial.listen_port) shared.listen_port = Number(port);
+    return editListener(device, profile, next, null, shared);
+  });
   fields.nameOption(binding, 'basic', device.items, item);
   let users;
   if (mixed) {
@@ -109,7 +118,7 @@ async function editListener(device, profile, type, item) {
   binding.add('listen', 'listen').rmempty = false;
   binding.number('listen', 'listen_port', { min: 1, max: 65535 }).rmempty = false;
   net.listener(binding, !mixed);
-  return binding.open((item ? '编辑 ' : '添加 ') + names[type] + ' 入站', async () => {
+  return binding.open(item ? '编辑 ' + names[type] + ' 入站' : '添加入站', async () => {
     const next = binding.read(old);
     next.listen = binding.get('listen').trim();
     if (profile.items.some(s => s.kind === 'endpoint' && s.value.tag === next.tag) ||
@@ -132,7 +141,7 @@ return view.extend({
   load() { return config.read(); },
   render(profile) {
     const device = { revision: profile.revision, items: profile.inbounds };
-    const map = new form.JSONMap({}, 'Hako · 入站配置');
+    const map = new form.JSONMap({});
     const tun = s => s.id === 'tun' && s.value.type === 'tun';
     const custom = s => !s.extra.hidden && !s.extra.builtin && ['mixed', 'tproxy'].includes(s.value.type);
     const address = ({ value }) => {
@@ -167,9 +176,8 @@ return view.extend({
     ];
     grid(map, 'builtin', '内置入站', device.items.filter(s => !custom(s)).sort((a,b) => +tun(b) - +tun(a)), columns, buttons);
     grid(map, 'custom', '自定义入站', device.items.filter(custom), columns, buttons, () => actions(
-      button('添加 Mixed', () => editListener(device, profile, 'mixed'), 'add'),
-      button('添加 TProxy', () => editListener(device, profile, 'tproxy'), 'add')
-    ));
+      button(_('Add'), () => editListener(device, profile, 'mixed'), 'add')
+    ), rows => config.save(device, { kind: 'inbound', action: 'order', ids: rows.map(s => s.id) }));
     return map.render();
   },
   handleSave: null,

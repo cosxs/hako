@@ -1,5 +1,5 @@
 'use strict';
-'require view';
+'require baseclass';
 'require form';
 'require hako.form as fields';
 'require hako.route as route';
@@ -44,14 +44,13 @@ async function inlineEditor(profile, binding, old) {
   return () => Promise.all([...rules].map(r => r.read()));
 }
 
-async function edit(profile, sets, item, copy) {
+async function edit(profile, sets, item) {
   const old = item?.value || { type: 'remote' };
   const source = { ...old, type: old.type || 'inline' };
-  if (copy) source.tag = config.nextTag(sets, source.tag);
   const binding = fields.editor('set', source);
   const { add, get } = binding;
   add(null, 'type', form.ListValue, { choices: kinds, empty: false });
-  fields.nameOption(binding, null, sets, copy ? null : item);
+  fields.nameOption(binding, null, sets, item);
   add(null, 'format', form.ListValue, { when: { type: /^(remote|local)$/ }, choices: { '': '自动识别', binary: 'binary', source: 'source' } });
   const remote = { type: 'remote' };
   add(null, 'url', form.Value, { when: remote }).rmempty = false;
@@ -60,9 +59,8 @@ async function edit(profile, sets, item, copy) {
   binding.timing(null, 'update_interval', 'h', { fallback: '24' }).depends(remote);
   add(null, 'path', form.Value, { when: { type: 'local' } }).rmempty = false;
   const rules = await inlineEditor(profile, binding, old);
-  return binding.open((copy ? '复制' : item ? '编辑' : '添加') + '规则集', async () => {
+  return binding.open((item ? '编辑' : '添加') + '规则集', async () => {
     const next = binding.read(old, () => true);
-    if (copy) next.tag = get('tag').trim();
     const type = get('type');
     if (type === 'inline') {
       const result = await rules();
@@ -77,9 +75,7 @@ async function edit(profile, sets, item, copy) {
       } else if (!/^\/.+/.test(next.path)) throw new Error('请填写本地规则集文件的绝对路径');
       if (!next.format && !infer(next)) throw new Error('无法通过扩展名识别格式，请选择 binary 或 source');
     }
-    const op = config.edit(kind, copy ? null : item, next, 'rule_set_' + Date.now());
-    if (copy) op.extra = { enabled: item.extra.enabled };
-    return config.save(profile, op);
+    return config.save(profile, config.edit(kind, item, next, 'rule_set_' + Date.now()));
   });
 }
 
@@ -90,22 +86,18 @@ async function remove(profile, row) {
     () => config.save(profile, { kind, action: 'delete', id: row.id }), '删除');
 }
 
-return view.extend({
-  load() { return config.read(); },
-  render(profile) {
-    const map = controls.profileMap(profile, 'Hako · 规则集');
-    const sets = profile.items.filter(s => s.kind === kind);
-    grid(map, 'sets', '规则集', sets, [
-      ['名称', s => s.value.tag], ['类型', s => kinds[s.value.type || 'inline']],
-      ['格式', s => s.value.format || infer(s.value) || '—'],
-      ['值', s => s.value.type === 'remote' ? s.value.url : s.value.type === 'local' ? s.value.path : list(s.value.rules).length + ' 条规则']
-    ], row => [
-      button('编辑', () => edit(profile, sets, row)), button('复制', () => edit(profile, sets, row, true), 'neutral'),
-      button('删除', () => remove(profile, row), 'remove')
-    ], () => actions(button('添加规则集', () => edit(profile, sets), 'add')));
-    return map.render();
-  },
-  handleSave: null,
-  handleSaveApply: null,
-  handleReset: null
-});
+function panel(profile) {
+  const map = controls.profileMap(profile);
+  const sets = profile.items.filter(s => s.kind === kind);
+  grid(map, 'sets', '规则集', sets, [
+    ['名称', s => s.value.tag], ['类型', s => kinds[s.value.type || 'inline']],
+    ['格式', s => s.value.format || infer(s.value) || '—'],
+    ['值', s => s.value.type === 'remote' ? s.value.url : s.value.type === 'local' ? s.value.path : list(s.value.rules).length + ' 条规则']
+  ], row => [
+    button('编辑', () => edit(profile, sets, row)),
+    button('删除', () => remove(profile, row), 'remove')
+  ], () => actions(button('添加规则集', () => edit(profile, sets), 'add')));
+  return { map };
+}
+
+return baseclass.extend({ panel });

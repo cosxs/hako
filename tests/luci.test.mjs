@@ -18,7 +18,7 @@ function modules(send = () => { throw new Error('Unexpected RPC') }) {
     parseIPv4: s => isIPv4(s) ? s.split('.') : null,
     parseIPv6: s => isIPv6(s) ? [new URL('http://[' + s + ']').hostname] : null,
   }
-  const loader = { rpc, validation, baseclass, view: baseclass, ui: {}, form: {}, poll: {} }
+  const loader = { rpc, validation, baseclass, view: baseclass, ui: {}, form: {}, dom: {}, poll: {}, request: {} }
   const cache = new Map()
   function load(name) {
     if (Object.hasOwn(loader, name)) return loader[name]
@@ -48,7 +48,9 @@ test('all native modules resolve and the menu contains only reachable views', ()
       }
     }
   }
-  assert.equal(load('view.hako.activity').load, undefined)
+  const activity = load('view.hako.activity')
+  assert.equal(typeof activity.load, 'function')
+  assert.equal(activity.handleSave, null)
 })
 
 const row = { kind: 'dns_server', id: 'dns1', value: { type: 'https', tag: 'local', path: '/dns-query', retained: [1,2] }, extra: { enabled: true } }

@@ -1,5 +1,5 @@
 'use strict';
-'require view';
+'require baseclass';
 'require form';
 'require hako.outbound as outbound';
 'require hako.form as fields';
@@ -29,29 +29,23 @@ async function edit(profile, clients, item) {
   });
 }
 
-return view.extend({
-  load() { return config.read(); },
+function panel(profile) {
+  const clients = profile.items.filter(s => s.kind === 'http_client');
+  const map = controls.profileMap(profile);
+  async function remove(row) {
+    await config.checkReferences(profile, row);
+    controls.show('删除 HTTP 客户端', E('p', {}, ['确定删除「' + row.value.tag + '」吗？']),
+      () => config.save(profile, { action: 'delete', kind: 'http_client', id: row.id }), '删除');
+  }
+  const { button, actions } = controls;
+  controls.grid(map, 'clients', 'HTTP 客户端', clients, [
+    ['名称', s => s.value.tag], ['HTTP 版本', s => versions[s.value.version || 2]],
+    ['出站', s => outbound.label(s.value.detour) || '—']
+  ], row => [
+    button(_('Edit'), () => edit(profile, clients, row)),
+    clients.length > 1 && button(_('Delete'), () => remove(row), 'remove')
+  ], () => actions(button(_('Add'), () => edit(profile, clients), 'add')));
+  return { map };
+}
 
-  render(profile) {
-    const clients = profile.items.filter(s => s.kind === 'http_client');
-    const map = controls.profileMap(profile, 'Hako · 内核设置');
-    async function remove(row) {
-      await config.checkReferences(profile, row);
-      controls.show('删除 HTTP 客户端', E('p', {}, ['确定删除「' + row.value.tag + '」吗？']),
-        () => config.save(profile, { action: 'delete', kind: 'http_client', id: row.id }), '删除');
-    }
-    const { button, actions } = controls;
-    controls.grid(map, 'clients', 'HTTP 客户端', clients, [
-      ['名称', s => s.value.tag], ['HTTP 版本', s => versions[s.value.version || 2]],
-      ['出站', s => outbound.label(s.value.detour) || '—']
-    ], row => [
-      button(_('Edit'), () => edit(profile, clients, row)),
-      clients.length > 1 && button(_('Delete'), () => remove(row), 'remove')
-    ], () => actions(button(_('Add'), () => edit(profile, clients), 'add')));
-    return map.render();
-  },
-
-  handleSave: null,
-  handleSaveApply: null,
-  handleReset: null
-});
+return baseclass.extend({ panel });

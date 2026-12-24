@@ -22,11 +22,11 @@ with TemporaryDirectory() as stage:
     assert not (root / "www/hako").exists()
     routes = {key.removeprefix(home + "/"): row["action"] for key, row in menus.items() if key != home}
     assert all(key.startswith(home + "/") for key in menus if key != home)
-    assert {key for key in routes if "/" not in key} == {
+    assert set(routes) == {
         "activity", "takeover", "policy", "endpoints", "rules", "core", "profiles", "logs", "settings"
     }
-    assert {key[5:] for key in routes if key.startswith("core/")} == {"log", "dns", "ntp", "http", "api", "experimental"}
-    assert {key[6:] for key in routes if key.startswith("rules/")} == {"list", "sets", "settings"}
+    for key in ("core", "rules"):
+        assert routes[key] == {"type": "view", "path": "hako/" + key}
     resources = root / "www/luci-static/resources"
     views = {action["path"] for action in routes.values() if action["type"] == "view"}
     assert views == {f"hako/{p.stem}" for p in (resources / "view/hako").glob("*.js")}

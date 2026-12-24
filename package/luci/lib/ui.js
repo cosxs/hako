@@ -64,8 +64,8 @@ function menu(title, entries) {
   return select;
 }
 
-function profileMap(profile, title, data = {}) {
-  const map = new form.JSONMap(data, title);
+function profileMap(profile, data = {}) {
+  const map = new form.JSONMap(data);
   if (profile.readonly) {
     map.readonly = true;
     map.description = '远程配置只读，请先复制为本地配置。';
@@ -73,18 +73,59 @@ function profileMap(profile, title, data = {}) {
   return map;
 }
 
-// LuCI's JSONMap stores flat sections. Row indices address this view only,
-// while edits and references always use the native record's stable id.
-function grid(map, key, title, items, columns, buttons, toolbar) {
+function sortable(section, items, reorder) {
+  const map = section.map;
+  section.sortable = true;
+  // Priority is explicit. Header clicks must not persist a whole column sort.
+  section.handleSort = () => {};
+  // LuCI shares its drag state across tables. Only accept drops from this list.
+  const native = form.TableSection.prototype;
+  const format = 'application/x-hako-' + section.sectiontype;
+  section.handleDragStart = (ev, row) => {
+    native.handleDragStart.call(section, ev, row);
+    ev.dataTransfer.setData(format, '1');
+  };
+  section.handleDragOver = ev => {
+    if (ev.dataTransfer.types.includes(format)) return native.handleDragOver.call(section, ev);
+    ev.dataTransfer.dropEffect = 'none';
+  };
+  section.handleDrop = ev => {
+    if (ev.dataTransfer.types.includes(format)) return native.handleDrop.call(section, ev);
+    ev.preventDefault();
+  };
+
+  // LuCI moves the DOM row first, then calls the same data hook for mouse and touch.
+  map.data.move = async (_, source, target, after) => {
+    const ids = section.cfgsections();
+    const from = ids.indexOf(source), to = ids.indexOf(target);
+    if (from < 0 || to < 0 || from === to) return;
+    const position = to + Number(after) - Number(from < to);
+    if (position === from) return;
+    const next = items.slice();
+    const [row] = next.splice(from, 1);
+    next.splice(position, 0, row);
+    map.root.inert = true;
+    try {
+      await reorder(next);
+      items.splice(0, items.length, ...next);
+    } catch (error) { notify(error); }
+    // Rebuild from the last confirmed order, including on a rejected save.
+    try { await map.render(); }
+    finally { map.root.inert = false; }
+  };
+}
+
+// Row indices address this view only. Edits use the native record's stable id.
+function grid(map, key, title, items, columns, buttons, toolbar, reorder) {
   const section = map.section(form.GridSection, key, title);
   section.anonymous = true;
-  const ids = items.map((_, i) => key + '_' + i);
-  section.cfgsections = () => ids;
+  section.cfgsections = () => items.map((_, i) => key + '_' + i);
   const index = id => Number(id.slice(key.length + 1));
+  if (reorder && !map.readonly) sortable(section, items, reorder);
   for (const [i, [name, render]] of columns.entries()) {
     const option = section.option(form.DummyValue, 'cell_' + i, name);
     option.textvalue = id => {
-      const value = render(items[index(id)]);
+      const value = render(items[index(id)], index(id));
       return value instanceof Node ? value : E('span', {}, [value ?? '—']);
     };
   }
@@ -92,7 +133,11 @@ function grid(map, key, title, items, columns, buttons, toolbar) {
     const i = index(id);
     const actions = buttons(items[i], i).filter(Boolean);
     if (map.readonly) for (const node of actions) if (!node.runtime) node.disabled = true;
-    return E('td', { class: 'td cbi-section-table-cell nowrap cbi-section-actions' }, E('div', {}, actions));
+    const cell = section.sortable
+      ? form.TableSection.prototype.renderRowActions.call(section, id)
+      : E('td', { class: 'td cbi-section-table-cell nowrap cbi-section-actions' }, E('div'));
+    cell.firstElementChild.append(...actions);
+    return cell;
   };
   if (toolbar) section.renderSectionAdd = () => {
     const node = toolbar();

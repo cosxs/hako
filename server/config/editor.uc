@@ -129,25 +129,15 @@ function item_view(item) {
   return { kind: item.kind, id: item.id, value, extra };
 }
 
-/**
- * @param {string} kind
- * @param {array} current
- */
-function template_rules(kind, current) {
+/** @param {array} current */
+function default_dns_rules(current) {
   const doc = load_document(TEMPLATES + '/default.json');
-  const rules = filter(template_items(doc, false), (item) => item.kind == kind);
-  if (kind == 'dns_rule') {
-    const pools = filter(current, (s) => is_fakeip_server(s) && s.extra.enabled != '0' && s.value.tag);
-    if (length(pools) != 1) die('恢复默认 DNS 规则需要一个已启用且有标签的 FakeIP 服务器');
-    const target = filter(rules, (r) => r.extra.builtin == 'fakeip');
-    if (length(target) != 1) die('默认模板的 FakeIP 规则缺失');
-    target[0].value.server = pools[0].value.tag;
-  }
-  if (kind == 'route_rule') {
-    const markers = map(filter(rules, (item) => !!item.extra.builtin), (item) => item.extra.builtin);
-    if (join(',', markers) != 'sniff,hijack_dns,mode_direct,mode_global')
-      die('默认模板的内置路由规则缺失或顺序错误');
-  }
+  const rules = filter(template_items(doc, false), (item) => item.kind == 'dns_rule');
+  const pools = filter(current, (s) => is_fakeip_server(s) && s.extra.enabled != '0' && s.value.tag);
+  if (length(pools) != 1) die('恢复默认 DNS 规则需要一个已启用且有标签的 FakeIP 服务器');
+  const target = filter(rules, (r) => r.extra.builtin == 'fakeip');
+  if (length(target) != 1) die('默认模板的 FakeIP 规则缺失');
+  target[0].value.server = pools[0].value.tag;
   return rules;
 }
 
@@ -476,9 +466,8 @@ function change_profile(uci, name, doc, site, ops) {
       profileChanged = true;
     } else die('无效的配置类别');
 
-    if (op.action == 'restore' && kind in RULES) {
-      const defaults = template_rules(kind, items);
-      if (!length(defaults)) die('默认模板中没有规则');
+    if (op.action == 'restore' && kind == 'dns_rule') {
+      const defaults = default_dns_rules(items);
       items = [ ...filter(items, (v) => v.kind != kind), ...defaults ];
       continue;
     }
@@ -580,4 +569,4 @@ function change_profile(uci, name, doc, site, ops) {
   return { profileChanged, deviceChanged, previous, source, local, row };
 }
 
-export { check_dns_servers, item_view, template_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { check_dns_servers, item_view, default_dns_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };

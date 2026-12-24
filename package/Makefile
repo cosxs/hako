@@ -46,7 +46,7 @@ PKG_MAINTAINER:=cosxs
 LUCI_TITLE:=Hako - A minimal sing-box client for OpenWrt
 LUCI_MAINTAINER:=$(PKG_MAINTAINER)
 LUCI_URL:=https://github.com/cosxs/hako
-LUCI_DEPENDS:=+luci-base +firewall4 +ip-full +kmod-tun +kmod-nft-socket \
+LUCI_DEPENDS:=+luci-base +luci-mod-status +firewall4 +ip-full +kmod-tun +kmod-nft-socket \
 	+kmod-inet-diag +kmod-nft-queue +ca-bundle +jsonfilter +uclient-fetch \
 	+ucode +ucode-mod-fs +ucode-mod-digest +ucode-mod-uclient +ucode-mod-uci \
 	+ucode-mod-socket +ucode-mod-ubus +ucode-mod-uloop

@@ -117,7 +117,7 @@ async function documentDialog(item, kind, incoming) {
 return view.extend({
   load() { return api.call('profile_list'); },
   async render(data) {
-    const map = new form.JSONMap({}, 'Hako · 配置文件');
+    const map = new form.JSONMap({});
     const file = E('input', { type: 'file', hidden: true, accept: '.json,application/json,text/plain' });
     file.addEventListener('change', () => {
       const selected = file.files[0];

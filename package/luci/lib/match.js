@@ -5,7 +5,6 @@
 'require hako.form as fields';
 'require hako.network as net';
 'require hako.api as api';
-'require hako.config as config';
 'require hako.ui as controls';
 
 const { list, choices } = fields;
@@ -231,21 +230,4 @@ function summary(rule, route = false) {
   }).join(' · ') || '全部匹配';
 }
 
-// Route ordering covers only custom rules. DNS ordering includes the built-in
-// slots, so keep their positions when moving an editable rule.
-async function move(map, profile, rows, custom, row, step, validate) {
-  const i = custom.indexOf(row);
-  if (i < 0 || i + step < 0 || i + step >= custom.length) return;
-  const sorted = custom.slice();
-  sorted.splice(i, 1);
-  sorted.splice(i + step, 0, row);
-  let n = 0;
-  const next = rows.map(s => s.extra.builtin ? s : sorted[n++]);
-  validate?.(profile, next);
-  await config.save(profile, { kind: row.kind, action: 'order', ids: next.map(s => s.id) });
-  rows.splice(0, rows.length, ...next);
-  if (custom !== rows) custom.splice(0, custom.length, ...sorted);
-  await map.render();
-}
-
-return baseclass.extend({ move, references, context, tree, summary, rcode, rcodes, protocols });
+return baseclass.extend({ references, context, tree, summary, rcode, rcodes, protocols });

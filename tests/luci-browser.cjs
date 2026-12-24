@@ -86,7 +86,13 @@ async function run() {
     const login = await page.request.post(root, { form: { luci_username: 'root', luci_password: password }, maxRedirects: 0 })
     assert.ok([200, 302, 303].includes(login.status()), 'LuCI login failed')
     const fixtures = {
-      status: { enabled: true, running: true, core: { installed: true, supported: true }, clash_api: { modes: ['Rule', 'Direct', 'Global'], mode: 'Rule' } },
+      status: {
+        enabled: true, running: true, apply_state: 'applied', desired_generation: 7,
+        config: { revision: 'active' }, profile_title: '默认配置', uptime: 123, version: '0.1.0-r18',
+        core: { installed: true, supported: true, version: '1.15.0-beta.5' },
+        clash_api: { modes: ['Rule', 'Direct', 'Global'], mode: 'Rule' }
+      },
+      traffic: { up: [5120, 3072], down: [8192, 4096] },
       upstream_dns: { addresses: ['192.0.2.1'] }, outbounds: { available: false },
       router_options: { users: {}, groups: {}, services: [] }, log_read: { content: '', size: 0 },
     }
@@ -108,7 +114,8 @@ async function run() {
             replies.push(await response.json())
             continue
           }
-          const data = fixtures[method] ?? await (queue = queue.then(() => call(method, args)))
+          const fixture = fixtures[method]
+          const data = typeof fixture === 'function' ? fixture(args) : fixture ?? await (queue = queue.then(() => call(method, args)))
           if (typeof data.error === 'string') failures.push(method + ': ' + (data.message || data.error))
           if (data.saved && fixtures[method]) simulated++
           else if (data.saved) operations.push(method)
@@ -120,9 +127,17 @@ async function run() {
         await route.abort()
       }
     })
-    const go = async path => {
-      await page.goto(root + '/' + path)
-      await page.locator('#view h2').first().waitFor()
+    const activePane = page.locator('#view > div > div > [data-tab-active="true"]')
+    const switchTab = async key => {
+      await page.locator('#view .cbi-tabmenu').first().locator('li[data-tab="' + key + '"] a').click()
+      assert.equal(await activePane.getAttribute('data-tab'), key)
+    }
+    const go = async (path, key) => {
+      if (!key || page.url() !== root + '/' + path) {
+        await page.goto(root + '/' + path)
+        await page.locator('#view h3:visible').first().waitFor()
+      }
+      if (key) await switchTab(key)
     }
     const click = (name, index = 0) => page.getByRole('button', { name, exact: true }).nth(index).click()
     const modal = page.locator('#modal_overlay')
@@ -132,13 +147,24 @@ async function run() {
     const check = (sid, key) => field(sid, key).locator('input[type=checkbox]').first()
     const save = async (label = '保存') => {
       const count = operations.length + simulated
-      const navigation = page.waitForEvent('load', { timeout: 11000 })
+      const previous = await activePane.count() ? await activePane.locator('.cbi-map').first().elementHandle() : null
+      const ready = previous ? page.waitForFunction(node => !node.isConnected, previous) : page.waitForEvent('load', { timeout: 11000 })
       await click(label)
-      try { await navigation } catch {
+      try { await ready } catch {
         throw new Error(failures.join('; ') || (await page.locator('.alert-message').allTextContents()).join('; ') || 'Save did not complete')
       }
-      await page.locator('#view h2').first().waitFor()
+      await page.locator('#view h3:visible').first().waitFor()
       assert.equal(operations.length + simulated, count + 1)
+    }
+    // LuCI positions the row optimistically. Wait for the confirmed render,
+    // not just for a text change in the table.
+    const drag = async (rows, from, to) => {
+      const handle = rows.nth(from).locator('.drag-handle')
+      const previous = await handle.elementHandle()
+      const target = rows.nth(to)
+      const height = (await target.boundingBox()).height
+      await handle.dragTo(target, { targetPosition: { x: 25, y: Math.floor(height * (from < to ? .8 : .2)) } })
+      await page.waitForFunction(node => !node.isConnected, previous)
     }
     const read = async (kind, tag, scope = 'profile') => {
       await queue
@@ -147,23 +173,89 @@ async function run() {
     }
 
     await page.setViewportSize({ width: 390, height: 850 })
-    for (const path of ['activity', 'takeover', 'policy', 'endpoints', 'rules/list', 'rules/sets', 'rules/settings',
-      'core/log', 'core/dns', 'core/ntp', 'core/http', 'core/api', 'core/experimental', 'profiles', 'logs', 'settings']) {
+    const sections = {
+      core: ['log', 'dns', 'ntp', 'http', 'api', 'experimental'],
+      rules: ['list', 'sets', 'settings']
+    }
+    for (const path of ['activity', 'takeover', 'policy', 'endpoints', 'rules', 'core', 'profiles', 'logs', 'settings']) {
+      calls.length = 0
       await go(path)
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path)
+      assert.equal(await page.locator('#view h2').count(), 0, path)
+      const start = await page.evaluate(() => performance.timeOrigin)
+      for (const key of sections[path] || [null]) {
+        if (key) await switchTab(key)
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), path + '/' + key)
+      }
+      if (sections[path]) {
+        assert.equal(await page.evaluate(() => performance.timeOrigin), start)
+        assert.equal(calls.filter(m => m === 'luci.hako.config_read').length, 1)
+        assert.equal(await page.locator('#tabmenu .tabs').count(), 1)
+      }
     }
     await page.setViewportSize({ width: 1280, height: 880 })
-    await go('core/log')
+    // The live manager must never receive the browser's control or mode writes.
+    const commands = []
+    fixtures.service_control = ({ action, desired_generation }) => {
+      commands.push([action, desired_generation])
+      fixtures.status.running = fixtures.status.enabled = action !== 'stop'
+      fixtures.status.apply_state = action === 'reload' ? 'failed' : action === 'stop' ? 'stopped' : 'applied'
+      return { saved: true }
+    }
+    fixtures.apply_retry = ({ desired_generation }) => {
+      commands.push(['retry', desired_generation])
+      fixtures.status.apply_state = 'applied'
+      return { apply_state: 'pending' }
+    }
+    fixtures.mode_set = ({ mode, revision }) => {
+      commands.push([mode, revision])
+      fixtures.status.clash_api.mode = mode
+      return { saved: true }
+    }
+    calls.length = 0
+    await go('activity')
+    const activity = page.locator('#view')
+    const trafficTable = activity.locator('table').last()
+    await trafficTable.getByText('8.00 KiB/s', { exact: true }).waitFor()
+    assert.match(await trafficTable.innerText(), /下载\s+4\.00 KiB\/s\s+平均\s+6\.00 KiB\/s\s+峰值\s+8\.00 KiB\/s/)
+    assert.match(await trafficTable.innerText(), /上传\s+3\.00 KiB\/s\s+平均\s+4\.00 KiB\/s\s+峰值\s+5\.00 KiB\/s/)
+    for (const line of ['rx', 'tx'])
+      assert.match(await activity.locator('svg #' + line).getAttribute('points'), /^\d+[.\d]*,\d+/)
+    const mode = page.getByLabel('出站模式')
+    assert.equal((await mode.boundingBox()).width, 210)
+    await mode.selectOption('Global')
+    await page.waitForFunction(() => !document.querySelector('[aria-label="出站模式"]').disabled)
+    await click('重载')
+    await click('重试')
+    await activity.getByText('重试', { exact: true }).waitFor({ state: 'hidden' })
+    await click('停止')
+    await activity.getByText('已停止', { exact: true }).waitFor()
+    assert.ok(await mode.isDisabled())
+    assert.equal(await activity.locator('svg #rx').getAttribute('points'), '')
+    assert.equal(await trafficTable.getByText('—', { exact: true }).count(), 6)
+    const stopped = calls.length
+    await page.waitForTimeout(1200)
+    assert.ok(!calls.slice(stopped).includes('luci.hako.traffic'))
+    fixtures.traffic = { up: [0], down: [0] }
+    await click('启用并启动')
+    await activity.getByText('运行中', { exact: true }).waitFor()
+    await trafficTable.getByText('0 B/s', { exact: true }).first().waitFor()
+    assert.deepEqual(commands, [['Global', 'active'], ['reload', 7], ['retry', 7], ['stop', 7], ['start', 7]])
+    assert.ok(!calls.includes('luci.hako.overview'))
+    fixtures.status.clash_api.mode = 'Rule'
+    await go('core', 'ntp')
+    await input('ntp', 'interval').fill('45')
+    await switchTab('log')
     await check('log', 'disabled').check()
     await input('log', 'level').selectOption('info')
     await save()
     assert.equal((await read('log')).value.level, 'info')
-    await go('core/ntp')
-    await input('ntp', 'interval').fill('45')
+    assert.equal((await read('ntp')).value.interval, '30m')
+    await switchTab('ntp')
+    assert.equal(await input('ntp', 'interval').inputValue(), '45')
     await save()
     assert.equal((await read('ntp')).value.interval, '45m')
 
-    await go('core/dns')
+    await go('core', 'dns')
     await click('添加')
     await input('server', 'type').selectOption('https')
     await input('server', 'server').fill('192.0.2.53')
@@ -199,18 +291,20 @@ async function run() {
     const dnsOrder = async () => (await call('config_read', { scope: 'profile' })).items
       .filter(s => s.kind === 'dns_rule').map(s => s.id)
     const initialOrder = await dnsOrder()
-    const firstRule = page.locator('#view table').nth(2).locator('tbody tr').first()
-    await click('下移')
+    const dnsRows = activePane.locator('table').nth(2).locator('tbody tr')
+    const firstRule = dnsRows.first()
+    assert.equal(await activePane.locator('table').nth(3).locator('.drag-handle').count(), 0)
+    await drag(dnsRows, 0, 1)
     await firstRule.getByText('全部匹配').waitFor()
     assert.deepEqual(await dnsOrder(), [initialOrder[1], initialOrder[0], ...initialOrder.slice(2)])
-    await click('上移')
+    await drag(dnsRows, 1, 0)
     await firstRule.getByText(/条子规则/).waitFor()
     assert.deepEqual(await dnsOrder(), initialOrder)
     await click('DNS 设置')
     await click('取消')
 
-    await go('core/http')
-    assert.equal(await page.locator('#view .cbi-button-remove').count(), 0)
+    await go('core', 'http')
+    assert.equal(await activePane.locator('.cbi-button-remove').count(), 0)
     await click('添加')
     await input('client', 'tag').fill('http-test')
     await input('client', 'version').selectOption('3')
@@ -218,14 +312,14 @@ async function run() {
     await save()
     assert.equal((await read('http_client', 'http-test')).value.initial_packet_size, 1300)
 
-    await go('core/api')
+    await go('core', 'api')
     await input('api', 'listen').fill('127.0.0.1')
     await input('api', 'listen_port').fill('19091')
     await page.getByText('面板', {exact: true}).first().click()
     await input('api', 'dashboard__update_interval').fill('24')
     await save()
     assert.equal((await read('service')).value.dashboard.update_interval, '24h')
-    await page.locator('#view a').filter({ hasText: /^基础$/ }).first().click()
+    await activePane.locator('a').filter({ hasText: /^基础$/ }).first().click()
     await input('api', 'listen').fill('')
     await input('api', 'listen_port').fill('')
     await click('保存')
@@ -233,7 +327,7 @@ async function run() {
     await click('取消')
     assert.equal((await read('service')).value.listen_port, 19091)
 
-    await go('core/experimental')
+    await go('core', 'experimental')
     await input('clash_api', 'external_controller').fill('127.0.0.1:19090')
     await check('cache_file', 'enabled').uncheck()
     await input('cache_file', 'cache_id').fill('temporary')
@@ -244,7 +338,8 @@ async function run() {
     calls.length = 0
     await go('takeover')
     assert.equal(calls.filter(m => m === 'luci.hako.config_read').length, 1)
-    await click('添加 Mixed')
+    await click('添加')
+    assert.equal(await input('listener', 'type').inputValue(), 'mixed')
     await click('添加用户')
     await input('listener_users_0', 'username').fill('alice')
     await input('listener_users_0', 'password').fill('example')
@@ -253,9 +348,24 @@ async function run() {
     assert.equal(listener.extra.enabled, false)
     assert.equal(listener.value.users[0].username, 'alice')
 
+    await click('添加')
+    await input('listener', 'type').selectOption('tproxy')
+    await modal.getByText('UDP NAT', { exact: true }).waitFor()
+    assert.equal(await input('listener', 'tag').inputValue(), 'tproxy-in')
+    await save()
+    const tp = await read('inbound', 'tproxy-in', 'inbound')
+    assert.equal(tp.value.type, 'tproxy')
+    assert.equal(tp.extra.enabled, false)
+    await drag(page.locator('#cbi-json-custom tbody tr'), 1, 0)
+    const deviceRows = (await call('config_read', { scope: 'inbound' })).items
+    assert.deepEqual(deviceRows.map(s => s.value.tag), ['tun-in', 'tproxy-in', 'mixed-in'])
+
     await go('endpoints')
-    await click('添加 Tailscale')
-    await input('tailscale', 'tag').fill('ts-private')
+    await click('添加')
+    assert.equal(await input('wireguard', 'type').inputValue(), 'wireguard')
+    await input('wireguard', 'tag').fill('ts-private')
+    await input('wireguard', 'type').selectOption('tailscale')
+    assert.equal(await input('tailscale', 'tag').inputValue(), 'ts-private')
     await tab('网络')
     await input('tailscale', 'relay_server_port').fill('0')
     await tab('服务')
@@ -280,9 +390,13 @@ async function run() {
     await click('添加策略组')
     await input('group', 'tag').fill('manual')
     await tab('成员')
-    await modal.locator('select[aria-label="添加 outbounds"]').selectOption('proxy1')
+    const member = modal.getByLabel('添加 outbounds', { exact: true })
+    await member.selectOption('DIRECT')
+    await member.selectOption('proxy1')
+    await drag(modal.locator('#cbi-group-outbounds tbody tr'), 1, 0)
     await save()
-    assert.deepEqual((await read('outbound', 'manual')).value.outbounds, ['proxy1'])
+    assert.deepEqual((await read('outbound', 'manual')).value.outbounds, ['proxy1', 'DIRECT'])
+    assert.equal(await page.getByRole('button', { name: '全部更新' }).count(), 0)
 
     // A rename must not materialize UI defaults or coerce a valid zero.
     const source = await call('config_read', { scope: 'profile' })
@@ -298,17 +412,15 @@ async function run() {
     await save()
     assert.deepEqual((await read('outbound', 'renamed')).value, { ...group, tag: 'renamed' })
 
-    await go('rules/sets')
-    await click('复制')
+    await go('rules', 'settings')
+    await input('route', 'default_domain_resolver__timeout').fill('invalid')
+    await switchTab('sets')
+    assert.equal(await activePane.getByRole('button', { name: '复制' }).count(), 0)
+    await click('添加规则集')
     const httpClient = input('set', 'http_client')
     assert.equal(await httpClient.inputValue(), '')
     assert.equal(await httpClient.locator('option:checked').textContent(), '继承（HTTP Client）')
     assert.equal(await httpClient.locator('option[value="HTTP Client"]').textContent(), 'HTTP Client')
-    const copy = await input('set', 'tag').inputValue()
-    assert.equal(copy, 'geoip-cn 副本')
-    await save()
-    assert.equal((await read('rule_set', copy)).value.tag, copy)
-    await click('添加规则集')
     await input('set', 'type').selectOption('inline')
     await input('set', 'tag').fill('inline-example')
     await click('添加普通规则')
@@ -320,22 +432,34 @@ async function run() {
     await query.press('Enter')
     await save()
     assert.deepEqual((await read('rule_set', 'inline-example')).value.rules[0].query_type, ['AAAA'])
-    await go('rules/settings')
+    await go('rules', 'settings')
+    assert.equal(await input('route', 'default_domain_resolver__timeout').inputValue(), 'invalid')
+    await click('重置')
+    await page.waitForFunction(() => document.getElementById('widget.cbid.json.route.default_domain_resolver__timeout')?.value === '')
     for (const key of ['final', 'default_http_client']) {
       const choices = await input('route', key).locator('option').evaluateAll(list => list.map(o => o.value))
       assert.ok(choices.length && !choices.includes(''))
       assert.equal(choices.length, new Set(choices).size)
     }
+    const alignment = await activePane.locator('[data-tab="basic"] .cbi-value:not(.hidden)').evaluateAll(rows =>
+      rows.map(row => [row.querySelector('label').getBoundingClientRect().right,
+        row.querySelector('.cbi-value-field').getBoundingClientRect().left]))
+    assert.ok(alignment.length > 3 && alignment.every(([r, l]) => r === alignment[0][0] && l === alignment[0][1]))
     await input('route', 'default_domain_resolver__timeout').fill('4s')
     await save()
     assert.equal((await read('route')).value.default_domain_resolver.timeout, '4s')
 
-    await go('rules/list')
+    await go('rules', 'list')
+    assert.equal((await call('config_defaults', { kind: 'route_rule' })).error, 'invalid_scope')
+    assert.ok((await call('config_defaults', { kind: 'dns_rule' })).items.length > 0)
     // Sort twice from the same document. Both saves must use the latest revision.
-    const first = page.locator('#view table').first().locator('tbody tr').first()
+    assert.equal(await activePane.getByRole('button', { name: '恢复默认规则' }).count(), 0)
+    assert.equal(await activePane.locator('table').last().locator('.drag-handle').count(), 0)
+    const customRows = activePane.locator('table').first().locator('tbody tr')
+    const first = customRows.first()
     const before = await page.evaluate(() => performance.timeOrigin)
     for (const expected of ['geoip-cn', 'geosite-cn']) {
-      await first.locator('select').selectOption({ label: '下移' })
+      await drag(customRows, 0, 1)
       await first.getByText(expected, { exact: false }).waitFor()
       const rows = (await call('config_read', { scope: 'profile' })).items
       assert.deepEqual(rows.find(r => r.kind === 'route_rule' && !r.extra.builtin).value.rule_set, [expected])
@@ -367,12 +491,13 @@ async function run() {
     assert.ok((await call('verify')).valid, 'sing-box rejected the generated configuration')
     // A remote document is read-only. Shared device fields remain writable.
     fixtures.config_read = { ...await call('config_read', { scope: 'profile' }), readonly: true }
-    await go('core/ntp')
+    await go('core', 'ntp')
     assert.ok(await input('ntp', 'server').isDisabled())
     assert.ok(await page.getByRole('button', { name: '保存', exact: true }).isDisabled())
-    await go('core/dns')
+    await go('core', 'dns')
     assert.ok(await page.getByRole('button', { name: '编辑', exact: true }).first().isDisabled())
-    await go('core/log')
+    assert.equal(await activePane.locator('.drag-handle').count(), 0)
+    await go('core', 'log')
     assert.ok(await input('log', 'level').isEnabled())
     delete fixtures.config_read
 
@@ -395,6 +520,8 @@ async function run() {
     await input('logs', 'retention_days').fill('8')
     await save()
     await go('settings')
+    assert.equal(await page.getByLabel('出站模式').count(), 0)
+    assert.equal(await page.getByRole('button', { name: /^(重载|停止|启用并启动|启动)$/ }).count(), 0)
     await input('latency', 'timeout').fill('9')
     await save()
     const { settings } = await call('config_read', { scope: 'settings' })
@@ -447,14 +574,14 @@ async function run() {
       { kind: 'route', id: 'route', action: 'set', unset: ['final', 'default_http_client'] }
     ] })
     assert.ok(result.saved, result.message)
-    await go('rules/settings')
+    await go('rules', 'settings')
     assert.equal(await input('route', 'final').inputValue(), 'DIRECT')
     assert.equal(await input('route', 'default_http_client').inputValue(), 'HTTP Client')
 
     const editRow = name => page.locator('tr').filter({ has: page.getByText(name, { exact: true }) })
       .getByRole('button', { name: '编辑', exact: true }).first().click()
-    for (const [path, name] of [['core/dns', 'utls-dns'], ['core/http', '1'], ['policy', '2']]) {
-      await go(path)
+    for (const [path, key, name] of [['core', 'dns', 'utls-dns'], ['core', 'http', '1'], ['policy', null, '2']]) {
+      await go(path, key)
       await editRow(name)
       const start = calls.length
       await click('保存')
@@ -490,8 +617,8 @@ async function run() {
     assert.ok(!('bind_interface' in edited) && !('domain_resolver' in edited))
     assert.deepEqual(edited.udp_over_tcp, { enabled: true })
 
-    for (const path of ['rules/list', 'core/dns']) {
-      await go(path)
+    for (const [path, key] of [['rules', 'list'], ['core', 'dns']]) {
+      await go(path, key)
       await click('添加普通规则')
       await tab('匹配条件')
       await modal.locator('.cbi-dropdown:visible').first().click()
@@ -522,7 +649,7 @@ async function run() {
     assert.deepEqual(failures, ['config_save: revision_conflict'])
     assert.equal((await read('inbound', 'mixed-in', 'inbound')).extra.enabled, false)
     assert.ok((await call('verify')).valid, 'sing-box rejected the regression fixtures')
-    console.log('LuCI private bus: 16 views, ' + operations.length + ' saved transactions and config_preview passed')
+    console.log('LuCI private bus: 9 views, 9 internal tabs, ' + operations.length + ' saved transactions and config_preview passed')
   } finally {
     if (browser) await browser.close()
     child.stdin.end()

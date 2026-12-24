@@ -42,10 +42,11 @@ function peer(id, old) {
   return formData;
 }
 
-async function open(profile, item) {
-  const old = item?.value || { type: 'wireguard', mtu: 1408 };
+async function open(profile, item, draft) {
+  const old = item?.value || { type: 'wireguard', tag: draft.tag, mtu: 1408 };
   const binding = fields.editor('wireguard', old, { basic: '基础', peers: '对等方', udp: 'UDP NAT', dial: '拨号字段' });
   const { add, number, get, section } = binding;
+  if (!item) fields.typeOption(binding, draft.names, draft.change);
   outbound.name(binding, profile, item, true);
   add('basic', 'system', form.Flag);
   add('basic', 'name');
@@ -80,7 +81,7 @@ async function open(profile, item) {
     { describe: p => p.tag || p.address || '对等方' });
   net.udpNat(binding);
   const dial = client.dialFields(binding, profile, item);
-  return binding.open((item ? '编辑' : '添加') + ' WireGuard 端点', async () => {
+  return binding.open(item ? '编辑 WireGuard 端点' : '添加端点', async () => {
     const next = binding.read(old);
     if (next.system) net.interfaceName(next.name);
     net.prefixes(next.address, true);

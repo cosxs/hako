@@ -217,6 +217,20 @@ function nameOption(binding, tab, items, original) {
   return tag;
 }
 
+// New records may switch protocols. Existing records keep their original type.
+function typeOption(binding, types, change) {
+  const initial = binding.source.type;
+  const option = binding.add('basic', 'type', form.ListValue, { choices: types, empty: false });
+  option.onchange = async (_, sid, type) => {
+    if (type === initial) return;
+    try { await change(type, binding.get('tag').trim()); }
+    catch (error) {
+      option.getUIElement(sid)?.setValue(initial);
+      controls.notify(error);
+    }
+  };
+}
+
 return baseclass.extend({
-  bind, parse, submit, list, choices, duration, time, amount, uint, mark, size, same, editor, collection, slot, nameOption
+  bind, parse, submit, list, choices, duration, time, amount, uint, mark, size, same, editor, collection, slot, nameOption, typeOption
 });

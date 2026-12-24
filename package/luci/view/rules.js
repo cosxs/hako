@@ -3,9 +3,10 @@
 'require form';
 'require hako.form as fields';
 'require hako.route as route';
+'require hako.rulesets as sets';
+'require hako.tabs as tabs';
+'require hako.client as client';
 'require hako.match as match';
-'require hako.outbound as outbound';
-'require hako.api as api';
 'require hako.config as config';
 'require hako.ui as controls';
 
@@ -30,67 +31,89 @@ async function edit(profile, rows, row, logical, copy) {
   });
 }
 
-async function restore(profile) {
-  const { items } = await api.call('config_defaults', { kind });
-  if (!items?.length) throw new Error('未能读取默认路由规则');
-  const refs = await match.context(profile, 'route');
-  const tags = route.destinations(profile);
-  for (const { value } of items) {
-    route.validate(value, refs);
-    if (value.outbound && !tags.includes(outbound.ref(value.outbound))) throw new Error('默认出站不可用：' + outbound.label(value.outbound));
-    if (value.server && !refs.servers.includes(value.server)) throw new Error('默认 DNS 服务器不可用：' + value.server);
+function list(profile) {
+  const map = controls.profileMap(profile);
+  const all = profile.items.filter(s => s.kind === kind);
+  const custom = all.filter(s => !s.extra.builtin);
+  const builtin = all.filter(s => s.extra.builtin);
+  const summary = s => (s.value.invert ? 'NOT ' : '') + match.summary(s.value, true);
+  function remove(row) {
+    show('删除路由规则', E('p', {}, ['确认删除「' + summary(row) + '」吗？']),
+      () => config.save(profile, { kind, id: row.id, action: 'delete' }), '删除');
   }
-  show('恢复默认路由规则', E('p', {}, '将替换全部自定义路由规则并恢复默认分流。路由设置、规则集和 DNS 规则保持不变。'),
-    () => config.save(profile, { kind, action: 'restore' }), '确认恢复');
+  const common = [['动作', s => s.value.action || 'route'], ['出站', s => route.target(s.value)]];
+  grid(map, 'rules', '自定义规则', custom, [
+    ['状态', s => s.extra.enabled ? '启用' : '停用'], ['匹配条件', summary], ...common
+  ], (row, index) => [
+    button('编辑', () => edit(profile, custom, row)),
+    button(row.extra.enabled ? '停用' : '启用', () =>
+      config.save(profile, { kind, id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } }), 'neutral'),
+    controls.menu('规则操作 ' + (index + 1), [
+      ['复制', () => edit(profile, custom, row, false, true)],
+      ['删除', () => remove(row)]
+    ])
+  ], () => actions(button('添加普通规则', () => edit(profile, custom), 'add'),
+    button('添加逻辑规则', () => edit(profile, custom, null, true), 'add')),
+    rows => config.save(profile, { kind, action: 'order', ids: rows.map(s => s.id) }));
+
+  const rows = builtin.map(s => {
+    const keys = Object.keys(s.value).filter(key => !['action', 'outbound', 'server'].includes(key));
+    return { '.name': s.id, key: keys.join(', ') || '全部匹配',
+      value: keys.map(key => fields.list(s.value[key]).join(', ')).join(' · ') || '—',
+      action: s.value.action || 'route', target: route.target(s.value) };
+  });
+  for (const row of rows) {
+    map.data.add('json', 'builtin', row['.name']);
+    for (const k of ['key', 'value', 'action', 'target']) map.data.set('json', row['.name'], k, row[k]);
+  }
+  const table = map.section(form.TableSection, 'builtin', '内置路由规则');
+  table.anonymous = true;
+  for (const [k, title] of Object.entries({ key: '匹配条件', value: '参数', action: '动作', target: '出站' }))
+    table.option(form.DummyValue, k, title);
+  return { map };
+}
+
+function settings(profile) {
+  const row = profile.items.find(s => s.kind === 'route');
+  const source = row?.value || {};
+  const map = controls.profileMap(profile, { route: {} });
+  const section = map.section(form.NamedSection, 'route', 'route', '路由');
+  section.tab('basic', '基础');
+  section.tab('advanced', '高级配置');
+  const b = fields.bind(map, section, source);
+  const available = route.destinations(profile);
+  const finish = client.outbound(b, profile, source, 'basic', 'final', {}, fields.choices(available), available[0]);
+  b.add('basic', 'default_http_client', form.ListValue, route.httpClientOptions(profile));
+  b.add('basic', 'default_domain_resolver', form.ListValue, { choices: route.servers(profile), member: 'server' });
+  client.resolverFields((...args) => b.add('basic', ...args), 'default_domain_resolver');
+  b.add('advanced', 'auto_detect_interface', form.Flag);
+  b.add('advanced', 'default_interface');
+  b.add('advanced', 'default_mark', form.Value, { parse: fields.mark });
+  b.add('advanced', 'find_process', form.Flag);
+  b.add('advanced', 'find_neighbor', form.Flag);
+  b.add('advanced', 'dhcp_lease_files', form.DynamicList);
+  const save = () => fields.submit(map, profile, () => {
+    const next = b.read(source);
+    finish(next);
+    if (fields.list(next.dhcp_lease_files).some(s => !s.startsWith('/'))) throw new Error('请每行填写一个完整的绝对路径');
+    return config.edit('route', row, next);
+  });
+  return { map, save };
 }
 
 return view.extend({
   load() { return config.read(); },
-  render(profile) {
-    const map = controls.profileMap(profile, 'Hako · 路由规则');
-    const all = profile.items.filter(s => s.kind === kind);
-    const custom = all.filter(s => !s.extra.builtin);
-    const builtin = all.filter(s => s.extra.builtin);
-    const summary = s => (s.value.invert ? 'NOT ' : '') + match.summary(s.value, true);
-    const move = (row, step) => match.move(map, profile, custom, custom, row, step);
-    function remove(row) {
-      show('删除路由规则', E('p', {}, ['确认删除「' + summary(row) + '」吗？']),
-        () => config.save(profile, { kind, id: row.id, action: 'delete' }), '删除');
-    }
-    const common = [['动作', s => s.value.action || 'route'], ['出站', s => route.target(s.value)]];
-    grid(map, 'rules', '自定义规则', custom, [
-      ['状态', s => s.extra.enabled ? '启用' : '停用'], ['匹配条件', summary], ...common
-    ], (row, index) => [
-      button('编辑', () => edit(profile, custom, row)),
-      button(row.extra.enabled ? '停用' : '启用', async () => {
-        await config.save(profile, { kind, id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } });
-        window.location.reload();
-      }, 'neutral'),
-      controls.menu('规则操作 ' + (index + 1), [
-        index > 0 && ['上移', () => move(row, -1)],
-        index + 1 < custom.length && ['下移', () => move(row, 1)],
-        ['复制', () => edit(profile, custom, row, false, true)],
-        ['删除', () => remove(row)]
-      ])
-    ], () => actions(button('添加普通规则', () => edit(profile, custom), 'add'),
-      button('添加逻辑规则', () => edit(profile, custom, null, true), 'add')));
-
-    const rows = builtin.map(s => {
-      const keys = Object.keys(s.value).filter(key => !['action', 'outbound', 'server'].includes(key));
-      return { '.name': s.id, key: keys.join(', ') || '全部匹配',
-        value: keys.map(key => fields.list(s.value[key]).join(', ')).join(' · ') || '—',
-        action: s.value.action || 'route', target: route.target(s.value) };
-    });
-    for (const row of rows) {
-      map.data.add('json', 'builtin', row['.name']);
-      for (const k of ['key', 'value', 'action', 'target']) map.data.set('json', row['.name'], k, row[k]);
-    }
-    const table = map.section(form.TableSection, 'builtin', '内置路由规则');
-    table.anonymous = true;
-    for (const [k, title] of Object.entries({ key: '匹配条件', value: '参数', action: '动作', target: '出站' }))
-      table.option(form.DummyValue, k, title);
-    table.renderSectionAdd = () => actions(button('恢复默认规则', () => restore(profile), 'reset', map.readonly));
-    return map.render();
+  async render(profile) {
+    const root = await tabs.render(profile, [
+      ['list', '规则', list],
+      ['sets', '规则集', sets.panel],
+      ['settings', '设置', settings]
+    ]);
+    // Leave LuCI's stacked mobile layout intact while fitting the full resolver paths.
+    root.prepend(E('style', {}, [
+      '#cbi-hako-settings [data-tab="basic"] label.cbi-value-title { flex-basis:24em; overflow-wrap:anywhere }'
+    ]));
+    return root;
   },
   handleSave: null,
   handleSaveApply: null,

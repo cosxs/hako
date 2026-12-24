@@ -16,43 +16,6 @@ function excludesRouter(device) {
 }
 
 function kernel(initial) {
-  const service = E('div');
-  let current;
-  async function control(action) {
-    const { desired_generation } = await api.call('apply_status');
-    if (action === 'retry') await api.call('apply_retry', { desired_generation });
-    else await api.write('service_control', { action, desired_generation }, false);
-    refresh(await api.call('status'));
-  }
-  function refresh(status) {
-    const { enabled, running, core, clash_api, apply_state } = status;
-    update(core);
-    const signature = JSON.stringify([enabled, running, clash_api, apply_state, core.installing, core.supported]);
-    if (signature === current) return;
-    current = signature;
-    const usable = core.installed && core.supported !== false && !core.installing;
-    const labels = { direct: '直接连接', rule: '规则判定', global: '全局代理' };
-    const items = [E('strong', {}, [running ? '运行中' : enabled ? '已停止' : '未启用'])];
-    if (clash_api?.modes?.length) {
-      const mode = E('select', { class: 'cbi-input-select', 'aria-label': '出站模式' },
-        clash_api.modes.map(name => E('option', { value: name }, [labels[name.toLowerCase()] || name])));
-      mode.value = clash_api.modes.find(s => s.toLowerCase() === clash_api.mode.toLowerCase());
-      mode.addEventListener('change', ui.createHandlerFn(null, async () => {
-        try {
-          const { revision } = await api.call('profile_list');
-          await api.write('mode_set', { revision, mode: mode.value }, false);
-        } catch (error) {
-          mode.value = clash_api.mode;
-          controls.notify(error);
-        }
-      }));
-      items.push('　出站模式 ', mode);
-    }
-    if (running) items.push(' ', controls.button('重载', () => control('reload')), ' ', controls.button('停止', () => control('stop'), 'negative'));
-    else items.push(' ', controls.button(enabled ? '启动' : '启用并启动', () => control('start'), 'apply', !usable));
-    if (apply_state === 'failed') items.push('　应用失败 ', controls.button('重试', () => control('retry')));
-    service.replaceChildren(...items);
-  }
   const version = E('span'), arch = E('span'), state = E('span');
   let installing = false;
   const install = controls.button('重试安装', async () => {
@@ -73,12 +36,12 @@ function kernel(initial) {
     install.textContent = ready && !core.install_error ? '重新安装' : '重试安装';
     install.disabled = installing;
   }
-  refresh(initial);
+  update(initial);
   poll.add(async () => {
     const status = await L.resolveDefault(api.call('status'), {});
-    if (status.core) refresh(status);
+    if (status.core) update(status.core);
   }, 5);
-  const rows = [['服务', service], ['版本', version], ['架构', arch], ['状态', E('span', {}, [state, ' ', install])]];
+  const rows = [['版本', version], ['架构', arch], ['状态', E('span', {}, [state, ' ', install])]];
   return E('div', { class: 'cbi-section' }, [E('h3', {}, 'sing-box'),
     E('table', { class: 'table' }, rows.map(([name, value]) =>
       E('tr', { class: 'tr' }, [E('td', { class: 'td left' }, [name]), E('td', { class: 'td left' }, [value])])
@@ -101,8 +64,8 @@ return view.extend({
       bypass_group: fields.list(router?.bypass_group),
       bypass_service: fields.list(router?.bypass_service)
     };
-    const map = new form.JSONMap({ router: {}, latency: {} }, 'Hako · 插件设置');
-    controls.header(map, kernel(status));
+    const map = new form.JSONMap({ router: {}, latency: {} });
+    controls.header(map, kernel(status.core));
     const local = map.section(form.NamedSection, 'router', 'router', '路由器自身',
       blocked ? '当前 TUN 未接管本机流量。恢复接管后将沿用原设置。' : null);
     const r = fields.bind(map, local, original);

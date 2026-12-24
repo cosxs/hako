@@ -130,10 +130,9 @@ function sections(map, profile) {
     validate(profile, next);
     return config.save(profile, op);
   }
-  async function toggle(row) {
+  function toggle(row) {
     const extra = { enabled: !row.extra.enabled };
-    await commit(rows.map(s => s === row ? { ...s, extra } : s), { action: 'set', kind, id: row.id, extra });
-    window.location.reload();
+    return commit(rows.map(s => s === row ? { ...s, extra } : s), { action: 'set', kind, id: row.id, extra });
   }
   function remove(row) {
     show('删除 DNS 规则', E('p', {}, ['确定删除「' + summary(row.value) + '」吗？']),
@@ -146,16 +145,20 @@ function sections(map, profile) {
     show('恢复默认 DNS 规则', E('p', {}, '将删除当前所有自定义 DNS 规则，并恢复默认内置规则。'),
       () => config.save(profile, { kind, action: 'restore' }), '确认恢复');
   }
-  const move = (row, step) => match.move(map, profile, rows, custom, row, step, validate);
+  async function reorder(sorted) {
+    // Only fill the custom slots, keeping every built-in rule at its original position.
+    let index = 0;
+    const next = rows.map(row => row.extra.builtin ? row : sorted[index++]);
+    await commit(next, { kind, action: 'order', ids: next.map(row => row.id) });
+    rows.splice(0, rows.length, ...next);
+  }
   const modify = row => button(_('Edit'), () => edit(profile, rows, row));
-  controls.grid(map, 'rules', 'DNS 规则', custom, columns, (row, index) => [
+  controls.grid(map, 'rules', 'DNS 规则', custom, columns, row => [
     button(row.extra.enabled ? '停用' : '启用', () => toggle(row), 'neutral'),
-    modify(row), button(_('Delete'), () => remove(row), 'remove'),
-    index > 0 && button('上移', () => move(row, -1), 'neutral'),
-    index < custom.length - 1 && button('下移', () => move(row, 1), 'neutral')
+    modify(row), button(_('Delete'), () => remove(row), 'remove')
   ], () => controls.actions(
     button('添加普通规则', () => edit(profile, rows, null, false), 'add'),
-    button('添加逻辑规则', () => edit(profile, rows, null, true), 'add')));
+    button('添加逻辑规则', () => edit(profile, rows, null, true), 'add')), reorder);
   controls.grid(map, 'defaults', '内置 DNS 规则', rows.filter(s => s.extra.builtin), columns,
     row => [modify(row)], () => controls.actions(button('恢复默认规则', restore, 'reset')));
 }

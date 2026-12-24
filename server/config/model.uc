@@ -2,7 +2,7 @@
 import { update_references } from './references.uc';
 
 import { read_items, array, GROUPS, assemble, save_extras, tailscale_base } from './native.uc';
-import { item_view, settings, template_rules } from './editor.uc';
+import { item_view, settings, default_dns_rules } from './editor.uc';
 import { render } from './render.uc';
 import { profile_key, cache_key, require_ok } from '../store/transaction.uc';
 
@@ -219,9 +219,9 @@ export function snapshot(db, data, name, current) {
  * @param {string} kind
  */
 export function defaults(db, data, name, kind) {
-  require_ok(kind in ['dns_rule', 'route_rule'], 'invalid_scope');
-  const current = kind == 'dns_rule' ? read_items(db, name, document(data[profile_key(name)])) : [];
-  return map(template_rules(kind, current), item_view);
+  require_ok(kind == 'dns_rule', 'invalid_scope');
+  const current = read_items(db, name, document(data[profile_key(name)]));
+  return map(default_dns_rules(current), item_view);
 };
 
 // A shared inbound rename affects every document and the API listener.

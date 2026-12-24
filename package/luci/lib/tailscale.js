@@ -25,15 +25,16 @@ function derpServer(id, value) {
   return b;
 }
 
-async function open(profile, item) {
+async function open(profile, item, draft) {
   const id = item?.id || 'endpoint_' + Date.now();
-  const old = item?.value || { type: 'tailscale', state_directory: profile.tailscale_base + id };
+  const old = item?.value || { type: 'tailscale', tag: draft.tag, state_directory: profile.tailscale_base + id };
   const ssh = typeof old.ssh_server === 'object' ? old.ssh_server : { enabled: !!old.ssh_server };
   const source = { ...old, ssh_server: ssh };
   const b = fields.editor('tailscale', source, {
     basic: '基础', routes: '路由', network: '网络', derp: 'DERP', services: '服务', dial: '拨号字段'
   });
   const { add, number } = b;
+  if (!item) fields.typeOption(b, draft.names, draft.change);
   outbound.name(b, profile, item, true);
   add('basic', 'hostname');
   add('basic', 'state_directory');
@@ -75,7 +76,7 @@ async function open(profile, item) {
       return child;
     }, { single: true, describe: () => '拨号字段' });
   }
-  return b.open((item ? '编辑' : '添加') + ' Tailscale 端点', async () => {
+  return b.open(item ? '编辑 Tailscale 端点' : '添加端点', async () => {
     const next = b.read(source);
     update(next);
     if (fields.same(ssh, next.ssh_server)) {

@@ -10,9 +10,12 @@
 return view.extend({
   load() { return config.read(); },
   render(profile) {
-    const map = controls.profileMap(profile, 'Hako · 端点配置');
+    const map = controls.profileMap(profile);
     const endpoints = profile.items.filter(s => s.kind === 'endpoint');
     const names = { wireguard: 'WireGuard', tailscale: 'Tailscale' };
+    function add(type = 'wireguard', tag = '') {
+      return (type === 'wireguard' ? wg : ts).open(profile, null, { names, tag, change: add });
+    }
     const { button } = controls;
     controls.grid(map, 'endpoints', '端点', endpoints, [
       ['名称', s => s.value.tag], ['类型', s => names[s.value.type] || s.value.type],
@@ -24,8 +27,7 @@ return view.extend({
       button(s.extra.enabled ? '停用' : '启用', () => outbound.toggle(profile, s), 'neutral'),
       button('删除', () => outbound.remove(profile, s, '端点'), 'remove')
     ], () => controls.actions(
-      button('添加 WireGuard', () => wg.open(profile), 'add'),
-      button('添加 Tailscale', () => ts.open(profile), 'add')
+      button(_('Add'), () => add(), 'add')
     ));
     return map.render();
   },

@@ -34,17 +34,19 @@ function canRebase(before, after, params) {
 
 async function commit(source, params, reload = true) {
   const send = revision => api.write('config_save', { ...params, revision }, reload);
+  let previous = source.revision;
   let result;
   try {
-    result = await send(source.revision);
+    result = await send(previous);
   } catch (error) {
     if (error.code !== 'revision_conflict' || !error.revision || !retryable(params)) throw error;
     const fresh = await read(params.scope);
     if (!canRebase(source, fresh, params)) throw error;
-    result = await send(fresh.revision);
+    previous = fresh.revision;
+    result = await send(previous);
   }
   if (!result.revision) throw new Error('无法确认配置版本，请刷新页面。');
-  return result;
+  return { previous, revision: result.revision };
 }
 
 async function save(source, edits) {
@@ -55,7 +57,11 @@ async function save(source, edits) {
   const scope = ops[0].kind === 'inbound' ? 'inbound' : 'profile';
   // Only an order-only transaction can keep using the same rows and tags.
   const reorder = ops.length === 1 && ops[0].action === 'order';
-  const result = await commit(source, { scope, profile: source.name || '', ops }, !reorder);
+  const result = await commit(source, { scope, profile: source.name || '', ops }, !reorder && !source.onSaved);
+  if (source.onSaved) {
+    await source.onSaved(result, reorder);
+    return false; // The page refreshed in place, no full reload needed.
+  }
   if (reorder) source.revision = result.revision;
   return true;
 }
