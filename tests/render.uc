@@ -14,10 +14,6 @@ for (let file in fs.lsdir(folder) ?? [])
   sources[substr(file, 0, -5)] = load_document(folder + '/' + file);
 const templates = ARGV[1];
 const doc = load_document(templates ? templates + '/default.json' : root + '/profile.json');
-const device = load_document((templates || root) + '/sing-box.json');
-if (templates) {
-  seed(db, profile, doc);
-  seed(db, '@device', device);
-}
-const result = render(db, profile, doc, device, { sources });
+if (templates) seed(db, profile, doc);
+const result = render(db, profile, doc, { sources });
 printf("%.J\n", result.config);

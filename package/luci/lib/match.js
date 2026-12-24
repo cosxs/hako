@@ -98,9 +98,10 @@ async function context(profile, kind) {
   refs.clients = devices.clients;
   refs.endpoints = profile.items.filter(s => s.kind === 'endpoint' && s.extra.enabled).map(s => s.value.tag)
     .concat((profile.subscription_endpoints || []).map(e => e.tag));
-  refs.inbound = profile.inbounds.filter(s => s.extra.enabled && s.value.tag).map(s => s.value.tag);
+  const inbounds = profile.items.filter(s => s.kind === 'inbound');
+  refs.inbound = inbounds.filter(s => s.extra.enabled && s.value.tag).map(s => s.value.tag);
   const dns = info.takeover?.dns?.tag;
-  if (dns && !profile.inbounds.some(s => s.value.tag === dns)) refs.inbound.push(dns);
+  if (dns && !inbounds.some(s => s.value.tag === dns)) refs.inbound.push(dns);
   refs.inbound.push(...refs.endpoints);
   refs.modes = info.clash_api?.modes || ['Rule', 'Direct', 'Global'];
   return refs;

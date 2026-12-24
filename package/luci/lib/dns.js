@@ -127,7 +127,7 @@ async function remove(profile, row) {
 }
 
 function address(server, addresses) {
-  if (server.type === 'local') return addresses.join(', ') || '系统 DNS';
+  if (server.type === 'local') return addresses.join(', ') || 'System DNS';
   if (server.type === 'fakeip') return [server.inet4_range, server.inet6_range].filter(Boolean).join(', ');
   return server.type === 'tailscale' ? server.endpoint : server.server;
 }

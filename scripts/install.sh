@@ -16,7 +16,7 @@ case "$DISTRIB_RELEASE" in
   ;;
 esac
 
-if [ ! -e /etc/hako/state.json ] && { [ -e /etc/config/hako ] || [ -e /etc/hako/sing-box.json ]; }; then
+if [ ! -e /etc/hako/state.json ] && { [ -e /etc/config/hako ] || [ -d /etc/hako/profiles ]; }; then
   echo "Hako configuration found without its state file. Installation stopped to protect existing data." >&2
   exit 1
 fi

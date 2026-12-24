@@ -3,7 +3,7 @@
 import { expand_groups } from './groups.uc';
 import { dns_listener, tun_mac_filter, tun_route } from '../network/tun.uc';
 import { router_users, bypass_ids } from '../system/accounts.uc';
-import { array, GROUPS, read_items, assemble, has_service_listener, state_path } from './native.uc';
+import { array, GROUPS, read_items, assemble, state_path } from './native.uc';
 
 /**
  * @typedef {object} SingBoxConfig
@@ -24,13 +24,12 @@ import { array, GROUPS, read_items, assemble, has_service_listener, state_path }
 /**
  * @param {SingBoxConfig} config
  * @param {array} profileItems
- * @param {array} deviceItems
  * @param {array} subNodes
  * @param {function} group_issue
  */
-function check_endpoints(config, profileItems, deviceItems, subNodes, group_issue) {
+function check_endpoints(config, profileItems, subNodes, group_issue) {
   const inbound = { 'dns-in': true }, targets = {}, directories = {}, dns = {};
-  for (let item in deviceItems)
+  for (let item in profileItems)
     if (item.kind == 'inbound' && item.value.tag)
       inbound[item.value.tag] = item.extra.enabled != '0' ? item.value.type : null;
 
@@ -79,31 +78,15 @@ function check_endpoints(config, profileItems, deviceItems, subNodes, group_issu
  * @param {uci.cursor} uci
  * @param {string} profile
  * @param {SingBoxConfig} config
- * @param {SingBoxConfig} device
- * @param {{rows: array, local: array, quiet: boolean, draft: object, sources: object}} options
+ * @param {{rows: array, quiet: boolean, draft: object, sources: object}} options
  */
-export function render(uci, profile, config, device, options) {
-  const deviceItems = array(options.local ?? read_items(uci, '@device', device));
+export function render(uci, profile, config, options) {
   const profileItems = array(options.rows ?? read_items(uci, profile, config));
   const items = filter(profileItems, (i) => i.extra.enabled != '0');
-  assemble(config, items, false);
-  assemble(device, filter(deviceItems, (i) => i.extra.enabled != '0'), true);
-
-  if (device.log) config.log = device.log;
-  const inbounds = array(device.inbounds);
-  config.inbounds = inbounds;
-  config.experimental = { ...(config.experimental ?? {}) };
-  for (let name in [ 'clash_api', 'cache_file' ]) {
-    if (device.experimental?.[name]) config.experimental[name] = device.experimental[name];
-    else delete config.experimental[name];
-  }
-  const services = filter(array(config.services), (s) => s.type != 'api');
-  for (let service in device.services ?? [])
-    if (has_service_listener(service)) push(services, service);
-  if (length(services) || config.services != null) config.services = services;
-
+  assemble(config, items);
+  const inbounds = array(config.inbounds);
   const users = bypass_ids(uci.get('hako', 'router', 'bypass_user'), router_users());
-  for (let inbound in config.inbounds) {
+  for (let inbound in inbounds) {
     if (inbound.type != 'tun') continue;
     if (length(inbound.include_interface) && length(inbound.exclude_interface))
       die('include_interface 和 exclude_interface 不能同时使用');
@@ -122,7 +105,7 @@ export function render(uci, profile, config, device, options) {
   const groups = expand_groups(profileItems, items, options);
   const subNodes = groups.subNodes, outbounds = groups.outbounds;
   const report = groups.report, issues = groups.issues;
-  check_endpoints(config, profileItems, deviceItems, subNodes, (message) => {
+  check_endpoints(config, profileItems, subNodes, (message) => {
     push(issues, message);
     if (!options.quiet) warn('hako: ' + message + '\n');
   });

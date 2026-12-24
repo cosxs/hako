@@ -11,7 +11,7 @@
 function logging(profile) {
   const item = profile.items.find(s => s.kind === 'log');
   const log = item?.value || { disabled: false, level: 'warn', timestamp: true };
-  const map = new form.JSONMap({ log: {} });
+  const map = controls.profileMap(profile, { log: {} });
   const section = map.section(form.NamedSection, 'log', 'log', '日志');
   const { add, read } = fields.bind(map, section, log);
   add(null, 'disabled', form.Flag);

@@ -40,7 +40,7 @@ function checkListener(items, row, value) {
   }
 }
 
-async function editTun(device, profile, item) {
+async function editTun(profile, item) {
   const source = item.value;
   const binding = fields.editor('tun', source, { basic: '基础', routes: '路由地址', devices: '接口与设备', udp: 'UDP NAT' });
   const { add } = binding;
@@ -68,7 +68,7 @@ async function editTun(device, profile, item) {
       if (addresses.length) next[key] = [...new Set(addresses)];
     }
     checkTun(next);
-    return config.save(device, config.edit('inbound', item, next));
+    return config.save(profile, config.edit('inbound', item, next));
   });
 }
 
@@ -81,7 +81,7 @@ function defaults(items, type) {
 }
 
 function mixedUsers({ map, section }, users) {
-  if (!Array.isArray(users)) throw new Error('请先在本机配置中检查 users 的格式');
+  if (!Array.isArray(users)) throw new Error('请先在当前配置文件中检查 users 的格式');
   const table = section.taboption('basic', form.SectionValue, '_users', form.TableSection, 'users', '用户').subsection;
   table.anonymous = true;
   table.addremove = true;
@@ -115,8 +115,9 @@ function mixedUsers({ map, section }, users) {
   });
 }
 
-async function editListener(device, profile, type, item, draft) {
-  const old = item?.value || defaults(device.items, type);
+async function editListener(profile, type, item, draft) {
+  const inbounds = profile.items.filter(s => s.kind === 'inbound');
+  const old = item?.value || defaults(inbounds, type);
   if (draft) Object.assign(old, draft);
   const mixed = type === 'mixed';
   const tabs = { basic: '基础', listen: '监听字段' };
@@ -125,14 +126,14 @@ async function editListener(device, profile, type, item, draft) {
   if (Array.isArray(old.network)) source.network = old.network.length > 1 ? '' : old.network[0];
   const binding = fields.editor('listener', source, tabs);
   if (!item) fields.typeOption(binding, { mixed: names.mixed, tproxy: names.tproxy }, (next, tag) => {
-    const initial = defaults(device.items, type);
+    const initial = defaults(inbounds, type);
     const shared = { listen: binding.get('listen') };
     if (tag !== initial.tag) shared.tag = tag;
     const port = binding.get('listen_port');
     if (port && Number(port) !== initial.listen_port) shared.listen_port = Number(port);
-    return editListener(device, profile, next, null, shared);
+    return editListener(profile, next, null, shared);
   });
-  fields.nameOption(binding, 'basic', device.items, item);
+  fields.nameOption(binding, 'basic', inbounds, item);
   let users;
   if (mixed) {
     users = mixedUsers(binding, old.users ?? []);
@@ -149,7 +150,7 @@ async function editListener(device, profile, type, item, draft) {
     next.listen = binding.get('listen').trim();
     if (profile.items.some(s => s.kind === 'endpoint' && s.value.tag === next.tag) ||
         profile.subscription_endpoints?.some(e => e.tag === next.tag)) throw new Error('入站标签已被端点使用');
-    checkListener(device.items, item, next);
+    checkListener(inbounds, item, next);
     if (users) {
       const rows = users();
       if (rows.some(u => !u.username?.trim() || !u.password)) throw new Error('请填写完整的用户名和密码');
@@ -159,15 +160,15 @@ async function editListener(device, profile, type, item, draft) {
     }
     const op = config.edit('inbound', item, next, type + '_' + Date.now());
     if (!item) op.extra = { enabled: false };
-    return config.save(device, op);
+    return config.save(profile, op);
   });
 }
 
 return view.extend({
   load() { return config.read(); },
   render(profile) {
-    const device = { revision: profile.revision, items: profile.inbounds };
-    const map = new form.JSONMap({});
+    const inbounds = profile.items.filter(s => s.kind === 'inbound');
+    const map = controls.profileMap(profile);
     const tun = s => s.id === 'tun' && s.value.type === 'tun';
     const custom = s => !s.extra.hidden && !s.extra.builtin && ['mixed', 'tproxy'].includes(s.value.type);
     const address = ({ value }) => {
@@ -182,28 +183,28 @@ return view.extend({
         if (tun(row)) {
           checkTun(row.value);
           if (row.value.auto_route && row.value.dns_mode !== 'disabled' &&
-              !device.items.some(s => s.extra.enabled && s.value.tag === 'dns-in') &&
-              device.items.some(s => s.extra.enabled && !s.value.netns && s.value.listen_port === 1053))
+              !inbounds.some(s => s.extra.enabled && s.value.tag === 'dns-in') &&
+              inbounds.some(s => s.extra.enabled && !s.value.netns && s.value.listen_port === 1053))
             throw new Error('TUN 的 DNS 监听端口 1053 已被占用');
-        } else checkListener(device.items, row, { ...row.value, listen: row.value.listen || '::' });
+        } else checkListener(inbounds, row, { ...row.value, listen: row.value.listen || '::' });
       }
-      await config.save(device, { kind: 'inbound', id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } });
+      await config.save(profile, { kind: 'inbound', id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } });
       window.location.reload();
     }
     async function remove(row) {
       await config.checkReferences(profile, row);
-      controls.show('删除入站', E('p', {}, ['确定删除「' + row.value.tag + '」吗？此入站由所有配置共享。']),
-        () => config.save(device, { kind: 'inbound', id: row.id, action: 'delete' }), '删除');
+      controls.show('删除入站', E('p', {}, ['确定删除「' + row.value.tag + '」吗？']),
+        () => config.save(profile, { kind: 'inbound', id: row.id, action: 'delete' }), '删除');
     }
     const buttons = s => !custom(s) && (!tun(s) || s.extra.hidden) ? [] : [
-      button('编辑', () => tun(s) ? editTun(device, profile, s) : editListener(device, profile, s.value.type, s)),
+      button('编辑', () => tun(s) ? editTun(profile, s) : editListener(profile, s.value.type, s)),
       button(s.extra.enabled ? '停用' : '启用', () => toggle(s), 'neutral'),
       custom(s) && button('删除', () => remove(s), 'remove')
     ];
-    const pinned = device.items.filter(s => !custom(s)).sort((a, b) => +tun(b) - +tun(a));
-    grid(map, 'inbounds', '入站', [...pinned, ...device.items.filter(custom)], columns, buttons, () => actions(
-      button(_('Add'), () => editListener(device, profile, 'mixed'), 'add')
-    ), rows => config.save(device, { kind: 'inbound', action: 'order', ids: rows.map(s => s.id) }), pinned.length);
+    const pinned = inbounds.filter(s => !custom(s)).sort((a, b) => +tun(b) - +tun(a));
+    grid(map, 'inbounds', '入站', [...pinned, ...inbounds.filter(custom)], columns, buttons, () => actions(
+      button(_('Add'), () => editListener(profile, 'mixed'), 'add')
+    ), rows => config.save(profile, { kind: 'inbound', action: 'order', ids: rows.map(s => s.id) }), pinned.length);
     return map.render();
   },
   handleSave: null,

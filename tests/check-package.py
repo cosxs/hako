@@ -46,8 +46,12 @@ with TemporaryDirectory() as stage:
         assert (script.stat().st_mode & 0o777) == 0o755, script
     assert (root / "lib/upgrade/keep.d/hako").read_bytes() == (package / "hako.upgrade").read_bytes()
     for path in ("common.sh", "manager.uc", "worker.uc", "template/default.json",
-                 "template/sing-box.json", "rule-set/geoip-cn.srs", "rule-set/geosite-cn.srs"):
+                 "rule-set/geoip-cn.srs", "rule-set/geosite-cn.srs"):
         assert (files / path).stat().st_size > 0, path
+    assert {p.name for p in (files / "template").glob("*.json")} == {"default.json"}
+    default = json.loads((files / "template/default.json").read_text())
+    assert {"log", "inbounds", "outbounds", "dns", "route", "experimental"} <= default.keys()
+    assert {"cache_file", "clash_api"} <= default["experimental"].keys()
     for source in server.rglob("*.uc"):
         assert (files / source.relative_to(server)).read_bytes() == source.read_bytes(), source
     api = (files / "rpc.uc").read_text()

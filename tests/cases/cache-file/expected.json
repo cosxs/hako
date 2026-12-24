@@ -6,8 +6,6 @@
     "rules": [
     ]
   },
-  "inbounds": [
-  ],
   "outbounds": [
     {
       "type": "direct",

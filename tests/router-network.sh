@@ -29,7 +29,7 @@ commit() {
 	wait_applied "$(get "$reply" desired_generation)"
 }
 settings() { commit "\"scope\":\"settings\",\"changes\":{\"router\":$1}"; }
-tun() { commit "\"scope\":\"inbound\",\"ops\":[{\"kind\":\"inbound\",\"id\":\"tun\",\"action\":\"set\",$1}]"; }
+tun() { commit "\"scope\":\"profile\",\"ops\":[{\"kind\":\"inbound\",\"id\":\"tun\",\"action\":\"set\",$1}]"; }
 dns() { ip netns exec "$lan" nslookup -type=A "$1.hako.test" "$2"; }
 s=$(status)
 [ "$(get "$s" running_profile)" = default ] && [ "$(get "$s" network.tun)" = hako-tun ] || exit 1
@@ -55,25 +55,25 @@ ip netns add "$lan"
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 rpc config_read '{"scope":"settings"}' >"$tmp/settings"
-rpc config_read '{"scope":"inbound"}' >"$tmp/inbounds"
+rpc config_read '{"scope":"profile"}' >"$tmp/inbounds"
 cat >"$tmp/restore.uc" <<'UC'
 import * as fs from 'fs';
 import {connect} from 'ubus';
 const bus=connect(null,12);
-const saved=json(fs.readfile(ARGV[0]+'/inbounds')).items[0];
+const saved=filter(json(fs.readfile(ARGV[0]+'/inbounds')).items, i => i.kind == 'inbound' && i.id == 'tun')[0];
 const router=json(fs.readfile(ARGV[0]+'/settings')).settings.router;
 function load(scope){return bus.call('luci.hako','config_read',{scope});}
 function save(scope, data) {
   const r=bus.call('luci.hako','config_save',{scope,revision:load(scope).revision,...data});
   if (!r?.saved) die('restore failed for '+scope);
 }
-const row=load('inbound').items[0];
+const row=filter(load('profile').items, i => i.kind == 'inbound' && i.id == 'tun')[0];
 const patch={}, unset=[];
 for(let k in ['interface_name','address','include_interface','exclude_interface','exclude_mac_address','include_mac_address']) {
   if(k in saved.value) patch[k]=saved.value[k];
   else if(k in row.value) push(unset,k);
 }
-save('inbound',{ops:[{kind:'inbound',id:'tun',action:'set',value:patch,unset,extra:{enabled:true}}]});
+save('profile',{ops:[{kind:'inbound',id:'tun',action:'set',value:patch,unset,extra:{enabled:true}}]});
 save('settings',{changes:{router:{proxy:router.proxy,dns:router.dns,bypass_service:router.bypass_service??[]}}});
 UC
 ip link add "hk$$" type veth peer name eth0 netns "$lan"

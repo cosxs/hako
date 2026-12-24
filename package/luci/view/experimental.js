@@ -6,6 +6,7 @@
 'require hako.config as config';
 'require hako.form as fields';
 'require hako.tabs as tabs';
+'require hako.ui as controls';
 
 function controller(sid, value) {
   const match = /^(.+):(\d{1,5})$/.exec(value.trim());
@@ -20,7 +21,7 @@ function controller(sid, value) {
 }
 
 function clashApi(profile) {
-  const map = new form.JSONMap({ clash_api: {} });
+  const map = controls.profileMap(profile, { clash_api: {} });
   const clash = profile.items.find(s => s.kind === 'clash_api');
   const api = clash?.value || { external_controller: '127.0.0.1:9090' };
   const a = fields.bind(map, map.section(form.NamedSection, 'clash_api', 'clash_api', 'Clash API'), api);
@@ -44,7 +45,7 @@ function clashApi(profile) {
 }
 
 function cacheFile(profile) {
-  const map = new form.JSONMap({ cache_file: {} });
+  const map = controls.profileMap(profile, { cache_file: {} });
   const cache = profile.items.find(s => s.kind === 'cache_file');
   const file = cache?.value || { enabled: false };
   const c = fields.bind(map, map.section(form.NamedSection, 'cache_file', 'cache_file', '缓存文件'), file);

@@ -174,7 +174,7 @@ export function publish_source(db, data, req, app, job, current, checking) {
 };
 
 // The inactive path is checked against a fresh snapshot after download.
-// A device edit, stop or profile switch invalidates this proof.
+// A configuration edit, stop or profile switch invalidates this proof.
 /**
  * @param {uci.cursor} db
  * @param {object} data

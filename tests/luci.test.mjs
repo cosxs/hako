@@ -105,16 +105,17 @@ test('a stale complex edit must stop even when a different row changed', async (
   }
 })
 
-test('device, profile and Hako settings remain separate transactions', async () => {
+test('all sing-box edits target the current profile and Hako settings stay separate', async () => {
   const calls = []
   const api = modules((_, args) => {
     calls.push(args)
     return { saved: true, revision: 'v2' }
   })('hako.config')
-  await api.save({ revision: 'v1' }, { kind: 'inbound', id: 'tun', action: 'set', extra: { enabled: false } })
+  await api.save(profile, { kind: 'inbound', id: 'tun', action: 'set', extra: { enabled: false } })
   await api.save(profile, [null, api.edit('ntp', null, { enabled: false })])
   await api.settings({ revision: 'v1', settings: { router: { proxy: '1', dns: '1' } } }, { router: { proxy: '1', dns: '0' } })
-  assert.deepEqual(calls.map(c => c.scope), ['inbound', 'profile', 'settings'])
+  assert.deepEqual(calls.map(c => c.scope), ['profile', 'profile', 'settings'])
+  assert.equal(calls[0].profile, profile.name)
   assert.deepEqual(calls[2].changes, { router: { dns: '0' } })
   assert.equal(calls[1].ops.length, 1)
 })
@@ -251,15 +252,14 @@ test('independent settings can be retried once, overlapping settings cannot', as
   }
 })
 
-test('remote profiles prevent profile writes and allow device edits', async () => {
+test('remote profiles reject writes to every sing-box section', async () => {
   const calls = []
   const api = modules((method, args) => {
     calls.push(args)
     return { saved: true, revision: 'v2' }
   })('hako.config')
   const remote = { ...profile, readonly: true }
-  await assert.rejects(api.save(remote, { kind: 'dns_server', id: 'dns1', action: 'delete' }), /只读/)
+  for (const kind of ['dns_server', 'log', 'inbound', 'service', 'cache_file', 'clash_api'])
+    await assert.rejects(api.save(remote, { kind, id: 'example', action: 'set', value: {} }), /只读/)
   assert.equal(calls.length, 0)
-  assert.ok(await api.save(remote, { kind: 'log', id: 'log', action: 'set', value: { level: 'warn' } }))
-  assert.equal(calls.length, 1)
 })

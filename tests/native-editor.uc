@@ -8,12 +8,10 @@ import { change_profile, change_settings, settings, item_view, default_dns_rules
 const db = cursor(getenv('HAKO_CONFDIR'), getenv('HAKO_SAVEDIR')) ?? die('UCI cursor failed');
 const name = 'editor_test';
 const doc = load_document(TEMPLATES + '/default.json');
-const site = load_document(TEMPLATES + '/sing-box.json');
 seed(db, name, doc);
-seed(db, '@device', site);
 
 function view() {
-  return { items: map([ ...read_items(db, name, doc), ...filter(read_items(db, '@device', site), i => i.kind != 'inbound') ], item_view) };
+  return { items: map(read_items(db, name, doc), item_view) };
 }
 
 /** @param {string} kind */
@@ -23,16 +21,16 @@ function items(kind) {
 
 /** @param {array} ops */
 function edit(ops) {
-  return change_profile(db, name, doc, site, ops);
+  return change_profile(db, name, doc, ops);
 }
 
 /** @param {object} op */
 function rejected(op) {
   let failed = false;
-  const before = sprintf('%J', [ site, doc, view() ]);
+  const before = sprintf('%J', [ doc, view() ]);
   try { edit([ op ]); }
   catch (e) { failed = true; }
-  if (!failed || before != sprintf('%J', [ site, doc, view() ])) die('invalid patch was not rejected');
+  if (!failed || before != sprintf('%J', [ doc, view() ])) die('invalid patch was not rejected');
 }
 
 const outbounds = items('outbound');
@@ -50,10 +48,10 @@ rejected({ ...changeController, unset: [ 'external_controller' ] });
 for (let address in controllers.valid)
   edit([ { ...changeController, value: { external_controller: address } } ]);
 edit([ { ...changeController, value: { external_controller: '127.0.0.1:9090' }, unset: [ 'secret' ] } ]);
-if (('secret' in site.experimental.clash_api)) die('Clash API secret must remain optional');
+if (('secret' in doc.experimental.clash_api)) die('Clash API secret must remain optional');
 
 if (items('dns')[0].value.rules || items('dns')[0].value.servers || items('route')[0].value.rule_set ||
-    items('route')[0].value.rules || length(items('inbound')) || length(items('route_rule')) != 6)
+    items('route')[0].value.rules || length(items('inbound')) != 1 || length(items('route_rule')) != 6)
   die('child collections must have a single owner');
 
 const log = items('log')[0], client = items('http_client')[0];
@@ -67,9 +65,9 @@ edit([
   { kind: 'service', id: 'api', action: 'add', value: { type: 'api', listen: '127.0.0.1', listen_port: 9091,
       dashboard: { enabled: true, http_client: 'HTTP Client', extra_test_key: false } } },
 ]);
-if (site.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
-    site.experimental.cache_file.buffer_size !== 2097152 || !items('service')[0].extra.enabled ||
-    ('enabled' in site.services[0])) die('native primitive types or metadata');
+if (doc.log.timestamp !== false || doc.ntp.server_port !== 125 || doc.ntp.tcp_fast_open !== true ||
+    doc.experimental.cache_file.buffer_size !== 2097152 || !items('service')[0].extra.enabled ||
+    ('enabled' in doc.services[0])) die('native primitive types or metadata');
 rejected({ action: 'set', kind: 'service', id: 'api', extra: { enabled: false } });
 rejected({ action: 'set', kind: 'route', id: 'route', value: { rules: [] } });
 rejected({ action: 'set', kind: 'dns', id: 'dns', value: { servers: [] } });
@@ -132,7 +130,7 @@ if (items('route_rule')[0].extra.builtin != 'sniff' || doc.route.rules[2].clash_
     doc.route.rules[5].outbound != 'DIRECT') die('unexpected default route targets');
 
 const systemDns = items('dns_server')[0], pool = items('dns_server')[1];
-if (systemDns.value.tag != '系统 DNS' || systemDns.extra.builtin || pool.value.tag != 'Fake IP' ||
+if (systemDns.value.tag != 'System DNS' || systemDns.extra.builtin || pool.value.tag != 'Fake IP' ||
     doc.dns.rules[1].server != pool.value.tag || doc.dns.final != systemDns.value.tag ||
     doc.route.default_domain_resolver != systemDns.value.tag)
   die('default DNS server labels or references');
@@ -202,8 +200,8 @@ if (doc.ntp.domain_resolver != 'lan' || doc.route.default_domain_resolver.server
     doc.http_clients[0].domain_resolver.server != 'lan' || doc.dns.rules[2].server != 'lan' ||
     doc.dns.rules[2].preferred_by != 'lan' || doc.dns.rules[2].dns_search_domain.lan != 'home' ||
     doc.dns.rules[2].dns_server_address.lan[0] != '192.0.2.1' || ('custom' in doc.dns.rules[2].dns_search_domain) ||
-    doc.route.default_http_client != 'changed-client' || site.services[0].dashboard.http_client != 'changed-client' ||
-    site.services[0].dashboard.extra_test_key !== false || doc.http_clients[0].headers.http_client != 'HTTP Client')
+    doc.route.default_http_client != 'changed-client' || doc.services[0].dashboard.http_client != 'changed-client' ||
+    doc.services[0].dashboard.extra_test_key !== false || doc.http_clients[0].headers.http_client != 'HTTP Client')
   die('native DNS and client references');
 rejected({ kind: 'dns_server', action: 'set', id: local.id, value: { type: 'udp', server: '192.0.2.5' } });
 for (let key in [ 'listen', 'listen_port' ])
@@ -212,10 +210,10 @@ rejected({ action: 'add', kind: 'service', id: 'blank', value: { type: 'api' } }
 rejected({ action: 'set', kind: 'service', id: 'api', value: { listen_port: 0 } });
 edit([ { action: 'add', kind: 'service', id: 'second', value: { type: 'api', listen: '::1', listen_port: 9001 } } ]);
 edit([ { action: 'delete', kind: 'service', id: 'api' } ]);
-if (length(site.services) != 1 || site.services[0].listen_port != 9001 || !items('service')[0].extra.enabled)
+if (length(doc.services) != 1 || doc.services[0].listen_port != 9001 || !items('service')[0].extra.enabled)
   die('deleting one API must keep the other service and its metadata');
 edit([ { action: 'delete', kind: 'service', id: 'second' } ]);
-if (('services' in site) || length(items('service'))) die('deleted API survived in the device file');
+if (('services' in doc) || length(items('service'))) die('deleted API survived in the profile');
 rejected({ action: 'delete', kind: 'log', id: log.id });
 change_settings(db, { logs: { retention_days: '12' }, router: { bypass_user: [ 'dnsmasq', 'nobody' ] } });
 const prefs = settings(db);
@@ -265,7 +263,7 @@ rejected({ ...wg, action: 'delete' });
 print('ok   native snapshots, settings, metadata, nested rules, restore, tags and conflicts\n');
 
 // A peer rename follows the public key. Two selections of a single endpoint
-// must remain distinct across both the profile and the shared device file.
+// must remain distinct in nested references and Clash API settings.
 const peerA = { tag: 'east', public_key: peer.public_key };
 const peerB = { tag: 'west', public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM=' };
 const endpointEdit = { ...wg, action: 'set' };
@@ -283,14 +281,14 @@ edit([
 edit([{ ...endpointEdit, value:{ tag:'branch', peers:[peerA, { ...peerB, tag:'new-west' }] } }]);
 const selector = filter(array(doc.outbounds), v => v.tag == 'via')[0];
 const routeRef = filter(array(doc.route.rules), v => v.outbound?.peer)[0].outbound;
-for (let value in [site.experimental.clash_api.external_ui_download_detour, doc.ntp.detour, doc.route.final,
+for (let value in [doc.experimental.clash_api.external_ui_download_detour, doc.ntp.detour, doc.route.final,
     routeRef, selector.outbounds[1], selector.default])
   if (value?.tag != 'branch' || value.peer != 'new-west') die('lost peer reference: ' + sprintf('%J', value));
 if (selector.outbounds[0].peer != 'east') die('unrelated peer changed');
 rejected({ ...endpointEdit, value:{ peers:[peerA] } });
 print('ok   endpoint reference objects, peer rename and removal\n');
 
-// DERP belongs to the profile, the API to the device. Keep unrelated services
+// DERP and the API share a single native services array. Keep unrelated services
 // and unedited nested fields when either side changes.
 const other = { type: 'ssm-api', tag: 'other-service', custom: { keep: true } };
 doc.services = [other];
@@ -299,8 +297,8 @@ const derp = { type: 'derp', tag: 'relay', listen: '127.0.0.1', listen_port: 154
   verify_client_endpoint: ['ts-test'], verify_client_url: ['https://example.org/check',
     { url: 'https://example.org/auth', tag: doc.http_clients[0].tag }],
   mesh_with: [{server:'localhost',server_port:443,detour:'via',domain_resolver:'lan'}], mesh_psk_file:'mesh.key' };
-const addDerp = { action: 'add', kind: 'profile_service', id: 'relay' };
-for (let patch in [ { type: 'api' }, { config_path: '' }, { tls: { enabled: false } }, { listen_port: 0 } ])
+const addDerp = { action: 'add', kind: 'service', id: 'relay' };
+for (let patch in [ { type: 'unsupported' }, { config_path: '' }, { tls: { enabled: false } }, { listen_port: 0 } ])
   rejected({ ...addDerp, value: { ...derp, ...patch } });
 edit([
   { action:'add', kind:'endpoint', id:'tail_test', value:{ type:'tailscale', tag:'ts-test' } },
@@ -312,14 +310,13 @@ edit([
   { action:'set', kind:'http_client', id:client.id, value:{tag:'verifier'} },
   { action:'set', kind:'outbound', id:'wg_selector', value:{tag:'mesh-egress'} }
 ]);
-const relay = doc.services[1] ?? die('missing DERP service');
+const relay = doc.services[2] ?? die('missing DERP service');
 if (relay.verify_client_endpoint[0] != 'ts-renamed' || relay.verify_client_url[1].tag != 'verifier' ||
     relay.mesh_with[0].detour != 'mesh-egress' || relay.stun != 13478 || !doc.services[0]?.custom?.keep)
   die('DERP reference rewrite or native option preservation failed');
 rejected({ action:'delete', kind:'endpoint', id:'tail_test' });
 edit([{...addDerp, action:'set', extra:{ enabled:false }}]);
-if (items('profile_service')[1].extra.enabled || 'enabled' in doc.services[1]) die('DERP toggle scope');
+if (items('service')[2].extra.enabled || 'enabled' in doc.services[2]) die('DERP toggle scope');
 edit([{...addDerp, action:'delete'}]);
-if (length(doc.services) != 1 || doc.services[0]?.tag != other.tag ||
-    length(site.services) != 1 || site.services[0].type != 'api') die('deleting DERP affected other services');
+if (length(doc.services) != 2 || doc.services[0]?.tag != other.tag || doc.services[1]?.type != 'api') die('deleting DERP affected other services');
 print('ok   DERP native services, API isolation and references\n');

@@ -20,13 +20,12 @@ export function reference_key(value) {
 /**
  * @param {array} previous
  * @param {array} source
- * @param {array} local
  * @param {function} [visit]
  */
-export function update_references(previous, source, local, visit) {
+export function update_references(previous, source, visit) {
   const changes = { inbound: {}, outbound: {}, endpoint: {}, dns_server: {}, rule_set: {}, http_client: {} };
   const current = {}, endpoints = {}, peers = {};
-  for (let item in [ ...source, ...local ]) {
+  for (let item in source) {
     if (changes[item.kind]) current[item.kind + '/' + item.id] = item.value.tag;
     if (item.kind == 'endpoint') endpoints[item.id] = item.value;
   }
@@ -110,7 +109,7 @@ export function update_references(previous, source, local, visit) {
     rewrite(rule, 'outbound', 'outbound');
     if (dns || rule.action == 'resolve') rewrite(rule, 'server', 'dns_server');
     for (let tag in array(rule.inbound))
-      if (tag in changes.endpoint && length(filter(local, (i) => i.kind == 'inbound' && i.value.tag === tag)))
+      if (tag in changes.endpoint && length(filter(source, (i) => i.kind == 'inbound' && i.value.tag === tag)))
         die('入站与端点共用标签 ' + tag + '，请先消除规则引用歧义');
     // A rule can name an inbound or an endpoint. Apply exactly one rename.
     /** @param {string} tag */
@@ -171,7 +170,7 @@ export function update_references(previous, source, local, visit) {
     if (!length(filter(tags, (v) => reference_tag(v) in changes.outbound || peers[reference_tag(v)]))) return;
     obj[key] = map(filter(tags, (s) => !removed(s)), (s) => ref('outbound', s));
   }
-  for (let item in [ ...source, ...local ]) {
+  for (let item in source) {
     owner = item;
     const v = item.value, k = item.kind;
     if (k == 'dns') rewrite(v, 'final', 'dns_server');
@@ -182,8 +181,7 @@ export function update_references(previous, source, local, visit) {
     } else if (k in ['route_rule', 'dns_rule']) rule_refs(v, k == 'dns_rule');
     else if (k == 'clash_api') rewrite(v, 'external_ui_download_detour', 'outbound');
     else if (k == 'rule_set') rewrite(v, 'http_client', 'http_client');
-    else if (k == 'profile_service') {
-      if (v.type != 'derp') continue;
+    else if (k == 'service' && v.type == 'derp') {
       rewrite(v, 'verify_client_endpoint', 'endpoint');
       rewrite(v, 'verify_client_inbound', 'inbound');
       rewrite(v, 'detour', 'inbound');

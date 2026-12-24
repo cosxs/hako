@@ -10,7 +10,7 @@
 
 const { button, actions, grid, show } = controls;
 const { list, choices } = fields;
-const kind = 'profile_service';
+const kind = 'service';
 const port = { min: 1, max: 65535 };
 const httpURL = value => /^https?:\/\/[^/\s?#]+[^\s]*$/i.test(value);
 
@@ -105,7 +105,7 @@ async function edit(profile, item) {
   serverTLS(b);
 
   const endpoints = client.endpoints(profile).filter(v => v.type === 'tailscale');
-  const inbounds = profile.inbounds.filter(s => s.extra.enabled && s.value.type === 'tailcat');
+  const inbounds = profile.items.filter(s => s.kind === 'inbound' && s.extra.enabled && s.value.type === 'tailcat');
   add('verify', 'verify_client_endpoint', form.MultiValue, { choices: choices(endpoints.map(v => v.tag)) });
   add('verify', 'verify_client_inbound', form.MultiValue, { choices: choices(inbounds.map(s => s.value.tag)) });
   add('verify', 'verify_client_key', form.DynamicList);

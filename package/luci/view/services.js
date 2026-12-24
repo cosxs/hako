@@ -12,7 +12,7 @@
 function api(profile) {
   const item = profile.items.find(s => s.kind === 'service' && s.value.type === 'api');
   const old = item?.value || { type: 'api' };
-  const map = new form.JSONMap({ api: {} });
+  const map = controls.profileMap(profile, { api: {} });
   const section = map.section(form.NamedSection, 'api', 'api', 'sing-box API');
   section.tab('basic', '基础');
   section.tab('listen', '监听字段');
@@ -37,7 +37,7 @@ function api(profile) {
   const save = () => {
     if (!get('listen').trim() && !get('listen_port').trim()) {
       if (!item) return ui.addNotification(null, E('p', {}, '监听地址和端口均为空，未创建 sing-box API 服务。'), 'info');
-      return controls.show('删除 sing-box API 服务', E('p', {}, '监听地址和端口均为空。删除后，所有配置文件将失去此服务的密钥、监听字段和面板配置。'),
+      return controls.show('删除 sing-box API 服务', E('p', {}, '监听地址和端口均为空。将从当前配置文件删除此服务的密钥、监听字段和面板配置。'),
         () => config.save(profile, { kind: 'service', id: item.id, action: 'delete' }), '删除');
     }
     return fields.submit(map, profile, () => {
@@ -49,7 +49,7 @@ function api(profile) {
         throw new Error('面板下载地址需要使用 HTTP 或 HTTPS');
       if (next.dashboard?.path && !next.dashboard.path.startsWith('/')) throw new Error('面板路径需要使用绝对路径');
       if (next.dashboard && !Object.keys(next.dashboard).length) delete next.dashboard;
-      return config.edit('service', item, next);
+      return config.edit('service', item, next, 'api');
     });
   };
   return { map, save };

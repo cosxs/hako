@@ -223,6 +223,6 @@ config extension
   option hidden '1'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'inbound_6704dfa0'
   option id 'tun'

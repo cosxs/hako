@@ -28,7 +28,7 @@ rev2=$(field "$view" revision)
 # as well, so the locked revision check is tested independently of the cache.
 [ "$(field "$(save "$rev" 99m stale)" error)" = revision_conflict ]
 mkdir "$tmp/stale"
-for kind in profile inbound; do
+for kind in profile raw; do
   printf '{"method":"config_save","scope":"%s","revision":"%s","ops":[{"action":"set","kind":"ntp","id":"ntp","value":{"interval":"99m"}}]}' "$kind" "$rev" > "$tmp/stale/input"
   HAKO_ROOT="$store" HAKO_TEMPLATE_DIR="$tmp/template" ucode "$tmp/worker.uc" save "$tmp/stale" "$store"
   [ "$(jsonfilter -i "$tmp/stale/output" -e '@.error')" = revision_conflict ]

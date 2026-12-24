@@ -13,8 +13,8 @@ import { valid_tag, read_items, save_extras, assemble, array, GROUPS, MEMBER_KEY
  * @property {object} extra
  */
 
-const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
-const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set', 'profile_service' ];
+const PROFILE = [ 'log', 'inbound', 'service', 'clash_api', 'cache_file', 'dns', 'dns_server', 'dns_rule',
+  'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set' ];
 const SINGLE = [ 'log', 'cache_file', 'clash_api', 'dns', 'ntp', 'route' ];
 const RULES = [ 'dns_rule', 'route_rule' ];
 const ENDPOINTS = [ 'wireguard', 'tailscale' ];
@@ -131,7 +131,7 @@ function item_view(item) {
 /** @param {array} current */
 function default_dns_rules(current) {
   const doc = load_document(TEMPLATES + '/default.json');
-  const rules = filter(template_items(doc, false), (item) => item.kind == 'dns_rule');
+  const rules = filter(template_items(doc), (item) => item.kind == 'dns_rule');
   const pools = filter(current, (s) => is_fakeip_server(s) && s.extra.enabled != '0' && s.value.tag);
   if (length(pools) != 1) die('恢复默认 DNS 规则需要一个已启用且有标签的 FakeIP 服务器');
   const target = filter(rules, (r) => r.extra.builtin == 'fakeip');
@@ -218,6 +218,7 @@ function patch_extra(item, changes) {
       patch_group_options(item, key, v);
       continue;
     }
+    if (item.kind == 'service' && item.value.type != 'derp') die('此服务不支持扩展字段');
     if (!(key in extension_keys(item.kind)) || !(key == 'enabled' || (group && key == 'hidden')))
       die('无效的扩展字段');
     if (type(v) != 'bool') die('开关值必须为布尔值');
@@ -295,56 +296,6 @@ function validate_inbound(item, next, patch, unset) {
       die('无效的 UDP NAT 行为');
 }
 
-/**
- * @param {uci.cursor} uci
- * @param {{inbounds: array}} site
- * @param {array} ops
- */
-function change_inbounds(uci, site, ops) {
-  let local = read_items(uci, '@device', site);
-  if (type(ops) != 'array' || !length(ops)) die('无效的修改请求');
-  for (let op in ops) {
-    if (op.kind != 'inbound' || 'values' in op) die('无效的原生入站请求');
-    if (op.action == 'order') {
-      // Reorder custom entries only. TUN and managed listeners keep their slots.
-      local = reorder(local, op.ids, custom_inbound);
-      continue;
-    }
-    const id = check_id(op.id);
-    let item = filter(local, (entry) => entry.id == id)[0];
-    if (op.action == 'add') {
-      const protocol = op.value?.type;
-      if (item || !(protocol in [ 'mixed', 'tproxy' ]) || index(id, protocol + '_') != 0)
-        die('无效或重复的入站标识');
-      if (op.value.listen_port == null) die('请填写监听端口');
-      item = { kind: 'inbound', id, value: { type: protocol }, extra: { enabled: '0' } };
-      push(local, item);
-    } else if (!custom_inbound(item) && !builtin_tun(item)) die('找不到可编辑的入站');
-    else if (op.action == 'delete') {
-      if (builtin_tun(item)) die('内置入站不可删除');
-      local = filter(local, (entry) => entry != item);
-      continue;
-    } else if (op.action != 'set') die('无效的入站操作');
-
-    const patch = op.value ?? {};
-    const next = patch_native('inbound', item.value, patch, op.unset ?? []);
-    validate_inbound(item, next, patch, op.unset ?? []);
-    if (op.action == 'add' || next.tag !== item.value.tag) {
-      if (!valid_tag(next.tag) ||
-          next.tag == 'dns-in' || length(filter(local, (v) => v.kind == 'inbound' && v != item && v.value.tag == next.tag)))
-        die('入站标签无效或已被使用');
-    }
-    item.value = next;
-    patch_extra(item, op.extra);
-  }
-  const inbounds = map(filter(local, (item) => item.kind == 'inbound'), (item) => item.value);
-  const changed = sprintf('%J', inbounds) != sprintf('%J', site.inbounds ?? []);
-  if (changed) site.inbounds = inbounds;
-  save_extras(uci, '@device', local);
-  return changed;
-}
-
-// Both device JSON and visual edits must keep Hako's control endpoint usable.
 /** @param {string} address */
 function check_clash_controller(address) {
   if (type(address) != 'string' || !length(trim(address)))
@@ -424,11 +375,10 @@ function check_wireguard(v) {
 function check_value(kind, item, old) {
   const v = item.value;
   if (kind == 'clash_api') check_clash_controller(v.external_controller);
-  if (kind in [ 'service', 'profile_service' ]) {
-    const protocol = kind == 'service' ? 'api' : 'derp';
-    if (v.type != protocol || (old && old.type != protocol)) die('不支持的服务类型');
+  if (kind == 'service') {
+    if (!(v.type in [ 'api', 'derp' ]) || (old && old.type != v.type)) die('不支持的服务类型');
     if (!has_service_listener(v)) die('请填写监听地址和端口（1–65535）');
-    if (protocol == 'derp') {
+    if (v.type == 'derp') {
       if (v.tag != null && !valid_tag(v.tag)) die('标签无效');
       if (type(v.config_path) != 'string' || !length(trim(v.config_path))) die('请填写 DERP config_path');
       if (v.tls?.enabled !== true) die('DERP 必须启用 TLS');
@@ -452,25 +402,21 @@ function check_value(kind, item, old) {
  * @param {uci.cursor} uci
  * @param {string} name
  * @param {object} doc
- * @param {object} site
  * @param {array} ops
  */
-function change_profile(uci, name, doc, site, ops) {
-  const previous = read_items(uci, name, doc);
-  const device = read_items(uci, '@device', site);
+function change_profile(uci, name, doc, ops) {
+  if (uci.get('hako', 'profile_' + name, 'type') == 'remote') die('远程配置只读，请先复制为本地配置');
   if (type(ops) != 'array' || !length(ops)) die('无效的修改请求');
-  const originalSite = sprintf('%J', site);
-  let items = [ ...previous, ...device ];
-  let profileChanged = false, deviceChanged = false;
+  const previous = read_items(uci, name, doc);
+  let items = [ ...previous ];
   for (let op in ops) {
     if (type(op) != 'object' || 'values' in op) die('无效的原生配置请求');
     const kind = op.kind;
-    if (kind in DEVICE) deviceChanged = true;
-    else if (kind in PROFILE) {
-      if (uci.get('hako', 'profile_' + name, 'type') == 'remote') die('远程配置只读，请先复制为本地配置');
-      profileChanged = true;
-    } else die('无效的配置类别');
-
+    if (!(kind in PROFILE)) die('无效的配置类别');
+    if (op.action == 'order' && kind == 'inbound') {
+      items = reorder(items, op.ids, custom_inbound);
+      continue;
+    }
     if (op.action == 'restore' && kind == 'dns_rule') {
       const defaults = default_dns_rules(items);
       items = [ ...filter(items, (v) => v.kind != kind), ...defaults ];
@@ -489,8 +435,7 @@ function change_profile(uci, name, doc, site, ops) {
       }
       continue;
     }
-    const id = op.id;
-    check_id(id);
+    const id = check_id(op.id);
     if (kind == 'outbound' && id in [ 'global', 'direct' ]) die('不能修改内置出站');
     const at = index(map(items, (v) => v.kind == kind ? v.id : null), id);
     const old = at >= 0 ? items[at] : null;
@@ -499,14 +444,15 @@ function change_profile(uci, name, doc, site, ops) {
         die('配置项已存在或无法创建');
     } else {
       if (!old) die('配置项已变化，请刷新');
-      if (kind == 'profile_service' && old.value.type != 'derp') die('暂不支持编辑此类型的服务');
+      if (kind == 'service' && !(old.value.type in [ 'api', 'derp' ])) die('暂不支持编辑此类型的服务');
+      if (kind == 'inbound' && !custom_inbound(old) && !builtin_tun(old)) die('找不到可编辑的入站');
       if (is_fakeip_server(old) && (op.action == 'delete' || (op.value?.type ?? 'fakeip') != 'fakeip' ||
           'type' in (op.unset ?? [])))
         die('内置 DNS 服务器不能删除或更换类型');
       if (kind == 'endpoint' && !(old.value.type in ENDPOINTS)) die('暂不支持编辑此类型的端点');
       if (kind == 'route_rule' && old.extra.builtin) die('固定的内置路由规则不可修改');
       if (op.action == 'delete') {
-        if (kind in SINGLE || old.extra.builtin) die('内置配置不可删除');
+        if (kind in SINGLE || old.extra.builtin || builtin_tun(old)) die('内置配置不可删除');
         if (kind == 'http_client' && length(filter(items, (v) => v.kind == kind)) <= 1)
           die('至少需要保留一个 HTTP 客户端');
         splice(items, at, 1);
@@ -518,6 +464,18 @@ function change_profile(uci, name, doc, site, ops) {
       kind, id, extra: { ...(old?.extra ?? {}) },
       value: patch_native(kind, old?.value ?? {}, op.value ?? {}, op.unset ?? [])
     };
+    if (kind == 'inbound') {
+      const v = next.value;
+      if (!old) {
+        if (!(v.type in [ 'mixed', 'tproxy' ]) || type(id) != 'string' || index(id, v.type + '_') != 0 || v.listen_port == null)
+          die('无效的入站类型、标识或端口');
+        next.extra.enabled = '0';
+      }
+      validate_inbound(old ?? { kind, id, value: { type: v.type }, extra: {} }, v, op.value ?? {}, op.unset ?? []);
+      if ((!old || v.tag !== old.value.tag) && (!valid_tag(v.tag) || v.tag == 'dns-in' ||
+          length(filter(items, i => i.kind in [ 'inbound', 'endpoint' ] && i != old && i.value.tag == v.tag))))
+        die('入站标签无效或已被使用');
+    }
     const group = kind == 'outbound' && next.value.type in GROUPS;
     if (group && !old) group_extra(next.extra);
     patch_extra(next, op.extra);
@@ -537,7 +495,7 @@ function change_profile(uci, name, doc, site, ops) {
       if (!(next.value.type in ENDPOINTS) || (old && old.value.type != next.value.type))
         die('端点类型无效或已更改');
       if (next.value.tag !== old?.value.tag && (next.value.tag == 'dns-in' ||
-          length(filter(device, (i) => i.kind == 'inbound' && i.value.tag == next.value.tag))))
+          length(filter(items, (i) => i.kind == 'inbound' && i.value.tag == next.value.tag))))
         die('端点标签已被入站使用');
       if (next.value.type == 'wireguard') {
         if (op.action == 'add' || op.value || op.unset) check_wireguard(next.value);
@@ -555,24 +513,13 @@ function change_profile(uci, name, doc, site, ops) {
   }
   const scalar = length(ops) == 1 && ops[0].action == 'set' &&
     ops[0].kind in SINGLE && !ops[0].extra && ops[0].id == ops[0].kind;
-  const source = filter(items, (item) => item.kind in PROFILE);
-  const local = filter(items, (item) => !(item.kind in PROFILE));
-  if (profileChanged) {
-    if (length(filter(ops, (op) => op.kind == 'dns_server')))
-      check_dns_servers(previous, source);
-    if (!scalar) update_references(previous, source, local);
-    assemble(doc, source, false);
-    if (!scalar) save_extras(uci, name, source);
-  }
-  if (deviceChanged || sprintf('%J', site) != originalSite) {
-    deviceChanged = true;
-    assemble(site, local, true);
-    if (!scalar) save_extras(uci, '@device', local);
-  }
-  // A single set on an existing singleton cannot change the row order,
-  // bindings or group membership. Child lists are edited separately.
+  if (length(filter(ops, (op) => op.kind == 'dns_server')))
+    check_dns_servers(previous, items);
+  if (!scalar) update_references(previous, items);
+  assemble(doc, items);
+  if (!scalar) save_extras(uci, name, items);
   const row = scalar ? item_view(filter(items, item => item.kind == ops[0].kind)[0]) : null;
-  return { profileChanged, deviceChanged, previous, source, local, row };
+  return { previous, source: items, row };
 }
 
-export { check_dns_servers, item_view, default_dns_rules, settings, change_settings, change_inbounds, change_profile, check_clash_controller };
+export { check_dns_servers, item_view, default_dns_rules, settings, change_settings, change_profile, check_clash_controller };

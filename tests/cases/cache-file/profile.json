@@ -15,5 +15,16 @@
     "rules": [],
     "rule_set": [],
     "auto_detect_interface": true
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "cache.db",
+      "cache_id": "test",
+      "store_fakeip": true,
+      "store_dns": true,
+      "buffer_size": "2MB",
+      "flush_interval": "5m"
+    }
   }
 }

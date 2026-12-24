@@ -8,7 +8,6 @@ tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/.uci"
 cp "$root/tests/cases/default/hako" "$tmp/hako"
-cp "$resources/template/sing-box.json" "$tmp/sing-box.json"
 cp "$resources/template/default.json" "$tmp/profile.json"
 cat > "$tmp/network" <<'EOF'
 config interface 'lan'
@@ -28,7 +27,7 @@ echo 'test:x:751:' > "$tmp/group"
 config() { uci -c "$tmp" -P "$tmp/.uci" "$@"; }
 tun() {
   ucode -e '
-    const fs = require("fs"), path = getenv("HAKO_ROOT") + "/sing-box.json";
+    const fs = require("fs"), path = getenv("HAKO_ROOT") + "/profile.json";
     const doc = json(fs.readfile(path)), o = doc.inbounds[0], key = ARGV[1];
     if (ARGV[0] == "read") print(join(" ", o[key] ?? []));
     else {

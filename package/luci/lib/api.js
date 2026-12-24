@@ -11,7 +11,7 @@ const messages = {
   exists: '名称已存在', not_found: '未找到配置', invalid_title: '请填写有效的配置名',
   source_changed: '订阅来源已更改，已保留上次有效内容。', download_failed: '下载失败，已保留上次有效内容。',
   empty_subscription: '订阅没有可用节点', apply_failed: '更新未能生效，已保留原缓存。',
-  document_invalid: '配置内容无效', remote_reference: '只读远程配置仍引用此入站',
+  document_invalid: '配置内容无效',
   not_running: '此配置当前未在内核运行', check_failed: '配置未通过 sing-box 检查',
   busy: '后台任务繁忙，请稍后重试。', invalid_field: '请检查字段值', storage_error: '配置存储异常',
   no_clash_api: 'Clash API 未启用', unreachable: '无法连接到内核', timeout: '任务超时'

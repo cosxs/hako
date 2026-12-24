@@ -1,11 +1,15 @@
 {
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
   "dns": {
-    "final": "系统 DNS",
+    "final": "System DNS",
     "optimistic": true,
     "servers": [
       {
         "type": "local",
-        "tag": "系统 DNS"
+        "tag": "System DNS"
       },
       {
         "type": "fakeip",
@@ -39,6 +43,32 @@
     "server_port": 123,
     "interval": "30m"
   },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "interface_name": "hako-tun",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "auto_redirect": true,
+      "route_exclude_address": [
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "224.0.0.0/4",
+        "::1/128",
+        "fd00::/8",
+        "fe80::/10",
+        "ff00::/8"
+      ]
+    }
+  ],
   "outbounds": [
     {
       "type": "direct",
@@ -62,7 +92,7 @@
     "final": "DIRECT",
     "default_http_client": "HTTP Client",
     "auto_detect_interface": true,
-    "default_domain_resolver": "系统 DNS",
+    "default_domain_resolver": "System DNS",
     "rules": [
       {
         "action": "sniff"
@@ -110,5 +140,17 @@
         "initial_path": "/usr/share/hako/rule-set/geosite-cn.srs"
       }
     ]
+  },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090",
+      "default_mode": "Rule"
+    },
+    "cache_file": {
+      "enabled": true,
+      "path": "/etc/hako/cache.db",
+      "store_fakeip": true,
+      "store_dns": true
+    }
   }
 }

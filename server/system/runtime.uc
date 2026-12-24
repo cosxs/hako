@@ -7,7 +7,7 @@ import { log_read } from './logs.uc';
 import { latency, delay } from './latency.uc';
 import { clash_api, clash_request, select, outbounds } from '../core/clash.uc';
 import { dns_inbound } from '../network/tun.uc';
-import { CORE, instance, checked_plan, owns_listener } from '../core/process.uc';
+import { CORE, core_version, instance, checked_plan, owns_listener } from '../core/process.uc';
 
 const COMMON = '/usr/share/hako/common.sh';
 // the leases dnsmasq writes, as OpenWrt sets it up by default
@@ -35,8 +35,7 @@ function core_info() {
   const arch = trim(readfile('/etc/apk/arch') ?? '');
   if (!access(CORE, 'x')) return { installed: false, arch, min_version };
 
-  const out = command_output(`${CORE} version 2>/dev/null`) ?? '';
-  const version = match(out, /^sing-box version ([0-9][0-9A-Za-z._+-]*)\n/)?.[1];
+  const version = core_version();
   const supported = !!version && system(`. ${COMMON}; version_ge '${version}' "$CORE_MIN_VERSION"`) == 0;
   return { installed: true, version, arch, min_version, supported };
 }

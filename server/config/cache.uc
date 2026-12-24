@@ -109,8 +109,9 @@ export function configuration(ctx, apply) {
   function project(args) {
     if (!view) return { error: error || 'snapshot_invalid' };
     if (args.profile && args.profile != view.name) return { error: 'revision_conflict', revision };
-    if (args.scope == 'inbound') return { revision, items: view.inbounds };
-    if (args.scope == 'settings') return { revision, settings: view.settings };
+    if (args.scope == 'settings' && type(view.items) == 'array')
+      return { revision, settings: view.settings, tun: filter(view.items, i =>
+        i.kind == 'inbound' && i.value.type == 'tun' && i.extra.enabled && i.value.auto_route)[0]?.value };
     if (args.scope == 'groups') return view.groups;
     if (args.scope != 'profile') return { error: 'invalid_scope' };
     return view;
@@ -147,7 +148,7 @@ export function configuration(ctx, apply) {
         type(next.revision) == 'string' && length(next.revision) && next.revision === reply.revision &&
         next.desired_generation === reply.desired_generation && type(next.title) == 'string' &&
         length(next.items) === reply.count &&
-        type(next.inbounds) == 'array' && type(next.groups) == 'object' && type(next.settings) == 'object' &&
+        type(next.groups) == 'object' && type(next.settings) == 'object' &&
         !length(filter(next.items, i => type(i?.value) != 'object' || !i.id));
       if (!valid) {
         view = null;
@@ -286,7 +287,7 @@ export function configuration(ctx, apply) {
       const data = { ...req.args, method, job: 'save' };
       delete data.ubus_rpc_session;
       if (!data.revision || length(sprintf('%J', data)) > 1048576) return req.reply({ error: 'invalid_request' });
-      if (method == 'config_save' && data.scope in ['profile','inbound'] &&
+      if (method == 'config_save' && data.scope == 'profile' &&
           (type(data.ops) != 'array' || !length(data.ops) || length(data.ops) > 512))
         return req.reply({ error: 'invalid_request' });
       wait(writes, req, data);

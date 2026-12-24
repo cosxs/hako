@@ -211,6 +211,6 @@ config extension
   option policy_regex_filter '^us'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'inbound_6704dfa0'
   option id 'tun'

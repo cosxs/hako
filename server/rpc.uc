@@ -73,9 +73,9 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
       }
     },
     config_preview: rpc('config_preview', config.query, base),
-    config_references: rpc('config_references', config.query, { ...base, kind: '', tag: '', inbound_id: '' }),
+    config_references: rpc('config_references', config.query, { ...base, kind: '', tag: '' }),
     profile_list: rpc('profile_list', config.query, session),
-    profile_export: rpc('profile_export', config.query, { ...base, device: false }),
+    profile_export: rpc('profile_export', config.query, base),
     profile_create: rpc('profile_create', config.save, { ...write, title: '' }),
     profile_copy: rpc('profile_copy', config.save, { ...write, title: '', source: '' }),
     profile_import: rpc('profile_import', config.save, { ...write, title: '', content: '' }),

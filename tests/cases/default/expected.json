@@ -1,11 +1,11 @@
 {
   "dns": {
-    "final": "系统 DNS",
+    "final": "System DNS",
     "optimistic": true,
     "servers": [
       {
         "type": "local",
-        "tag": "系统 DNS"
+        "tag": "System DNS"
       },
       {
         "type": "fakeip",
@@ -62,7 +62,7 @@
     "final": "DIRECT",
     "default_http_client": "HTTP Client",
     "auto_detect_interface": true,
-    "default_domain_resolver": "系统 DNS",
+    "default_domain_resolver": "System DNS",
     "rules": [
       {
         "action": "sniff"

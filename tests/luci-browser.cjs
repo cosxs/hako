@@ -86,6 +86,7 @@ async function run() {
     const login = await page.request.post(root, { form: { luci_username: 'root', luci_password: password }, maxRedirects: 0 })
     assert.ok([200, 302, 303].includes(login.status()), 'LuCI login failed')
     const fixtures = {
+      apply_status: { running: false },
       status: {
         enabled: true, running: true, apply_state: 'applied', desired_generation: 7,
         config: { revision: 'active' }, profile_title: '默认配置', uptime: 123, version: '0.1.0-r18',
@@ -187,6 +188,10 @@ async function run() {
       calls.length = 0
       await go(path)
       assert.equal(await page.locator('#view h2').count(), 0, path)
+      if (path === 'profiles') {
+        await page.getByText('sing-box 未运行', { exact: true }).waitFor()
+        assert.ok(!calls.includes('luci.hako.config_runtime'))
+      }
       if (sections[path]) {
         const keys = await page.locator('#view .cbi-tabmenu').first().locator('li').evaluateAll(items => items.map(item => item.dataset.tab))
         assert.deepEqual(keys, sections[path], path)
@@ -456,22 +461,22 @@ async function run() {
     await modal.getByText(/组网需要填写/).waitFor()
     await input('derp', 'mesh_psk_file').fill('mesh.key')
     await save()
-    const relay = (await read('profile_service', 'relay')).value
+    const relay = (await read('service', 'relay')).value
     assert.deepEqual(relay.tls, { enabled: true, insecure: true })
     assert.deepEqual(relay.stun, { enabled: true, listen: '127.0.0.1', listen_port: 13478 })
     assert.deepEqual(relay.verify_client_url, ['https://localhost/verify', { url: 'https://localhost/check', version: 2 }])
     assert.deepEqual(relay.mesh_with, [{ server: '127.0.0.1', server_port: 15444 }])
-    assert.deepEqual((await services()).map(s => s.type), ['derp', 'api'])
+    assert.deepEqual((await services()).map(s => s.type), ['api', 'derp'])
     assert.ok((await call('verify')).valid, 'sing-box rejected DERP')
     await click('编辑')
     await derpTab('basic')
     await input('derp', 'home').fill('blank')
     await save()
-    assert.deepEqual((await read('profile_service', 'relay')).value, { ...relay, home: 'blank' })
+    assert.deepEqual((await read('service', 'relay')).value, { ...relay, home: 'blank' })
     await save('停用')
     assert.deepEqual((await services()).map(s => s.type), ['api'])
     await save('启用')
-    assert.deepEqual((await services()).map(s => s.type), ['derp', 'api'])
+    assert.deepEqual((await services()).map(s => s.type), ['api', 'derp'])
     await click('删除')
     const oldDerpList = await activePane.locator('.cbi-map').elementHandle()
     await modal.getByRole('button', { name: '删除', exact: true }).click()
@@ -507,12 +512,12 @@ async function run() {
     await input('tun', 'mtu').fill('1460')
     await save()
     await save('停用')
-    const tun = await read('inbound', 'tun-in', 'inbound')
+    const tun = await read('inbound', 'tun-in')
     assert.equal(await tunRow.locator('td').nth(2).innerText(), tun.value.address.join(', '))
     assert.equal(tun.extra.enabled, false)
     assert.equal(tun.value.mtu, 1460)
     await save('启用')
-    assert.equal((await read('inbound', 'tun-in', 'inbound')).extra.enabled, true)
+    assert.equal((await read('inbound', 'tun-in')).extra.enabled, true)
     await click('添加')
     assert.equal(await input('listener', 'type').inputValue(), 'mixed')
     const userTable = modal.locator('#cbi-json-users')
@@ -536,7 +541,7 @@ async function run() {
     await input('listener', 'tag').fill('mixed-in')
     await input('listener_users_1', 'username').fill('bob')
     await save()
-    const listener = await read('inbound', 'mixed-in', 'inbound')
+    const listener = await read('inbound', 'mixed-in')
     assert.equal(listener.extra.enabled, false)
     assert.equal(listener.value.listen_port, 17890)
     assert.deepEqual(listener.value.users, [{ username: 'alice', password: 'example' }, { username: 'bob', password: ' second ' }])
@@ -546,14 +551,14 @@ async function run() {
     assert.equal(await input('listener_users_1', 'password').inputValue(), ' second ')
     await input('listener_users_2', 'username').fill('carol')
     await click('取消')
-    assert.deepEqual((await read('inbound', 'mixed-in', 'inbound')).value.users, listener.value.users)
+    assert.deepEqual((await read('inbound', 'mixed-in')).value.users, listener.value.users)
 
     await click('添加')
     await input('listener', 'type').selectOption('tproxy')
     await modal.getByText('UDP NAT', { exact: true }).waitFor()
     assert.equal(await input('listener', 'tag').inputValue(), 'tproxy-in')
     await save()
-    const tp = await read('inbound', 'tproxy-in', 'inbound')
+    const tp = await read('inbound', 'tproxy-in')
     assert.equal(tp.value.type, 'tproxy')
     assert.equal(tp.extra.enabled, false)
     assert.equal(await inboundRows.count(), 3)
@@ -565,8 +570,8 @@ async function run() {
     assert.equal(operations.length, beforeDrag)
     await drag(inboundRows, 2, 1)
     assert.match(await tunRow.innerText(), /tun-in/)
-    const deviceRows = (await call('config_read', { scope: 'inbound' })).items
-    assert.deepEqual(deviceRows.map(s => s.value.tag), ['tun-in', 'tproxy-in', 'mixed-in'])
+    const listeners = (await call('config_read', { scope: 'profile' })).items.filter(s => s.kind === 'inbound')
+    assert.deepEqual(listeners.map(s => s.value.tag), ['tun-in', 'tproxy-in', 'mixed-in'])
 
     await go('endpoints')
     await click('添加')
@@ -788,7 +793,7 @@ async function run() {
     assert.ok(config.route.rules.some(r => r.outbound === 'manual' && r.domain_suffix.includes('example.org')))
     assert.ok(!config.inbounds.some(v => v.tag === 'mixed-in'))
     assert.ok((await call('verify')).valid, 'sing-box rejected the generated configuration')
-    // A remote document is read-only. Shared device fields remain writable.
+    // The entire remote document is read-only, including listeners and APIs.
     fixtures.config_read = { ...await call('config_read', { scope: 'profile' }), readonly: true }
     await go('core', 'ntp')
     assert.ok(await input('ntp', 'server').isDisabled())
@@ -801,8 +806,18 @@ async function run() {
     await switchTab('dns-rules')
     assert.equal(await activePane.locator('.drag-handle').count(), 0)
     await go('core', 'log')
-    assert.ok(await input('log', 'level').isEnabled())
+    assert.ok(await input('log', 'level').isDisabled())
+    await go('inbounds')
+    assert.ok(await page.getByRole('button', { name: '编辑' }).first().isDisabled())
+    assert.ok(await page.getByRole('button', { name: '添加', exact: true }).isDisabled())
+    await go('services', 'api')
+    assert.ok(await input('api', 'listen').isDisabled())
+    await go('experimental', 'clash_api')
+    assert.ok(await input('clash_api', 'external_controller').isDisabled())
+    await switchTab('cache_file')
+    assert.ok(await input('cache_file', 'path').isDisabled())
     delete fixtures.config_read
+    await go('core', 'log')
 
     // Simulate failure after an acknowledged save without touching the live core.
     fixtures.apply_status = { desired_generation: 44, apply_state: 'failed', error: { code: 'check_failed' } }
@@ -812,8 +827,28 @@ async function run() {
     await page.getByText(/配置已保存，但应用失败/).first().waitFor()
     assert.equal(await page.evaluate(() => sessionStorage.getItem('hako.pending')), null)
     delete fixtures.config_save
-    delete fixtures.apply_status
+    // A failed switch leaves the previous profile running even though the list
+    // already marks the new profile as selected.
+    const runningJSON = JSON.stringify({ log: { level: 'warn' }, route: { final: 'DIRECT' } }, null, 2) + '\n'
+    fixtures.apply_status = { running: true, running_profile: 'previous', applied_generation: 43, apply_state: 'failed' }
+    fixtures.config_runtime = ({ profile }) => {
+      assert.equal(profile, 'previous')
+      return { content: runningJSON, generation: 43 }
+    }
     await go('profiles')
+    const runtime = page.getByLabel('当前运行配置 JSON')
+    assert.equal(await runtime.inputValue(), runningJSON)
+    assert.ok(await runtime.evaluate(el => el.readOnly))
+    await page.getByRole('heading', { name: '当前运行配置 · previous' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: '本机配置' }).count(), 0)
+    await click('编辑')
+    const profileJSON = JSON.parse(await modal.getByLabel('sing-box JSON').inputValue())
+    assert.equal(profileJSON.log.level, 'info')
+    assert.ok(profileJSON.inbounds.some(entry => entry.tag === 'mixed-in'))
+    assert.equal(profileJSON.services[0].listen_port, 19091)
+    assert.equal(profileJSON.experimental.cache_file.cache_id, 'temporary')
+    assert.equal(profileJSON.experimental.clash_api.external_controller, '127.0.0.1:19090')
+    await click('取消')
     await click('从默认模板新建')
     await input('profile', 'title').fill('temporary-profile')
     await save()
@@ -891,7 +926,7 @@ async function run() {
     // Exercise existing native values with intentionally omitted defaults.
     const snapshot = await call('config_read', { scope: 'profile' })
     const socks = { type: 'socks', tag: '2', server: '192.0.2.21', server_port: 1080,
-      bind_interface: 'lo', domain_resolver: { server: '系统 DNS', timeout: '4s' }, udp_over_tcp: { enabled: true } }
+      bind_interface: 'lo', domain_resolver: { server: 'System DNS', timeout: '4s' }, udp_over_tcp: { enabled: true } }
     const tls = { enabled: true, utls: { enabled: true } }
     const result = await call('config_save', { scope: 'profile', profile: snapshot.name, revision: snapshot.revision, ops: [
       { kind: 'outbound', id: 'numeric', action: 'add', value: socks },
@@ -958,13 +993,13 @@ async function run() {
     }
 
     // A different client enables a listener after the UI has checked the old snapshot.
-    const device = await call('config_read', { scope: 'inbound' })
-    const other = await call('config_save', { scope: 'inbound', revision: device.revision, ops: [
+    const snapshotBeforeEdit = await call('config_read', { scope: 'profile' })
+    const other = await call('config_save', { scope: 'profile', profile: snapshotBeforeEdit.name, revision: snapshotBeforeEdit.revision, ops: [
       { kind: 'inbound', id: 'mixed_other', action: 'add', value: { ...listener.value, tag: 'other' }, extra: { enabled: false } }
     ] })
     assert.ok(other.saved)
     await go('inbounds')
-    const competing = await call('config_save', { scope: 'inbound', revision: other.revision, ops: [
+    const competing = await call('config_save', { scope: 'profile', profile: snapshotBeforeEdit.name, revision: other.revision, ops: [
       { kind: 'inbound', id: 'mixed_other', action: 'set', extra: { enabled: true } }
     ] })
     assert.ok(competing.saved)
@@ -973,7 +1008,7 @@ async function run() {
     await page.getByText(/配置已更新，请刷新/).first().waitFor()
     assert.equal(calls.slice(startCalls).filter(m => m === 'luci.hako.config_save').length, 1)
     assert.deepEqual(failures, ['config_save: revision_conflict'])
-    assert.equal((await read('inbound', 'mixed-in', 'inbound')).extra.enabled, false)
+    assert.equal((await read('inbound', 'mixed-in')).extra.enabled, false)
     assert.ok((await call('verify')).valid, 'sing-box rejected the regression fixtures')
     console.log('LuCI private bus: ' + routes.length + ' views, ' + Object.values(sections).flat().length + ' internal tabs, ' + operations.length + ' saved transactions and config_preview passed')
   } finally {

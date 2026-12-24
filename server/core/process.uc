@@ -12,6 +12,15 @@ export const base = '/var/run/hako';
 const runs = base + '/run/';
 let bus;
 
+// Read the managed binary, which may be newer than the package minimum.
+export function core_version() {
+  const proc = fs.popen(`${CORE} version 2>/dev/null`, 'r');
+  if (!proc) return null;
+  const output = proc.read('all') ?? '';
+  if (proc.close() != 0) return null;
+  return match(output, /^sing-box version ([0-9][0-9A-Za-z._+-]*)(\n|$)/)?.[1];
+};
+
 export function switch_lock() {
   const lock = fs.open(base + '/switch.lock', 'a', 0600);
   require_ok(lock && lock.lock('x'));

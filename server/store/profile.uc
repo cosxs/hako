@@ -3,11 +3,11 @@
 import * as fs from 'fs';
 import { instance, checked_plan } from '../core/process.uc';
 import { cursor } from 'uci';
-import { ROOT, seed, read_items, set_profile } from '../config/native.uc';
+import { ROOT, seed, set_profile } from '../config/native.uc';
 import { sha256 } from 'digest';
 import { settings as editor_settings } from '../config/editor.uc';
 import { commit, contents, hashes, read_settings, open_store, require_ok, profile_key } from './transaction.uc';
-import { active_profile, compile, defaults, document, profiles, references, snapshot } from '../config/model.uc';
+import { active_profile, compile, defaults, document, references, snapshot } from '../config/model.uc';
 import { list_profiles, modify } from './catalog.uc';
 import { sources, fetch_source, check_source, publish_source, settle_source } from '../subscription/sources.uc';
 
@@ -47,9 +47,9 @@ function result(current, data) {
 
 /**
  * @param {uci.cursor} db
- * @param {{device: string}} data
+ * @param {object} data
  * @param {object} current
- * @param {{method: string, device: boolean, kind: string, tag: string, inbound_id: string, draft: string}} req
+ * @param {{method: string, kind: string, tag: string, draft: string}} req
  * @param {string} name
  */
 function query(db, data, current, req, name) {
@@ -62,25 +62,16 @@ function query(db, data, current, req, name) {
     const good = document(fs.readfile(ROOT + '/recovery.json')).good;
     require_ok(active.pid && good?.id === active.id && good.profile === name, 'not_running');
     // Export the running generation, which can differ from the latest edit.
-    return { content: sprintf('%.J\n', checked_plan(active.id)), generation: good.generation };
+    return { content: sprintf('%.2J\n', checked_plan(active.id)), generation: good.generation };
   }
   if (method == 'profile_export')
-    return result(current, { content: req.device ? data.device : data[key] });
+    return result(current, { content: data[key] });
   if (method == 'config_defaults') return { items: defaults(db, data, name, req.kind) };
   if (method == 'config_references') {
-    const refs = [];
-    for (let owner in profiles(db)) {
-      const generated = compile(db, data, owner, false);
-      for (let link in references(db, data, owner, generated, false))
-        if ((!req.tag || link.tag == req.tag) && (!req.kind || link.kind == req.kind)) push(refs, link);
-    }
-    if (req.inbound_id) {
-      const row = filter(read_items(db, '@device', document(data.device)), v => v.kind == 'inbound' && v.id == req.inbound_id)[0];
-      require_ok(row, 'not_found');
-      return { users: uniq(map(filter(refs, r => r.kind in ['inbound','origin'] && r.tag == row.value.tag),
-        r => r.profile + ' · ' + r.source + ' · ' + r.field)) };
-    }
-    return { references: refs };
+    const generated = compile(db, data, name, false);
+    const refs = references(db, data, name, generated, false);
+    return { references: filter(refs, link =>
+      (!req.tag || link.tag == req.tag) && (!req.kind || link.kind == req.kind)) };
   }
   const generated = compile(db, data, name, false, req.draft ? document(req.draft) : null);
   if (method == 'group_state') return generated.report;
@@ -133,7 +124,6 @@ function execute(kind, root, app, job, req) {
   if (!current) {
     for (let key, bytes in data) require_ok(bytes == null, 'unmanaged_data');
     data.profile = fs.readfile(app + '/template/default.json');
-    data.device = fs.readfile(app + '/template/sing-box.json');
     data.settings = initial;
   }
   const db = settings(job, data.settings);
@@ -146,7 +136,6 @@ function execute(kind, root, app, job, req) {
     db.set('hako', 'logs', 'auto_clean', '1');
     db.set('hako', 'logs', 'retention_days', '7');
     seed(db, 'default', document(data.profile));
-    seed(db, '@device', document(data.device));
     db.set('hako', 'router', 'hako');
     db.set('hako', 'router', 'proxy', '1');
     db.set('hako', 'router', 'dns', '1');
@@ -158,7 +147,6 @@ function execute(kind, root, app, job, req) {
     // Only a snapshot rebuild or audit may accept external edits.
     if (!(kind in ['snapshot','audit'])) return result(current, { error: 'revision_conflict' });
     document(data[profile_key(active)]);
-    document(data.device);
     current = commit(tx, data, {}, current.desired_generation + 1, digest, enabled);
   }
   require_ok(db.get('hako', 'profile_' + active), 'settings_invalid');

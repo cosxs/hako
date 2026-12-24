@@ -1,5 +1,4 @@
-// Native profile storage. The device fragment and the profile are independent
-// documents. Only UI state, identities and provider settings belong in UCI.
+// One native sing-box document per profile. UCI stores only Hako settings and extensions.
 'use strict';
 import { readfile, realpath } from 'fs';
 
@@ -164,7 +163,7 @@ function extension_keys(kind) {
   const fields = [];
   if (kind in [ 'inbound', 'dns_rule', 'route_rule' ]) push(fields, 'builtin');
   if (kind in [ 'inbound', 'outbound' ]) push(fields, 'hidden');
-  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set', 'profile_service' ])
+  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set', 'service' ])
     push(fields, 'enabled');
   if (kind == 'outbound') push(fields, ...EXTRA);
   return fields;
@@ -247,7 +246,8 @@ function read_items(uci, owner, doc, runtime) {
       if (ext?.[k] != null) extra[k] = ext[k];
     if (kind == 'outbound' && value.type in GROUPS) group_extra(extra);
     let id = ext?.id || key;
-    if (used[id] || (!ext?.id && reserved[id])) {
+    if (kind == 'inbound' && value.type == 'tun' && !used.tun) id = 'tun';
+    if (used[id] || (id == key && !ext?.id && reserved[id])) {
       let n = 0;
       id = key;
       while (used[id] || reserved[id]) id = key + '_' + (++n);
@@ -255,25 +255,20 @@ function read_items(uci, owner, doc, runtime) {
     used[id] = true;
     push(items, { kind, value, id, extra });
   }
-  if (owner == '@device') {
-    add('log', doc.log);
-    for (let v in doc.inbounds ?? []) add('inbound', v);
-    for (let v in doc.services ?? []) if (v.type == 'api') add('service', v);
-    for (let k in [ 'cache_file', 'clash_api' ]) add(k, doc.experimental?.[k]);
-  } else {
-    // The local API is overlaid at runtime. Preserve the profile's services in order.
-    for (let v in doc.services ?? []) add('profile_service', v);
-    add('dns', doc.dns);
-    for (let v in doc.dns?.servers ?? []) add('dns_server', v);
-    for (let v in doc.dns?.rules ?? []) add('dns_rule', v);
-    add('ntp', doc.ntp);
-    for (let v in doc.http_clients ?? []) add('http_client', v);
-    for (let v in doc.outbounds ?? []) add('outbound', v);
-    for (let v in doc.endpoints ?? []) add('endpoint', v);
-    add('route', doc.route);
-    for (let v in doc.route?.rule_set ?? []) add('rule_set', v);
-    for (let v in doc.route?.rules ?? []) add('route_rule', v);
-  }
+  add('ntp', doc.ntp);
+  add('log', doc.log);
+  for (let v in doc.inbounds ?? []) add('inbound', v);
+  for (let v in doc.services ?? []) add('service', v);
+  for (let k in [ 'cache_file', 'clash_api' ]) add(k, doc.experimental?.[k]);
+  add('dns', doc.dns);
+  for (let v in doc.dns?.servers ?? []) add('dns_server', v);
+  for (let v in doc.dns?.rules ?? []) add('dns_rule', v);
+  for (let v in doc.http_clients ?? []) add('http_client', v);
+  for (let v in doc.outbounds ?? []) add('outbound', v);
+  for (let v in doc.endpoints ?? []) add('endpoint', v);
+  add('route', doc.route);
+  for (let v in doc.route?.rule_set ?? []) add('rule_set', v);
+  for (let v in doc.route?.rules ?? []) add('route_rule', v);
   return items;
 }
 
@@ -353,7 +348,7 @@ function match_endpoints(previous, next) {
     const signature = key(row);
     const matches = filter(candidates, (s) => key(s) === signature);
     if (length(matches) != 1 || length(filter(added, (s) => key(s) === signature)) != 1)
-      die('无法确认端点身份，请在端点配置中单独改名');
+      die('无法确认端点身份，请在「端点」页单独改名');
     const prior = matches[0];
     row.id = prior.id;
     row.extra = prior.extra;
@@ -362,16 +357,13 @@ function match_endpoints(previous, next) {
   return renamed;
 }
 
-// Device JSON has no IDs. Match unchanged tags first, then only unambiguous
-// tag-only edits. Never pair listeners by their position in an array.
+// Preserve listener identities on unambiguous raw edits within this profile.
 /**
- * @param {uci.cursor} uci
- * @param {object} current
- * @param {object} next
+ * @param {array} before
+ * @param {array} items
  */
-function save_device_items(uci, current, next) {
-  const items = read_items(uci, '@device', next);
-  const old = filter(read_items(uci, '@device', current), (i) => i.kind == 'inbound');
+function match_inbounds(before, items) {
+  const old = filter(before, (i) => i.kind == 'inbound');
   const rows = filter(items, (i) => i.kind == 'inbound');
   const tags = {};
   const pending = [];
@@ -393,7 +385,7 @@ function save_device_items(uci, current, next) {
     push(pending, row);
   }
   if (!builtin && length(filter(old, (i) => i.id == 'tun' && i.value.type == 'tun')))
-    die('内置 TUN 不允许删除或修改标签，请在入站配置中停用');
+    die('内置 TUN 不允许删除或修改标签，请在「入站」页停用');
 
   const removed = filter(old, (i) => !length(filter(rows, (r) => r.value.tag === i.value.tag)));
   for (let row in pending) {
@@ -404,18 +396,14 @@ function save_device_items(uci, current, next) {
     }
     if (!(v.type in [ 'mixed', 'tproxy' ])) continue;
     const previous = filter(removed, (i) => i.value.type == v.type);
-    if (!length(previous)) {
-      row.extra.enabled = '0';
-      continue;
-    }
+    if (!length(previous)) continue;
     const key = without_tag(v);
     const matches = filter(previous, (i) => without_tag(i.value) == key);
     if (length(matches) != 1 || length(filter(pending, (i) => without_tag(i.value) == key)) != 1)
-      die('无法确认入站身份，请在入站配置中单独改名');
+      die('无法确认入站身份，请在「入站」页单独改名');
     row.id = matches[0].id;
     row.extra = matches[0].extra;
   }
-  save_extras(uci, '@device', items);
 }
 
 /**
@@ -447,11 +435,10 @@ function route_marker(rule) {
 
 /**
  * @param {object} doc
- * @param {boolean} device
  * @returns {array}
  */
-function template_items(doc, device) {
-  const items = read_items(null, device ? '@device' : '@template', doc);
+function template_items(doc) {
+  const items = read_items(null, '@template', doc);
   const dnsMarks = [ 'service_binding', 'fakeip' ];
   let dnsIndex = 0;
   for (let item in items) {
@@ -465,7 +452,6 @@ function template_items(doc, device) {
       item.id = lc(v.tag);
       if (item.id in [ 'direct', 'global' ]) item.extra.hidden = '1';
     }
-    if (k == 'inbound' && v.type == 'tun') item.id = 'tun';
   }
   return items;
 }
@@ -476,23 +462,22 @@ function template_items(doc, device) {
  * @param {object} doc
  */
 function seed(uci, owner, doc) {
-  const items = template_items(doc, owner == '@device');
+  const items = template_items(doc);
   save_extras(uci, owner, items);
   return items;
 }
 
 export { ROOT, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_service_listener, tailscale_directory, tailscale_base, state_path,
   match_endpoints, without_tag,
-  array, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
+  array, read_items, save_extras, match_inbounds, set_profile, seed, template_items, extension_keys };
 
 // Reassemble the arrays owned by the editor. All other keys, including new
 // core features, stay on the original object. Preserve absent sections.
 /**
  * @param {SingBoxConfig} doc
  * @param {array} items
- * @param {boolean} device
  */
-function assemble(doc, items, device) {
+function assemble(doc, items) {
   /** @param {string} k */
   function entries(k) { return map(filter(items, (i) => i.kind == k), (i) => i.value); }
   /**
@@ -503,37 +488,32 @@ function assemble(doc, items, device) {
   function put(obj, name, values) {
     if (length(values) || exists(obj, name)) obj[name] = values;
   }
-  if (device) {
-    const log = entries('log')[0];
-    if (log) doc.log = log;
-    put(doc, 'inbounds', entries('inbound'));
-    const services = entries('service');
-    if (length(services)) doc.services = services;
-    else delete doc.services;
-    for (let key in [ 'cache_file', 'clash_api' ]) {
-      const v = entries(key)[0];
-      if (v) {
-        doc.experimental ??= {};
-        doc.experimental[key] = v;
-      }
+  for (let k in [ 'log', 'ntp' ]) {
+    const value = entries(k)[0];
+    if (value) doc[k] = value;
+  }
+  for (let k in [ 'cache_file', 'clash_api' ]) {
+    const value = entries(k)[0];
+    if (value) {
+      doc.experimental ??= {};
+      doc.experimental[k] = value;
     }
-  } else {
-    const dns = entries('dns')[0], route = entries('route')[0];
-    if (dns || length(entries('dns_server')) || length(entries('dns_rule'))) {
-      doc.dns = dns ?? {};
-      put(doc.dns, 'servers', entries('dns_server'));
-      put(doc.dns, 'rules', entries('dns_rule'));
-    }
-    if (route || length(entries('rule_set')) || length(entries('route_rule'))) {
-      doc.route = route ?? {};
-      put(doc.route, 'rule_set', entries('rule_set'));
-      put(doc.route, 'rules', entries('route_rule'));
-    }
-    if (entries('ntp')[0]) doc.ntp = entries('ntp')[0];
-    put(doc, 'http_clients', entries('http_client'));
-    put(doc, 'outbounds', entries('outbound'));
-    put(doc, 'endpoints', entries('endpoint'));
-    put(doc, 'services', entries('profile_service'));
+  }
+  for (let k in [ 'inbound', 'outbound', 'endpoint', 'http_client' ])
+    put(doc, k + 's', entries(k));
+  const services = entries('service');
+  if (length(services)) doc.services = services;
+  else delete doc.services;
+  const dns = entries('dns')[0], route = entries('route')[0];
+  if (dns || length(entries('dns_server')) || length(entries('dns_rule'))) {
+    doc.dns = dns ?? {};
+    put(doc.dns, 'servers', entries('dns_server'));
+    put(doc.dns, 'rules', entries('dns_rule'));
+  }
+  if (route || length(entries('route_rule')) || length(entries('rule_set'))) {
+    doc.route = route ?? {};
+    put(doc.route, 'rule_set', entries('rule_set'));
+    put(doc.route, 'rules', entries('route_rule'));
   }
   return doc;
 }

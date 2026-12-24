@@ -2,12 +2,12 @@
 import { update_references } from '../config/references.uc';
 
 import * as fs from 'fs';
-import { ROOT, array, read_items, save_extras, save_device_items, seed, set_profile, match_endpoints,
+import { ROOT, array, read_items, save_extras, match_inbounds, seed, set_profile, match_endpoints,
   state_path, tailscale_directory, GROUPS, without_tag } from '../config/native.uc';
-import { change_profile, change_inbounds, change_settings, check_dns_servers,
+import { change_profile, change_settings, check_dns_servers,
   check_clash_controller } from '../config/editor.uc';
 import { profile_key, cache_key, require_ok } from './transaction.uc';
-import { active_profile, profiles, document, cached, rewrite_listeners, validate } from '../config/model.uc';
+import { active_profile, profiles, document, cached, validate } from '../config/model.uc';
 import { validate_ntp } from '../config/ntp.uc';
 
 /**
@@ -66,6 +66,7 @@ function parse(text) {
     doc.route?.rules, doc.route?.rule_set, doc.dns?.servers, doc.dns?.rules])
     if (a != null) require_ok(type(a) == 'array' && !length(filter(a, v => type(v) != 'object')), 'invalid_file');
   if (doc.ntp) validate_ntp(doc.ntp);
+  if (doc.experimental?.clash_api) check_clash_controller(doc.experimental.clash_api.external_controller);
   return doc;
 }
 
@@ -112,17 +113,16 @@ export function create(db, data, req, app) {
  * @param {object} data
  * @param {string} name
  * @param {object} original
- * @param {object} site
  * @param {string|null} text
  */
-function raw_profile(db, data, name, original, site, text) {
+function raw_profile(db, data, name, original, text) {
   const next = parse(text);
   const old = read_items(db, name, original), rows = read_items(db, name, next);
   match_endpoints(old, rows);
-  const local = db.get('hako', 'main', 'profile') === name ? read_items(db, '@device', site) : [];
+  match_inbounds(old, rows);
   // Only a unique tag-only edit may inherit another row's ID and extensions.
   // Never associate two indistinguishable rows by position.
-  const named = ['dns_server','http_client','outbound','rule_set','profile_service'];
+  const named = ['dns_server','http_client','outbound','rule_set','service'];
   const oldKeys = {}, newKeys = {};
   for (let row in old) oldKeys[row.kind + '/' + row.value.tag] = true;
   for (let row in rows) newKeys[row.kind + '/' + row.value.tag] = true;
@@ -146,7 +146,7 @@ function raw_profile(db, data, name, original, site, text) {
     if (row.id in ['direct', 'global'] && row.kind == 'outbound' && !kept) die('请保留内置出站');
   }
   const before = format(next);
-  update_references(old, rows, local);
+  update_references(old, rows);
   save_extras(db, name, rows);
   data[profile_key(name)] = before === format(next) ? text : format(next);
 }
@@ -202,10 +202,10 @@ function reconcile_sources(db, data, name, old, next) {
 }
 
 // Both document and form editors stage in memory. No file is published until
-// the complete affected set (including shared device references) is valid.
+// the edited profile and its references are valid.
 /**
  * @param {uci.cursor} db
- * @param {{device: string}} data
+ * @param {object} data
  * @param {ProfileMutation} request
  * @param {string} app
  */
@@ -214,12 +214,12 @@ export function modify(db, data, request, app) {
   const method = request.method;
   if (method == 'mode_set') {
     const profile = document(data[profile_key(active)]);
-    const api = document(data.device).experimental?.clash_api;
+    const api = profile.experimental?.clash_api;
     const rules = [ ...(profile.route?.rules ?? []), ...(profile.dns?.rules ?? []) ];
     const allowed = [api?.default_mode || 'Rule', ...map(rules, rule => rule.clash_mode)];
     const mode = request.mode;
     require_ok(type(mode) == 'string' && mode && mode in allowed && !match(mode, /[\r\n]/), 'invalid_field:mode');
-    require_ok(db.set('hako', 'main', 'mode', mode));
+    require_ok(db.set('hako', 'profile_' + active, 'mode', mode));
     return { name: active, runtime: true };
   }
   if (method in ['profile_create','profile_import','profile_copy','remote'])
@@ -240,33 +240,14 @@ export function modify(db, data, request, app) {
       change_settings(db, request.changes);
       return { name, runtime: !!request.changes?.router };
     }
-    const originalDevice = data.device;
-    const site = document(data.device), doc = document(data[key]);
-    const beforeSite = format(site), before = format(doc);
-    if (scope == 'inbound' || scope == 'device') {
-      const old = filter(read_items(db, '@device', site), i => i.kind == 'inbound');
-      if (scope == 'device') {
-        const next = parse(request.content);
-        for (let k in next) require_ok(k in ['log','inbounds','services','experimental'], 'invalid_scope');
-        for (let key in next.experimental ?? {}) require_ok(key in ['clash_api','cache_file'], 'invalid_scope');
-        for (let entry in next.services ?? []) require_ok(entry.type == 'api', 'invalid_scope');
-        check_clash_controller(next.experimental?.clash_api?.external_controller);
-        save_device_items(db, site, next);
-        rewrite_listeners(db, data, old, next);
-        data.device = format(next);
-      } else {
-        change_inbounds(db, site, request.ops ?? []);
-        rewrite_listeners(db, data, old, site);
-        if (beforeSite != format(site)) data.device = format(site);
-      }
-      runtime = true;
-    } else if (scope == 'raw') {
-      require_ok(!remote, 'read_only');
-      raw_profile(db, data, name, doc, site, request.content);
-      if (format(site) != beforeSite) data.device = format(site);
+    require_ok(!remote, 'read_only');
+    const doc = document(data[key]);
+    if (scope == 'raw') {
+      raw_profile(db, data, name, doc, request.content);
       runtime = name == active;
     } else {
       require_ok(scope == 'profile' && active == name, 'invalid_scope');
+      const before = format(doc);
       const ops = [];
       for (let op in request.ops) {
         if (op.kind == 'profile' && op.action == 'set' && op.id == name)
@@ -274,24 +255,19 @@ export function modify(db, data, request, app) {
         else push(ops, op);
       }
       if (length(ops)) {
-        const result = change_profile(db, name, doc, site, ops);
+        const result = change_profile(db, name, doc, ops);
         if (doc.ntp) validate_ntp(doc.ntp);
-        const updated = format(doc), device = format(site);
+        const updated = format(doc);
         if (updated != before) data[key] = updated;
-        if (device != beforeSite) data.device = device;
         if (result.row) {
           if (length(request.ops) == 1) row = result.row;
-          // The native documents have already been serialized. Validate the
-          // exact same rows, including detour and resolver references.
-          edited = { profile: doc, device: site, rows: result.source, local: result.local };
+          edited = { profile: doc, rows: result.source };
         } else downloads = reconcile_sources(db, data, name, result.previous, result.source);
-        runtime = updated != before || device != beforeSite ||
+        runtime = updated != before ||
           length(filter(ops, op => op.extra != null || op.action != 'set')) > 0;
       }
     }
-    if (data.device != null && (scope in ['inbound','device'] || data.device !== originalDevice)) {
-      for (let other in profiles(db)) validate(db, data, other, false, other == name ? edited : null);
-    } else validate(db, data, name, false, edited);
+    validate(db, data, name, false, edited);
   } else die('invalid_request');
   return { name, runtime, downloads, row };
 };

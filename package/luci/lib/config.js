@@ -52,12 +52,11 @@ async function commit(source, params, reload = true) {
 async function save(source, edits) {
   const ops = (Array.isArray(edits) ? edits : [edits]).filter(Boolean);
   if (!ops.length) return false;
-  if (source.readonly && ops.some(op => !['log', 'service', 'cache_file', 'clash_api', 'inbound'].includes(op.kind)))
-    throw new Error(api.messages.read_only);
-  const scope = ops[0].kind === 'inbound' ? 'inbound' : 'profile';
+  if (source.readonly) throw new Error(api.messages.read_only);
+  if (!source.name) throw new Error('请重新读取当前配置');
   // Only an order-only transaction can keep using the same rows and tags.
   const reorder = ops.length === 1 && ops[0].action === 'order';
-  const result = await commit(source, { scope, profile: source.name || '', ops }, !reorder && !source.onSaved);
+  const result = await commit(source, { scope: 'profile', profile: source.name, ops }, !reorder && !source.onSaved);
   if (source.onSaved) {
     await source.onSaved(result, reorder);
     return false; // The page refreshed in place, no full reload needed.
@@ -89,17 +88,13 @@ function edit(kind, row, next, id = kind) {
   if (Object.keys(value).length || unset.length) return { kind, id: row.id, action: 'set', value, unset };
 }
 
-// The server walks the rendered reference graph, including nested rules and
-// device-wide references. Group membership is pruned by the editor on delete.
+// Group membership is pruned by the editor on delete.
 async function checkReferences(profile, item) {
-  if (item.kind === 'inbound') {
-    const { users } = await api.call('config_references', { inbound_id: item.id });
-    if (users.length) throw new Error('请先修改引用此入站的配置：' + users.join('、'));
-    return;
-  }
+  if (!item.value.tag) return;
   const kinds = item.kind === 'endpoint' ? ['outbound', 'endpoint', 'origin'] :
-    item.kind === 'outbound' ? ['outbound', 'group'] : [item.kind];
-  const params = { tag: item.value.tag };
+    item.kind === 'outbound' ? ['outbound', 'group'] :
+    item.kind === 'inbound' ? ['inbound', 'origin'] : [item.kind];
+  const params = { profile: profile.name, tag: item.value.tag };
   if (kinds.length === 1) params.kind = item.kind;
   const { references } = await api.call('config_references', params);
   const refs = references.filter(r => r.profile === profile.name && kinds.includes(r.kind) &&

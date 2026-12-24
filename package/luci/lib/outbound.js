@@ -35,7 +35,7 @@ function name(binding, profile, item, endpoint = false) {
     const tag = name.trim();
     if (!tag) return '请填写标签';
     if (occupied.has(tag)) return '该标签已被节点、策略组、订阅或端点使用';
-    if (endpoint && (tag === 'dns-in' || profile.inbound_tags?.includes(tag))) return '端点标签已被入站使用';
+    if (endpoint && (tag === 'dns-in' || profile.items.some(s => s.kind === 'inbound' && s.value.tag === tag))) return '端点标签已被入站使用';
     return true;
   };
 }

@@ -142,12 +142,12 @@ config extension
   option hidden '1'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'inbound_6704dfa0'
   option id 'tun'
   option enabled '0'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'inbound_ff5f56b7'
   option id 'tproxy'

@@ -267,16 +267,16 @@ config extension
   option hidden '1'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'inbound_6704dfa0'
   option id 'tun'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'service_0b87b8fd'
   option id 'api'
 
 config extension
-  option owner '@device'
+  option owner 'default'
   option key 'service_467df1a7'
   option id 'plain'

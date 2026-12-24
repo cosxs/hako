@@ -2,6 +2,12 @@
 import * as loop from 'uloop';
 import * as http from 'uclient';
 import * as fs from 'fs';
+import { core_version } from '../core/process.uc';
+
+function default_agent() {
+  const version = core_version();
+  return version ? 'sing-box/' + version : 'sing-box';
+}
 
 // A single bounded request in a disposable worker. Neither the URL nor the
 // User-Agent goes through an executable argument, shell, or diagnostic log.
@@ -11,6 +17,7 @@ import * as fs from 'fs';
  * @param {string} file
  */
 export function download(url, agent, file) {
+  const userAgent = agent || default_agent();
   const limit = 1048576;
   const out = fs.open(file, 'w', 0600);
   if (!out) die('storage_error');
@@ -48,7 +55,7 @@ export function download(url, agent, file) {
   const deadline = loop.timer(23000, fail) ?? die('timer_failed');
   if (client && client.ssl_init({ ca_files: ['/etc/ssl/certs/ca-certificates.crt'], verify: true }) &&
       client.set_timeout(20000) && client.connect() &&
-      client.request('GET', { headers: { 'User-Agent': agent || 'Hako' } }))
+      client.request('GET', { headers: { 'User-Agent': userAgent } }))
     loop.run();
   deadline.cancel();
   if (client) client.free();

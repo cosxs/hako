@@ -215,6 +215,6 @@ config extension
   option policy_regex_filter 'JP'
 
 config extension
-  option owner '@device'
+  option owner 'sub'
   option key 'inbound_6704dfa0'
   option id 'tun'

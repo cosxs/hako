@@ -14,7 +14,7 @@ while (true) {
     request += bytes;
   }
   const body = fs.readfile(ARGV[0] + '/response') ?? '{}';
-  fs.writefile(ARGV[0] + '/accepted', index(request, 'HakoFixture') >= 0 ? 'yes' : 'no');
+  fs.writefile(ARGV[0] + '/accepted', match(request, /\r\nUser-Agent:[ \t]*([^\r\n]*)\r\n/i)?.[1] ?? '');
   if (fs.stat(ARGV[0] + '/slow')) sleep(2000);
   stream.send(sprintf('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: %d\r\n\r\n%s', length(body), body));
   sleep(100);

@@ -13,7 +13,7 @@ export function require_ok(ok, reason) {
   if (!ok) die(reason || 'storage_error');
 };
 
-const fixed = ['device', 'settings'];
+const fixed = ['settings'];
 
 /**
  * @typedef {object} Store
@@ -46,7 +46,6 @@ export function cache_key(name, id) {
  * @param {string} key
  */
 function resolve(root, key) {
-  if (key == 'device') return root + '/sing-box.json';
   if (key == 'settings') return root == '/etc/hako' ? '/etc/config/hako' : root + '/config/hako';
   if (key == 'profile') return root + '/profiles/default.json';
   const parts = split(key, '.');

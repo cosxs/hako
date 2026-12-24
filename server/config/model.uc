@@ -1,7 +1,7 @@
 'use strict';
 import { update_references } from './references.uc';
 
-import { read_items, array, GROUPS, assemble, save_extras, tailscale_base } from './native.uc';
+import { read_items, array, GROUPS, tailscale_base } from './native.uc';
 import { item_view, settings, default_dns_rules } from './editor.uc';
 import { render } from './render.uc';
 import { profile_key, cache_key, require_ok } from '../store/transaction.uc';
@@ -59,22 +59,22 @@ export function cached(data, name, group) {
 // Read from one immutable input set. The renderer mutates only these copies.
 /**
  * @param {uci.cursor} db
- * @param {{device: string}} data
+ * @param {object} data
  * @param {string} name
  * @param {boolean} pending
  */
 function documents(db, data, name, pending) {
   const remote = data[cache_key(name, '_remote')];
   const staged = pending && remote && db.get('hako','profile_' + name,'type') == 'remote' ? document(remote).pending : null;
-  const profile = document(staged?.text ?? data[profile_key(name)]), device = document(data.device);
-  return { profile, device, rows: read_items(db, name, profile), local: read_items(db, '@device', device) };
+  const profile = document(staged?.text ?? data[profile_key(name)]);
+  return { profile, rows: read_items(db, name, profile) };
 }
 
 /**
  * @param {uci.cursor} db
  * @param {object} data
  * @param {string} name
- * @param {{profile: object, device: object, rows: array, local: array}} inputs
+ * @param {{profile: object, rows: array}} inputs
  * @param {boolean} pending
  * @param {{source: string}} [draft]
  */
@@ -88,8 +88,7 @@ function build(db, data, name, inputs, pending, draft) {
     const source = (pending && record?.pending) || record?.active;
     if (source?.doc) sources[item.id] = source.doc;
   }
-  return render(db, name, inputs.profile, inputs.device,
-    { sources, draft, quiet: true, rows: inputs.rows, local: inputs.local });
+  return render(db, name, inputs.profile, { sources, draft, quiet: true, rows: inputs.rows });
 }
 
 /**
@@ -127,9 +126,8 @@ function check_names(items) {
 export function references(db, data, name, result, strict) {
   const config = result.config;
   const rows = read_items(null, name, config, true);
-  const local = read_items(null, '@device', config, true);
   const tags = { inbound: {}, origin: {}, endpoint: {}, dns_server: {}, outbound: {}, group: {}, http_client: {}, rule_set: {} };
-  for (let item in [...rows, ...local]) {
+  for (let item in rows) {
     const tag = item.value.tag;
     if (!tag || !tags[item.kind]) continue;
     tags[item.kind][tag] = true;
@@ -151,7 +149,7 @@ export function references(db, data, name, result, strict) {
     if (!strict) push(refs, { profile: name, source, field, kind, tag, valid });
     if (strict && !valid) die(source + ' 的 ' + field + ' 引用了不可用的 ' + tag);
   }
-  update_references([], rows, local, visit);
+  update_references([], rows, visit);
   if (strict) return refs;
   // Dynamic group links exist only in UCI. The rendered graph already
   // includes explicit members and subscription nodes.
@@ -172,7 +170,6 @@ export function references(db, data, name, result, strict) {
 export function validate(db, data, name, pending, edited) {
   const inputs = edited ?? documents(db, data, name, pending);
   check_names(inputs.rows);
-  check_names(inputs.local);
   const result = build(db, data, name, inputs, pending);
   if (length(result.issues)) die(result.issues[0]);
   references(db, data, name, result, true);
@@ -187,11 +184,7 @@ export function validate(db, data, name, pending, edited) {
  */
 export function snapshot(db, data, name, current) {
   const inputs = documents(db, data, name, false);
-  const rows = array(inputs.rows), local = array(inputs.local);
-  const ntp = filter(rows, (i) => i.kind == 'ntp');
-  const items = map([...ntp, ...filter(rows, (i) => i.kind != 'ntp'),
-    ...filter(local, (i) => i.kind != 'inbound')], item_view);
-  const inbounds = map(filter(local, (i) => i.kind == 'inbound'), item_view);
+  const items = map(array(inputs.rows), item_view);
   for (let item in items) {
     if (!item.extra.subscription?.policy_path) continue;
     const record = cached(data, name, item);
@@ -204,11 +197,10 @@ export function snapshot(db, data, name, current) {
     for (let node in list)
       if (node.endpoint) push(subscription_endpoints, { source: id, tag: node.tag, type: node.endpoint, ...(node.peers ? { peers: node.peers } : {}) });
   return {
-    name, revision: current.revision, desired_generation: current.desired_generation, items, inbounds,
+    name, revision: current.revision, desired_generation: current.desired_generation, items,
     readonly: db.get('hako', 'profile_' + name, 'type') == 'remote',
     title: db.get('hako', 'profile_' + name, 'title'), settings: settings(db), groups: report,
-    mode: db.get('hako', 'main', 'mode') ?? '', tailscale_base: tailscale_base(name),
-    inbound_tags: map(filter(inbounds, (i) => i.value.tag), (i) => i.value.tag), subscription_endpoints
+    mode: db.get('hako', 'profile_' + name, 'mode') ?? '', tailscale_base: tailscale_base(name), subscription_endpoints
   };
 };
 
@@ -222,30 +214,4 @@ export function defaults(db, data, name, kind) {
   require_ok(kind == 'dns_rule', 'invalid_scope');
   const current = read_items(db, name, document(data[profile_key(name)]));
   return map(default_dns_rules(current), item_view);
-};
-
-// A shared inbound rename affects every document and the API listener.
-/**
- * @param {uci.cursor} db
- * @param {object} data
- * @param {array} before
- * @param {object} after
- */
-export function rewrite_listeners(db, data, before, after) {
-  const local = read_items(db, '@device', after);
-  // Process the shared listeners once, avoiding a second rename in a swap.
-  update_references(before, [], local);
-  assemble(after, local, true);
-  save_extras(db, '@device', local);
-  for (let name in profiles(db)) {
-    const key = profile_key(name), profile = document(data[key]);
-    const rows = read_items(db, name, profile);
-    const original = sprintf('%J', profile);
-    const links = map(local, (i) => ({ ...i, value: { type: i.value.type, tag: i.value.tag } }));
-    update_references(before, rows, links);
-    if (original === sprintf('%J', profile)) continue;
-    require_ok(db.get('hako', 'profile_' + name, 'type') != 'remote', 'remote_reference');
-    data[key] = sprintf('%.J\n', profile);
-    save_extras(db, name, rows);
-  }
 };

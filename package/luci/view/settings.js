@@ -6,21 +6,20 @@
 'require hako.api as api';
 'require hako.config as config';
 
-function excludesRouter(device) {
-  const tun = device.items.find(s => s.id === 'tun' && s.value.type === 'tun');
-  if (!tun?.extra.enabled || !tun.value.auto_route) return true;
-  const include = fields.list(tun.value.include_interface);
-  return (include.length && !include.includes('lo')) || fields.list(tun.value.exclude_interface).includes('lo');
+function excludesRouter(tun) {
+  if (!tun) return true;
+  const include = fields.list(tun.include_interface);
+  return (include.length && !include.includes('lo')) || fields.list(tun.exclude_interface).includes('lo');
 }
 
 return view.extend({
   load() {
-    return Promise.all([config.read('settings'), config.read('inbound'),
+    return Promise.all([config.read('settings'),
       L.resolveDefault(api.call('router_options'), null)]);
   },
-  render([snapshot, device, options]) {
+  render([snapshot, options]) {
     const { router, latency, logs } = snapshot.settings;
-    const blocked = excludesRouter(device);
+    const blocked = excludesRouter(snapshot.tun);
     const original = {
       proxy: !blocked && router?.proxy !== '0',
       dns: !blocked && router?.dns !== '0',
