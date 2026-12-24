@@ -15,11 +15,31 @@ with TemporaryDirectory() as stage:
     files = share / "hako"
     rpcd = share / "rpcd"
     acl = json.loads((rpcd / "acl.d/luci-app-hako.json").read_text())["luci-app-hako"]
-    menu = json.loads((share / "luci/menu.d/luci-app-hako.json").read_text())["admin/services/hako"]
-    assert menu["depends"]["acl"] == ["luci-app-hako"]
-    assert menu["action"] == {"type": "view", "path": "hako/app"}
-    entry = root / "www/luci-static/resources/view/hako/app.js"
-    assert entry.read_bytes() == (package / "luci/entry.js").read_bytes()
+    menus = json.loads((share / "luci/menu.d/luci-app-hako.json").read_text())
+    home = "admin/services/hako"
+    assert menus[home]["depends"]["acl"] == ["luci-app-hako"]
+    assert menus[home]["action"] == {"type": "firstchild"}
+    assert not (root / "www/hako").exists()
+    routes = {key.removeprefix(home + "/"): row["action"] for key, row in menus.items() if key != home}
+    assert all(key.startswith(home + "/") for key in menus if key != home)
+    assert {key for key in routes if "/" not in key} == {
+        "activity", "takeover", "policy", "endpoints", "rules", "core", "profiles", "logs", "settings"
+    }
+    assert {key[5:] for key in routes if key.startswith("core/")} == {"log", "dns", "ntp", "http", "api", "experimental"}
+    assert {key[6:] for key in routes if key.startswith("rules/")} == {"list", "sets", "settings"}
+    resources = root / "www/luci-static/resources"
+    views = {action["path"] for action in routes.values() if action["type"] == "view"}
+    assert views == {f"hako/{p.stem}" for p in (resources / "view/hako").glob("*.js")}
+    for action in routes.values():
+        assert action["type"] in {"firstchild", "view"}
+    for folder, installed in [("view", "view/hako"), ("lib", "hako")]:
+        for source in (package / "luci" / folder).glob("*.js"):
+            script = resources / installed / source.name
+            assert script.read_bytes() == source.read_bytes(), source
+            text = script.read_text()
+            assert f"'require {'view' if folder == 'view' else 'baseclass'}';" in text, source
+            for module in re.findall(r"'require hako\.(\w+)", text):
+                assert (resources / "hako" / (module + ".js")).is_file(), (source, module)
     assert not (rpcd / "ucode/luci.hako").exists()
     init = root / "etc/init.d/hako"
     assert list(init.parent.iterdir()) == [init]

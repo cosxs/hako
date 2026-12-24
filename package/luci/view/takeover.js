@@ -1,0 +1,177 @@
+'use strict';
+'require view';
+'require form';
+'require ui';
+'require hako.profile as api';
+'require hako.fields as fields';
+'require hako.network as net';
+
+const { grid, button, actions, list } = fields;
+const names = { tun: 'TUN', mixed: 'Mixed', tproxy: 'TProxy' };
+
+function checkTun(value) {
+  net.interfaceName(value.interface_name);
+  for (const key of ['address', 'route_address', 'route_exclude_address'])
+    net.prefixes(value[key], key === 'address');
+  for (const key of ['interface', 'mac_address']) {
+    if (list(value['include_' + key]).length && list(value['exclude_' + key]).length)
+      throw new Error('include_' + key + ' 和 exclude_' + key + ' 不能同时使用');
+  }
+}
+
+function checkListener(items, row, value) {
+  const { tag, listen, listen_port: port } = value;
+  if (!tag || tag === 'dns-in' || items.some(s => s !== row && (s.value.tag || s.id) === tag))
+    throw new Error('请填写未使用的入站标签');
+  if (!net.ip(listen) || !port || port < 1 || port > 65535) throw new Error('请填写有效的监听 IP 和端口');
+  const protocols = inbound => inbound.type === 'mixed' ? ['tcp'] : inbound.network ? list(inbound.network) : ['tcp', 'udp'];
+  const active = items.filter(s => s.extra.enabled && s !== row).map(s => s.value);
+  if (port === 1053 && !value.netns && active.some(v => v.type === 'tun' && v.auto_route && v.dns_mode !== 'disabled') &&
+      !active.some(v => v.tag === 'dns-in')) throw new Error('监听端口与 TUN 的 DNS 监听冲突');
+  for (const other of active) {
+    if (other.listen_port !== port || (other.netns || '') !== (value.netns || '')) continue;
+    if (other.bind_interface && value.bind_interface && other.bind_interface !== value.bind_interface) continue;
+    if (!protocols(other).some(n => protocols(value).includes(n))) continue;
+    const host = other.listen || '::';
+    const bothV4 = !host.includes(':') && !listen.includes(':');
+    if (net.ip(host) === net.ip(listen) || [host, listen].some(ip => net.ip(ip) === net.ip('::') || (bothV4 && ip === '0.0.0.0')))
+      throw new Error('监听端口与 ' + (other.tag || other.type) + ' 冲突');
+  }
+}
+
+async function editTun(device, profile, item) {
+  const source = item.value;
+  const binding = fields.editor('tun', source, { basic: '基础', routes: '路由地址', devices: '接口与设备', udp: 'UDP NAT' });
+  const { add } = binding;
+  add('basic', 'interface_name');
+  add('basic', 'address', form.DynamicList).rmempty = false;
+  binding.number('basic', 'mtu', null, '', 1280, 65535);
+  for (const key of ['exclude_mptcp', 'strict_route', 'multi_queue']) add('basic', key, form.Flag);
+  const sets = fields.choices(profile.items.filter(s => s.kind === 'rule_set').map(s => s.value.tag));
+  for (const field of ['route_address', 'route_exclude_address']) {
+    add('routes', field, form.DynamicList);
+    add('routes', field + '_set', form.MultiValue, null, sets);
+  }
+  const { names, clients } = await net.devices();
+  names.lo = 'lo (loopback)';
+  for (const key of ['include_interface', 'exclude_interface']) add('devices', key, form.MultiValue, null, names).create = true;
+  for (const key of ['include_mac_address', 'exclude_mac_address'])
+    add('devices', key, form.MultiValue, null, clients).create = true;
+  net.udpNat(binding);
+  return binding.open('编辑 TUN 入站', () => {
+    const next = binding.read(source);
+    for (const key of ['include_mac_address', 'exclude_mac_address']) {
+      if (fields.same(next[key], source[key])) continue;
+      const addresses = list(next[key]).map(net.mac);
+      if (addresses.some(mac => !mac)) throw new Error('请填写有效的 MAC 地址');
+      if (addresses.length) next[key] = [...new Set(addresses)];
+    }
+    checkTun(next);
+    return api.save(device, api.edit('inbound', item, next));
+  });
+}
+
+function defaults(items, type) {
+  let port = type === 'mixed' ? 7890 : 7893;
+  while (items.some(s => s.value.listen_port === port)) port++;
+  let tag = type + '-in';
+  for (let i = 2; items.some(s => s.value.tag === tag); i++) tag = type + '-in-' + i;
+  return { type, tag, listen: '::', listen_port: port };
+}
+
+async function editListener(device, profile, type, item) {
+  const old = item?.value || defaults(device.items, type);
+  const mixed = type === 'mixed';
+  const tabs = { basic: '基础', listen: '监听字段' };
+  if (!mixed) tabs.udp = 'UDP NAT';
+  const source = { ...old, listen: old.listen || '::' };
+  if (Array.isArray(old.network)) source.network = old.network.length > 1 ? '' : old.network[0];
+  const binding = fields.editor('listener', source, tabs);
+  fields.nameOption(binding, 'basic', device.items, item);
+  let users;
+  if (mixed) {
+    if (old.users != null && !Array.isArray(old.users)) throw new Error('请先在本机配置中检查 users 的格式');
+    users = await fields.collection(binding, 'basic', 'users', '用户', old.users || [], (sid, user) => {
+      const child = fields.editor(sid, user);
+      child.add(null, 'username').rmempty = false;
+      const password = child.add(null, 'password');
+      password.password = true;
+      password.rmempty = false;
+      child.value = () => child.read(user);
+      return child;
+    });
+  } else {
+    const network = binding.add('basic', 'network', form.ListValue, null, { '': '全部', tcp: 'TCP', udp: 'UDP' });
+    network.description = 'TProxy 仅监听端口，需自行配置防火墙和策略路由。';
+    net.udpNat(binding, false);
+  }
+  binding.add('listen', 'listen').rmempty = false;
+  binding.number('listen', 'listen_port', null, '', 1, 65535).rmempty = false;
+  net.listener(binding, !mixed);
+  return binding.open((item ? '编辑 ' : '添加 ') + names[type] + ' 入站', async () => {
+    const next = binding.read(old);
+    next.listen = binding.get('listen').trim();
+    if (profile.items.some(s => s.kind === 'endpoint' && s.value.tag === next.tag) ||
+        profile.subscription_endpoints?.some(e => e.tag === next.tag)) throw new Error('入站标签已被端点使用');
+    checkListener(device.items, item, next);
+    if (users) {
+      const rows = await users();
+      if (rows.some(u => !u.username?.trim() || !u.password)) throw new Error('请填写完整的用户名和密码');
+      if (new Set(rows.map(u => u.username)).size !== rows.length) throw new Error('用户名重复');
+      if (rows.length) next.users = rows;
+      else delete next.users;
+    }
+    const op = api.edit('inbound', item, next, type + '_' + Date.now());
+    if (!item) op.extra = { enabled: false };
+    return api.save(device, op);
+  });
+}
+
+return view.extend({
+  load() { return Promise.all([api.read('inbound'), api.read()]); },
+  render([device, profile]) {
+    const map = new form.JSONMap({}, 'Hako · 入站配置');
+    const tun = s => s.id === 'tun' && s.value.type === 'tun';
+    const custom = s => !s.extra.hidden && !s.extra.builtin && ['mixed', 'tproxy'].includes(s.value.type);
+    const address = ({ value }) => {
+      if (value.type === 'tun') return value.interface_name || '自动分配接口';
+      const host = value.listen || '::';
+      return (host.includes(':') ? '[' + host + ']' : host) + ':' + (value.listen_port || '—');
+    };
+    const columns = [['名称', s => s.value.tag || s.id], ['类型', s => names[s.value.type] || s.value.type],
+      ['接口或监听地址', address], ['状态', s => s.extra.enabled ? '启用' : '停用']];
+    async function toggle(row) {
+      if (!row.extra.enabled) {
+        if (tun(row)) {
+          checkTun(row.value);
+          if (row.value.auto_route && row.value.dns_mode !== 'disabled' &&
+              !device.items.some(s => s.extra.enabled && s.value.tag === 'dns-in') &&
+              device.items.some(s => s.extra.enabled && !s.value.netns && s.value.listen_port === 1053))
+            throw new Error('TUN 的 DNS 监听端口 1053 已被占用');
+        } else checkListener(device.items, row, { ...row.value, listen: row.value.listen || '::' });
+      }
+      await api.save(device, { kind: 'inbound', id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } });
+      window.location.reload();
+    }
+    async function remove(row) {
+      const { users } = await api.call('config_references', { inbound_id: row.id });
+      if (users?.length) throw new Error('请先修改引用此入站的配置：' + users.join('、'));
+      fields.show('删除入站', E('p', {}, ['确定删除「' + row.value.tag + '」吗？此入站由所有配置共享。']),
+        () => api.save(device, { kind: 'inbound', id: row.id, action: 'delete' }), '删除');
+    }
+    const buttons = s => !custom(s) && (!tun(s) || s.extra.hidden) ? [] : [
+      button('编辑', () => tun(s) ? editTun(device, profile, s) : editListener(device, profile, s.value.type, s)),
+      button(s.extra.enabled ? '停用' : '启用', () => toggle(s), 'neutral'),
+      custom(s) && button('删除', () => remove(s), 'remove')
+    ];
+    grid(map, 'builtin', '内置入站', device.items.filter(s => !custom(s)).sort((a,b) => +tun(b) - +tun(a)), columns, buttons);
+    grid(map, 'custom', '自定义入站', device.items.filter(custom), columns, buttons, () => actions(
+      button('添加 Mixed', () => editListener(device, profile, 'mixed'), 'add'),
+      button('添加 TProxy', () => editListener(device, profile, 'tproxy'), 'add')
+    ));
+    return map.render();
+  },
+  handleSave: null,
+  handleSaveApply: null,
+  handleReset: null
+});

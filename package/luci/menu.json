@@ -3,13 +3,154 @@
     "title": "Hako",
     "order": 60,
     "action": {
-      "type": "view",
-      "path": "hako/app"
+      "type": "firstchild"
     },
     "depends": {
       "acl": [
         "luci-app-hako"
       ]
+    }
+  },
+  "admin/services/hako/activity": {
+    "title": "运行状态",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "hako/activity"
+    }
+  },
+  "admin/services/hako/takeover": {
+    "title": "入站配置",
+    "order": 20,
+    "action": {
+      "type": "view",
+      "path": "hako/takeover"
+    }
+  },
+  "admin/services/hako/policy": {
+    "title": "出站策略",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "hako/policy"
+    }
+  },
+  "admin/services/hako/endpoints": {
+    "title": "端点配置",
+    "order": 40,
+    "action": {
+      "type": "view",
+      "path": "hako/endpoints"
+    }
+  },
+  "admin/services/hako/rules": {
+    "title": "路由规则",
+    "order": 50,
+    "action": {
+      "type": "firstchild"
+    }
+  },
+  "admin/services/hako/rules/list": {
+    "title": "规则",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "hako/rules"
+    }
+  },
+  "admin/services/hako/rules/sets": {
+    "title": "规则集",
+    "order": 20,
+    "action": {
+      "type": "view",
+      "path": "hako/sets"
+    }
+  },
+  "admin/services/hako/rules/settings": {
+    "title": "设置",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "hako/route"
+    }
+  },
+  "admin/services/hako/core": {
+    "title": "内核设置",
+    "order": 60,
+    "action": {
+      "type": "firstchild"
+    }
+  },
+  "admin/services/hako/core/log": {
+    "title": "日志",
+    "order": 10,
+    "action": {
+      "type": "view",
+      "path": "hako/log"
+    }
+  },
+  "admin/services/hako/core/dns": {
+    "title": "DNS",
+    "order": 20,
+    "action": {
+      "type": "view",
+      "path": "hako/dns"
+    }
+  },
+  "admin/services/hako/core/ntp": {
+    "title": "NTP",
+    "order": 30,
+    "action": {
+      "type": "view",
+      "path": "hako/ntp"
+    }
+  },
+  "admin/services/hako/core/http": {
+    "title": "HTTP 客户端",
+    "order": 40,
+    "action": {
+      "type": "view",
+      "path": "hako/http"
+    }
+  },
+  "admin/services/hako/core/api": {
+    "title": "sing-box API",
+    "order": 50,
+    "action": {
+      "type": "view",
+      "path": "hako/api"
+    }
+  },
+  "admin/services/hako/core/experimental": {
+    "title": "实验性",
+    "order": 60,
+    "action": {
+      "type": "view",
+      "path": "hako/experimental"
+    }
+  },
+  "admin/services/hako/profiles": {
+    "title": "配置文件",
+    "order": 70,
+    "action": {
+      "type": "view",
+      "path": "hako/profiles"
+    }
+  },
+  "admin/services/hako/logs": {
+    "title": "运行日志",
+    "order": 80,
+    "action": {
+      "type": "view",
+      "path": "hako/logs"
+    }
+  },
+  "admin/services/hako/settings": {
+    "title": "插件设置",
+    "order": 90,
+    "action": {
+      "type": "view",
+      "path": "hako/settings"
     }
   }
 }

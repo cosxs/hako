@@ -1,0 +1,151 @@
+// Run with node --test tests/luci.test.mjs. No frontend build or browser dependencies.
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { isIPv4, isIPv6 } from 'node:net'
+import test from 'node:test'
+
+const root = new URL('../package/luci/', import.meta.url)
+const read = file => readFileSync(new URL(file, root), 'utf8')
+const baseclass = { extend: methods => methods }
+
+// Load each file as a LuCI module, not an ES module. No network or router state.
+function modules(send = () => { throw new Error('Unexpected RPC') }) {
+  const rpc = {
+    declare: ({ method, params = [] }) => (...values) =>
+      send(method, Object.fromEntries(params.map((key, i) => [key, values[i]]))),
+  }
+  const validation = {
+    parseIPv4: s => isIPv4(s) ? s.split('.') : null,
+    parseIPv6: s => isIPv6(s) ? [new URL('http://[' + s + ']').hostname] : null,
+  }
+  const loader = { rpc, validation, baseclass, view: baseclass, ui: {}, form: {}, poll: {} }
+  const cache = new Map()
+  function load(name) {
+    if (Object.hasOwn(loader, name)) return loader[name]
+    if (cache.has(name)) return cache.get(name)
+    const [, folder, id] = /^(view\.)?hako\.(\w+)$/.exec(name)
+    const source = read((folder ? 'view/' : 'lib/') + id + '.js')
+    const deps = [...source.matchAll(/^'require ([\w.]+)(?: as (\w+))?';/gm)]
+    const body = new Function(...deps.map(m => m[2] || m[1]), source)
+    const result = body(...deps.map(m => load(m[1])))
+    cache.set(name, result)
+    return result
+  }
+  return load
+}
+
+test('all native modules resolve and the menu contains only reachable views', () => {
+  const load = modules()
+  const menu = JSON.parse(read('menu.json'))
+  for (const folder of ['lib', 'view']) {
+    for (const file of readdirSync(new URL(folder + '/', root))) {
+      if (!file.endsWith('.js')) continue
+      const name = file.slice(0, -3)
+      const module = load((folder === 'view' ? 'view.' : '') + 'hako.' + name)
+      if (folder === 'view') {
+        assert.equal(typeof module.render, 'function')
+        assert.ok(Object.values(menu).some(v => v.action.path === 'hako/' + name))
+      }
+    }
+  }
+  assert.equal(load('view.hako.activity').load, undefined)
+})
+
+const row = { kind: 'dns_server', id: 'dns1', value: { type: 'https', tag: 'local', path: '/dns-query', retained: [1,2] }, extra: { enabled: true } }
+const profile = { name: 'example', revision: 'v1', items: [row] }
+
+test('native patches preserve unknown keys and include only actual edits', () => {
+  const api = modules()('hako.profile')
+  assert.equal(api.edit(row.kind, row, structuredClone(row.value)), undefined)
+  const next = { ...row.value, path: undefined, server_port: 443 }
+  assert.deepEqual(api.edit(row.kind, row, next), { action: 'set', kind: row.kind, id: row.id, value: { server_port: 443 }, unset: ['path'] })
+})
+
+test('conflict handling retries once only when edited keys and item identity still match', async () => {
+  for (const variant of ['unrelated', 'same-field', 'rename', 'profile', 'timeout', 'twice', 'delete']) {
+    const writes = []
+    const latest = structuredClone(profile)
+    latest.revision = 'v2'
+    if (variant === 'same-field') latest.items[0].value.path = '/changed'
+    if (variant === 'rename') latest.items[0].value.tag = 'changed'
+    if (variant === 'profile') latest.name = 'different'
+    latest.items[0].value.server_port = 8443
+    const api = modules((method, args) => {
+      if (method === 'config_read') return latest
+      assert.equal(method, 'config_save')
+      writes.push(args.revision)
+      if (variant === 'timeout') throw new Error('timed out')
+      if (writes.length === 1 || variant === 'twice') return { error: 'revision_conflict', revision: 'v2' }
+      return { saved: true, revision: 'v3' }
+    })('hako.profile')
+    const op = variant === 'delete' ? { action: 'delete', kind: row.kind, id: row.id }
+      : api.edit(row.kind, row, { ...row.value, path: '/new' })
+    if (variant === 'unrelated') assert.equal(await api.save(profile, op), true)
+    else await assert.rejects(api.save(profile, op))
+    assert.deepEqual(writes, ['unrelated', 'twice'].includes(variant) ? ['v1', 'v2'] : ['v1'])
+  }
+})
+
+test('device, profile and Hako settings remain separate transactions', async () => {
+  const calls = []
+  const api = modules((_, args) => {
+    calls.push(args)
+    return { saved: true, revision: 'v2' }
+  })('hako.profile')
+  await api.save({ revision: 'v1' }, { kind: 'inbound', id: 'tun', action: 'set', extra: { enabled: false } })
+  await api.save(profile, [null, api.edit('ntp', null, { enabled: false })])
+  await api.settings({ revision: 'v1', settings: { router: { proxy: '1', dns: '1' } } }, { router: { proxy: '1', dns: '0' } })
+  assert.deepEqual(calls.map(c => c.scope), ['inbound', 'profile', 'settings'])
+  assert.deepEqual(calls[2].changes, { router: { dns: '0' } })
+  assert.equal(calls[1].ops.length, 1)
+})
+
+test('device interfaces, MAC addresses, routing prefixes and durations', () => {
+  const load = modules()
+  const net = load('hako.network')
+  for (const mac of ['AA-BB-CC-DD-EE-FF', 'aabb.ccdd.eeff', 'AABBCCDDEEFF'])
+    assert.equal(net.mac(mac), 'aa:bb:cc:dd:ee:ff')
+  assert.equal(net.mac('aa:bb'), undefined)
+  net.prefixes(['192.0.2.1/32', 'fd00::1/128'], true)
+  for (const value of [[], ['192.0.2.1/33'], ['fd00::1/64.5'], ['fd00::1/64', 'fd00:0::1/96']])
+    assert.throws(() => net.prefixes(value, true))
+  assert.throws(() => net.interfaceName('a'.repeat(16)))
+  assert.throws(() => net.interfaceName('坏接口名太长'))
+  const { amount } = load('hako.fields')
+  assert.equal(amount('3d', 'h'), '72')
+  assert.equal(amount('1m500ms', 's'), '60.5')
+  assert.equal(amount('60m', 'h'), '1')
+})
+
+test('route choices, source rule sets, subscription tags and endpoint references', () => {
+  const load = modules()
+  const data = { items: [
+    { kind: 'outbound', id: 'direct', value: { tag: 'DIRECT', type: 'direct' }, extra: { enabled: true, hidden: true } },
+    { kind: 'outbound', id: 'off', value: { tag: 'Off', type: 'socks' }, extra: { enabled: false } },
+    { kind: 'outbound', id: 'global', value: { tag: 'Global', type: 'selector' }, extra: { enabled: true } },
+    { kind: 'endpoint', id: 'wg', value: { tag: 'wg', type: 'wireguard' }, extra: { enabled: true } }
+  ], groups: { members: {}, nodes: { source: [{ tag: 'sub' }, { tag: 'hidden', hidden: true }] } } }
+  const route = load('hako.route')
+  assert.deepEqual(Object.keys(route.destinations(data)), ['DIRECT','Global','wg','sub'])
+  assert.equal(route.target({ outbound: { tag: 'wg', peer: 'one' } }), 'wg · one')
+  assert.ok(load('hako.outbound').tags(data).has('hidden'))
+  const match = load('hako.match')
+  assert.match(match.summary({ rule_set: 'lan', rule_set_ip_cidr_match_source: true }, true), /来源地址/)
+  assert.equal(match.rcode('notimpl'), 'NOTIMP')
+  assert.equal(match.rcode('0'), 0)
+  assert.throws(() => match.rcode('4096'))
+})
+
+test('required TLS, Reality, URL version fallback and HTTP headers', () => {
+  const client = modules()('hako.client')
+  const node = { tls: { reality: { enabled: true, public_key: 'key' }, custom: true } }
+  client.checkTls(node, false)
+  assert.deepEqual(node.tls.utls, { enabled: true, fingerprint: 'chrome' })
+  assert.equal(node.tls.custom, true)
+  assert.throws(() => client.checkTls({ tls: { min_version: '1.3', max_version: '1.2' } }, false))
+  const validate = client.httpFields({ add() {}, number() {} }, 'node')
+  assert.throws(() => validate({ version: 2, headers: { Host: 'example.org' } }))
+  const auto = { path: '/proxy', initial_packet_size: 1200, keep_alive_period: '5s' }
+  validate(auto)
+  assert.deepEqual(auto, { path: '/proxy' })
+})

@@ -27,38 +27,13 @@ jobs:
             exit 1
           fi
 
-      # Build web/dist before the SDK packages the static assets.
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
-
       - name: check manager packaging and RPC permissions
         run: |
           for file in scripts/*.sh package/scripts/*.sh package/hako.init; do sh -n "$file"; done
           python3 tests/check-package.py
 
-      - name: build frontend
-        working-directory: web
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm lint
-          pnpm test
-          pnpm build
-          test -s dist/index.html
-          if command -v google-chrome >/dev/null; then
-            export CHROME_BIN="$(command -v google-chrome)"
-          else
-            pnpm exec playwright-core install --with-deps --only-shell chromium
-          fi
-          pnpm test:browser
-          # the whole checkout becomes the SDK feed, keep it free of node_modules
-          rm -rf node_modules
+      - name: test LuCI modules
+        run: node --test tests/luci.test.mjs
 
       # Refresh each bootstrap file independently. Keep the checked-in copy
       # if an upstream release is unavailable.

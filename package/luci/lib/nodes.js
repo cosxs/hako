@@ -1,0 +1,215 @@
+'use strict';
+'require baseclass';
+'require form';
+'require hako.profile as api';
+'require hako.fields as fields';
+'require hako.client as client';
+'require hako.transport as transport';
+'require hako.outbound as outbound';
+
+const types = {
+  shadowsocks: 'Shadowsocks', vmess: 'VMess', vless: 'VLESS', trojan: 'Trojan',
+  hysteria2: 'Hysteria2', tuic: 'TUIC', anytls: 'AnyTLS', naive: 'NaiveProxy',
+  snell: 'Snell', ssh: 'SSH', socks: 'SOCKS', http: 'HTTP'
+};
+const methods = ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
+  'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305', 'none'];
+const security = ['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305', 'aes-128-cfb'];
+const v2ray = ['vmess', 'vless', 'trojan'];
+const quic = ['hysteria2', 'tuic'];
+const mandatory = [...quic, 'anytls', 'naive'];
+const multiplex = ['shadowsocks', ...v2ray];
+const uot = ['shadowsocks', 'socks', 'naive'];
+const initialized = {
+  shadowsocks: { method: methods[0] }, ssh: { user: 'root', server_port: 22 }, socks: { version: '5' },
+  snell: { version: 4 }, vmess: { security: 'auto', alter_id: 0 }
+};
+
+function tabs(type) {
+  const result = { basic: '基础' };
+  if (type === 'hysteria2') Object.assign(result, { obfs: '混淆', realm: 'Realm' });
+  if (type === 'ssh') Object.assign(result, { key: '密钥', advanced: '高级配置' });
+  if (v2ray.includes(type) || mandatory.includes(type) || type === 'http') result.tls = 'TLS';
+  if (type === 'http') result.http2 = 'HTTP/2';
+  if (quic.includes(type) || type === 'http') result.quic = 'QUIC';
+  if (v2ray.includes(type)) result.transport = 'V2Ray 传输层';
+  if (multiplex.includes(type)) result.mux = '多路复用';
+  result.dial = '拨号字段';
+  return result;
+}
+
+function basics(b, type) {
+  const { add, number } = b;
+  add('basic', 'server');
+  number('basic', 'server_port', null, type === 'ssh' ? '22' : '', 1, 65535);
+  if (['naive', 'socks', 'http'].includes(type)) add('basic', 'username');
+  if (type === 'ssh') add('basic', 'user', form.Value, null, null, 'root');
+  if (['vmess', 'vless', 'tuic'].includes(type)) add('basic', 'uuid').rmempty = false;
+  if (type === 'shadowsocks') {
+    add('basic', 'method', form.ListValue, null, fields.choices(methods), methods[0]).rmempty = false;
+    add('basic', 'plugin', form.ListValue, null, { '': '未设置', ...fields.choices(['obfs-local', 'v2ray-plugin']) });
+    add('basic', 'plugin_opts', form.Value, { plugin: /.+/ });
+  }
+  if (type === 'socks') {
+    add('basic', 'version', form.ListValue, null, fields.choices(['4', '4a', '5']), '5');
+    b.fields.version.string = true;
+  }
+  if (!['vmess', 'vless', 'snell'].includes(type))
+    add('basic', 'password', form.Value, type === 'socks' ? { version: '5' } : null).password = true;
+
+  if ([...v2ray, ...quic, 'shadowsocks', 'snell', 'socks'].includes(type))
+    add('basic', 'network', form.ListValue, null, { '': 'TCP 和 UDP', tcp: 'TCP', udp: 'UDP' });
+  if (uot.includes(type)) {
+    add('basic', 'udp_over_tcp.enabled', form.Flag);
+    add('basic', 'udp_over_tcp.version', form.ListValue, null, { '1': '1', '2': '2' }, '2');
+  }
+  if (type === 'vmess') {
+    add('basic', 'security', form.ListValue, null, fields.choices(security), 'auto').rmempty = false;
+    number('basic', 'alter_id', null, '0');
+    add('basic', 'global_padding', form.Flag);
+    add('basic', 'authenticated_length', form.Flag);
+  }
+  if (type === 'vless')
+    add('basic', 'flow', form.ListValue, null, { '': '无', 'xtls-rprx-vision': 'xtls-rprx-vision' });
+  if (type === 'vmess' || type === 'vless') {
+    const encoding = type === 'vmess' ? { '': '禁用' } : { '': '默认（xudp）', disabled: '禁用' };
+    add('basic', 'packet_encoding', form.ListValue, null, { ...encoding, packetaddr: 'packetaddr', xudp: 'xudp' });
+  }
+  if (type === 'anytls') {
+    for (const name of ['idle_session_check_interval', 'idle_session_timeout']) {
+      b.timing('basic', name, 's', '30');
+      b.fields[name].allowZero = true;
+    }
+    number('basic', 'min_idle_session', null, '0');
+    add('basic', 'client_metadata');
+  }
+  if (type === 'snell') {
+    add('basic', 'version', form.ListValue, null, { '4': '4', '6': '6' }, '4');
+    const psk = add('basic', 'psk');
+    psk.password = true;
+    psk.rmempty = false;
+    add('basic', 'userkey').password = true;
+    add('basic', 'reuse', form.Flag);
+    transport.select(b, 'basic', 'obfs_mode', ['none', 'http', 'tls'], 'none', { version: '4' });
+    add('basic', 'obfs_host', form.Value, { version: '4', obfs_mode: /^(http|tls)$/ });
+    transport.select(b, 'basic', 'mode', ['default', 'unshaped', 'unsafe-raw'], 'default', { version: '6' });
+  }
+  if (type === 'ssh') {
+    add('key', 'private_key', form.TextValue);
+    add('key', 'private_key_path');
+    add('key', 'private_key_passphrase').password = true;
+    add('advanced', 'client_version');
+    for (const key of ['host_key', 'host_key_algorithms', 'cipher', 'mac', 'kex_algorithm'])
+      add('advanced', key, form.DynamicList);
+  }
+  if (type === 'http') {
+    add('basic', 'version', form.ListValue, null, { '0': '自动', '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }, '0');
+    add('basic', 'disable_version_fallback', form.Flag);
+    add('basic', 'path');
+    add('basic', 'headers', form.DynamicList);
+  }
+}
+
+function naive(b) {
+  b.number('basic', 'insecure_concurrency', null, '0');
+  b.add('basic', 'extra_headers', form.DynamicList);
+  b.add('basic', 'quic', form.Flag);
+  transport.select(b, 'basic', 'quic_congestion_control', ['cubic', 'bbr', 'bbr2', 'reno'], 'cubic');
+  for (const key of ['stream_receive_window', 'connection_receive_window', 'connection_rotation_interval'])
+    b.add('basic', key);
+  b.add('tls', 'tls.enabled', form.Flag, null, null, true).readonly = true;
+  for (const key of ['server_name', 'certificate', 'certificate_path', 'ech.enabled', 'ech.config', 'ech.config_path', 'ech.query_server_name'])
+    b.add('tls', 'tls.' + key, key === 'ech.enabled' ? form.Flag : ['certificate','ech.config'].includes(key) ? form.TextValue : form.Value);
+}
+
+function validate(next, b) {
+  const type = next.type;
+  if (!next.realm?.server_url) {
+    if (!next.server || /[\s/]/.test(next.server)) throw new Error('请填写有效的服务器地址');
+    if (!next.server_port && !fields.list(next.server_ports).length && type !== 'ssh') throw new Error('请填写 1 到 65535 之间的端口');
+  }
+  if (type === 'tuic') {
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(next.uuid)) throw new Error('请填写有效的 UUID');
+    if (next.udp_over_stream) delete next.udp_relay_mode;
+  }
+  if (type === 'socks' && b.get('version') !== '5') delete next.password;
+  if (type === 'snell' && Number(next.version) === 6) {
+    const size = new TextEncoder().encode(next.psk || '').length;
+    if (size < 12 || size > 255) throw new Error('Snell v6 的 psk 必须为 12 到 255 字节');
+  }
+  if (type === 'vless' && next.packet_encoding === 'disabled') next.packet_encoding = '';
+  if ((['anytls', 'trojan'].includes(type) || (type === 'shadowsocks' && next.method !== 'none')) && !next.password)
+    throw new Error('请填写密码');
+  if (type === 'ssh' && typeof next.private_key === 'string' && next.private_key !== b.original.private_key)
+    next.private_key = next.private_key.split(/\r?\n/);
+  if (type === 'http' && next.version === 0) delete next.version;
+  if (next.udp_over_tcp && typeof next.udp_over_tcp === 'object') {
+    if (next.udp_over_tcp.version) next.udp_over_tcp.version = Number(next.udp_over_tcp.version);
+    else if (next.udp_over_tcp.enabled) next.udp_over_tcp.version = 2;
+  }
+  if (mandatory.includes(type) || (type === 'http' && (next.version === 3 || (next.version === 2 && next.disable_version_fallback))))
+    next.tls = { ...next.tls, enabled: true };
+  if (next.tls?.enabled) client.checkTls(next, quic.includes(type) || next.version === 3);
+}
+
+function open(profile, item, copy = false, switched) {
+  const selected = switched?.type || item?.value.type || 'shadowsocks';
+  const sameType = selected === item?.value.type;
+  const old = sameType ? item.value : { type: selected, ...initialized[selected] };
+  const base = { ...old, ...switched };
+  if (copy && !switched) base.tag = api.nextTag(profile.items, old.tag);
+  if (Array.isArray(base.network)) base.network = base.network.length === 1 ? base.network[0] : '';
+  if (selected === 'vless' && base.packet_encoding === '') base.packet_encoding = 'disabled';
+  if (typeof base.udp_over_tcp === 'boolean') base.udp_over_tcp = { enabled: base.udp_over_tcp, version: 2 };
+  if (mandatory.includes(selected)) base.tls = { ...base.tls, enabled: true };
+  const b = fields.editor('node', base, tabs(selected));
+  b.original = old;
+  const type = b.add('basic', 'type', form.ListValue, null, types);
+  outbound.name(b, profile, copy ? null : item);
+  basics(b, selected);
+  const finish = [];
+  if (selected === 'naive') naive(b);
+  else if (tabs(selected).tls) client.tlsFields(b, mandatory.includes(selected), quic.includes(selected) ? 'quic' : selected === 'http' ? 'http' : 'stream');
+  if (v2ray.includes(selected)) finish.push(transport.v2ray(b));
+  if (multiplex.includes(selected)) finish.push(transport.multiplex(b));
+  if (selected === 'http') finish.push(client.httpFields(b, 'node'));
+  if (selected === 'hysteria2') finish.push(transport.hysteria(b, profile));
+  if (selected === 'tuic') transport.tuic(b);
+  const dial = client.dialFields(b, profile, item);
+
+  type.onchange = async (_, sid, next) => {
+    if (next === selected) return;
+    try {
+      const shared = { type: next, tag: b.get('tag').trim(), server: b.get('server').trim() };
+      const port = b.get('server_port');
+      if (port && !(selected === 'ssh' && port === '22' && !item?.value.server_port)) shared.server_port = Number(port);
+      const draft = b.read(base, () => false, 'dial');
+      dial(draft);
+      for (const [path, field] of Object.entries(b.fields)) {
+        if (field.tab === 'dial' && !path.includes('.') && draft[path] != null) shared[path] = draft[path];
+      }
+      await open(profile, item, copy, shared);
+    } catch (error) {
+      type.getUIElement(sid).setValue(selected);
+      fields.notify(error);
+    }
+  };
+
+  return b.open(copy ? '复制节点' : item ? '编辑节点' : '添加节点', () => {
+    if (b.get('type') !== selected) throw new Error('正在切换协议，请稍后保存');
+    const initial = { ...old, ...switched };
+    if (typeof initial.udp_over_tcp === 'boolean') initial.udp_over_tcp = base.udp_over_tcp;
+    const next = b.read(initial, tab => ['basic', 'http2', 'quic'].includes(tab));
+    if (copy && !switched) next.tag = b.get('tag').trim();
+    if (typeof old.udp_over_tcp === 'boolean' && fields.same(next.udp_over_tcp, base.udp_over_tcp))
+      next.udp_over_tcp = old.udp_over_tcp;
+    for (const apply of finish) apply(next);
+    validate(next, b);
+    dial(next);
+    const op = api.edit('outbound', copy ? null : item, next, 'outbound_' + Date.now());
+    if (copy) op.extra = { enabled: item.extra.enabled };
+    return api.save(profile, op);
+  });
+}
+
+return baseclass.extend({ types, open });
