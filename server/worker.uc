@@ -26,7 +26,7 @@ if (kind in ['prepare', 'activate', 'halt', 'cleanup', 'reconcile', 'network'] &
     const code = '' + e;
     response = { error: code in ['service_conflict', 'stop_failed', 'procd_failed', 'procd_unavailable', 'invalid_run', 'policy_cleanup', 'firewall_cleanup'] ? code : 'worker_failed' };
   }
-} else if ((kind in ['system', 'install', 'rotate'] && base == '/etc/hako') ||
+} else if ((kind in ['system', 'install', 'rotate', 'update_check'] && base == '/etc/hako') ||
            (kind == 'system' && request.method in ['upstream_dns','router_options','wireguard_keypair'])) {
   try { response = maintenance(kind, request, job); }
   catch (e) { response = { error: 'system_failed' }; }

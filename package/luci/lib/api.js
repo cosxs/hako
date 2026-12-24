@@ -14,6 +14,7 @@ const messages = {
   document_invalid: '配置内容无效',
   not_running: '此配置当前未在内核运行', check_failed: '配置未通过 sing-box 检查',
   busy: '后台任务繁忙，请稍后重试。', invalid_field: '请检查字段值', storage_error: '配置存储异常',
+  release_changed: '版本信息已变更，请重新检查更新。', upgrade_failed: '无法启动插件升级，请稍后重试。',
   no_clash_api: 'Clash API 未启用', unreachable: '无法连接到内核', timeout: '任务超时'
 };
 

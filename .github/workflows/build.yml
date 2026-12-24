@@ -18,14 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - if: startsWith(github.ref, 'refs/tags/v')
-        name: check version
+      - name: resolve package version
         run: |
-          version=$(sed -n 's/^PKG_VERSION:=//p' package/Makefile)
-          if [ "$version" != "${GITHUB_REF_NAME#v}" ]; then
-            echo "::error file=package/Makefile::PKG_VERSION $version does not match the tag $GITHUB_REF_NAME"
-            exit 1
-          fi
+          sh scripts/version.sh > package/.version
+          cat package/.version
 
       - name: check manager packaging and RPC permissions
         run: |
@@ -61,7 +57,8 @@ jobs:
       - name: prepare release
         run: |
           mkdir -p dist
-          cp bin/packages/x86_64/hako/luci-app-hako-[0-9]*.apk dist/luci-app-hako.apk
+          version=$(cat package/.version)
+          cp bin/packages/x86_64/hako/luci-app-hako-"$version"-r*.apk dist/luci-app-hako.apk
           cd dist
           sha256sum luci-app-hako.apk > luci-app-hako.apk.sha256
 
@@ -131,7 +128,7 @@ jobs:
 
   release:
     name: release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && !github.event.deleted && startsWith(github.ref, 'refs/tags/v')
     needs: [ build, test ]
     runs-on: ubuntu-latest
     permissions:
@@ -144,6 +141,7 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
+          generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
             luci-app-hako.apk

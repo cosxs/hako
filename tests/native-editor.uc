@@ -222,6 +222,14 @@ if (prefs.logs.retention_days !== '12' || length(prefs.router.bypass_user) != 2 
 let blocked = false;
 try { change_settings(db, { main: { profile: 'other' } }); } catch (e) { blocked = true; }
 if (!blocked) die('unlisted settings accepted');
+change_settings(db, { update: { enabled: '0', interval: '12' } });
+const schedule = settings(db).update;
+if (schedule.enabled != '0' || schedule.interval != '12') die('plugin update settings');
+for (let update in [{ enabled: 'yes' }, { interval: '0' }, { interval: '2h' }, { interval: ['1'] }]) {
+  blocked = false;
+  try { change_settings(db, { update }); } catch (e) { blocked = true; }
+  if (!blocked) die('invalid update settings accepted');
+}
 change_settings(db, { latency: { url: 'https://example.org/check' } });
 for (let url in [ 'http://example.org', 'https://', 'https:///bad', 'https://a b' ]) {
   blocked = false;

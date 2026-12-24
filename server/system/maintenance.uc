@@ -1,16 +1,24 @@
 'use strict';
 import * as fs from 'fs';
 import { inspect } from './runtime.uc';
+import { candidate } from './updates.uc';
+import { download } from '../subscription/download.uc';
 import { tailscale } from '../core/tailscale.uc';
 import { CORE, base, switch_lock, instance } from '../core/process.uc';
 
 /**
  * @param {string} kind
- * @param {{method: string, args: object, task_id: string, repair: boolean}} request
+ * @param {{method: string, args: object, task_id: string, repair: boolean, version: string}} request
  * @param {string} job
  */
 export function maintenance(kind, request, job) {
   const method = request.method, args = request.args;
+  if (kind == 'update_check') {
+    try {
+      download('https://api.github.com/repos/cosxs/hako/releases/latest', 'Hako', job + '/download');
+      return candidate(json(fs.readfile(job + '/download') ?? ''), request.version);
+    } catch (e) { return { error: 'update_check_failed' }; }
+  }
   if (kind == 'rotate')
     return { ok: system('. /usr/share/hako/common.sh; rotate_logs') == 0 };
   if (kind == 'install') {

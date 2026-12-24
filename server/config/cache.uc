@@ -246,6 +246,7 @@ export function configuration(ctx, apply) {
 
   return {
     status, gate,
+    update_settings: () => view?.settings?.update,
     /** @param {RpcRequest} req */
     control: function(req) {
       const action = req.args.action;

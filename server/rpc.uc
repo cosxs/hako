@@ -19,8 +19,9 @@ import { STATUS_INVALID_ARGUMENT, STATUS_NOT_FOUND } from 'ubus';
  * @param {{status: function, refresh: function, retry: function}} apply
  * @param {{query: function, install: function, summary: function, traffic: function}} maintenance
  * @param {boolean} live
+ * @param {{check: function, details: function, upgrade: function, status: function}|null} updates
  */
-export function methods(info, started, tasks, config, apply, maintenance, live) {
+export function methods(info, started, tasks, config, apply, maintenance, live, updates) {
   const session = { ubus_rpc_session: '' };
   const scope = { ...session, scope: '', profile: '' };
   const base = { ...session, profile: '' };
@@ -58,6 +59,21 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
     tailscale_status: sys('tailscale_status', { profile: '', id: '' }),
     tailscale_auth: sys('tailscale_auth', { profile: '', id: '', action: '' }),
     core_install: { args: session, call: maintenance.install },
+    plugin_check: {
+      args: session,
+      /** @param {RpcRequest} req */
+      call: function(req) { req.reply(updates?.check() ?? { error: 'busy' }); }
+    },
+    plugin_release: {
+      args: session,
+      /** @param {RpcRequest} req */
+      call: function(req) { req.reply(updates?.details() ?? { error: 'busy' }); }
+    },
+    plugin_upgrade: {
+      args: { ...session, token: '' },
+      /** @param {RpcRequest} req */
+      call: function(req) { req.reply(updates?.upgrade(req.args.token) ?? { error: 'busy' }); }
+    },
     config_read: { args: scope, call: config.read },
     config_reload: { args: scope, call: config.reload },
     config_save: rpc('config_save', config.save, { ...scope, revision: '', ops: [], content: '', changes: {} }),
@@ -111,7 +127,8 @@ export function methods(info, started, tasks, config, apply, maintenance, live) 
       call: function(req) {
         function summary() {
           return { ...info, ...apply.status(), manager_uptime: clock(true)[0] - started,
-            connected: true, task_id: tasks.startup.task_id, task_state: tasks.startup.state, config: config.status() };
+            connected: true, task_id: tasks.startup.task_id, task_state: tasks.startup.state,
+            config: config.status(), plugin_update: updates?.status() };
         }
         if (!live) return req.reply(summary());
         maintenance.summary(req, summary);

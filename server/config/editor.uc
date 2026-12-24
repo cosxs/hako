@@ -20,6 +20,7 @@ const RULES = [ 'dns_rule', 'route_rule' ];
 const ENDPOINTS = [ 'wireguard', 'tailscale' ];
 const CONFIG_DNS = [ 'local', 'tailscale' ];
 const UCI_KEYS = {
+  update: [ 'enabled', 'interval' ],
   logs: [ 'auto_clean', 'retention_days' ],
   latency: [ 'url', 'timeout' ],
   router: [ 'bypass_user' ]
@@ -51,6 +52,9 @@ function change_settings(uci, changes) {
       if (!(key in UCI_KEYS[id]) || !(type(value) in [ 'string', 'array' ])) die('无效的设置项');
       for (let v in array(value))
         if (type(v) != 'string' || match(v, /[\r\n]/)) die('无效的设置值');
+      if (id == 'update' && (type(value) != 'string' || (key == 'enabled'
+          ? !(value in ['0', '1']) : !match(value, /^[1-9][0-9]*$/))))
+        die('无效的自动检查更新设置');
       if (id == 'latency' && key == 'url' && (type(value) != 'string' ||
           (length(value) && !match(value, /^https:\/\/[^[:space:]\/?#]+[^[:space:]]*$/))))
         die('测速地址必须使用 HTTPS');

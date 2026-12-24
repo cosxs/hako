@@ -12,9 +12,9 @@ return view.extend({
       L.resolveDefault(api.call('router_options'), null)]);
   },
   render([snapshot, options]) {
-    const { router, latency, logs } = snapshot.settings;
+    const { router, latency, logs, update } = snapshot.settings;
     const original = { bypass_user: fields.list(router.bypass_user) };
-    const map = new form.JSONMap({ router: {}, latency: {}, logs: {} });
+    const map = new form.JSONMap({ router: {}, latency: {}, logs: {}, update: {} });
     const local = map.section(form.NamedSection, 'router', 'router', '路由器自身');
     const r = fields.bind(map, local, original);
     const users = Object.fromEntries(Object.entries(options?.users || {}).map(([name, uid]) => [name, name + ' (' + uid + ')']));
@@ -40,9 +40,17 @@ return view.extend({
     days.rmempty = false;
     days.datatype = 'range(1,365)';
 
+    const schedule = { enabled: update?.enabled !== '0', interval: update?.interval || '24' };
+    const u = fields.bind(map, map.section(form.NamedSection, 'update', 'update', '插件更新'), schedule);
+    u.add(null, 'enabled', form.Flag, { title: '自动检查更新' });
+    const interval = u.add(null, 'interval', form.Value, { title: '检查间隔' });
+    interval.rmempty = false;
+    interval.validate = (_, value) => /^[1-9][0-9]*$/.test(value) || '请输入正整数小时';
+    interval.description = '小时';
+
     this.handleSave = () => fields.submit(map, null, () => {
       const next = r.read(original), speed = l.read(test), log = cleanup.read(retention);
-      const changes = { router: {}, latency: {}, logs: {} };
+      const changes = { router: {}, latency: {}, logs: {}, update: {} };
       if (!fields.same(original.bypass_user, next.bypass_user))
         changes.router.bypass_user = next.bypass_user || [];
       if (speed.url !== test.url) changes.latency.url = speed.url || '';
@@ -50,6 +58,9 @@ return view.extend({
         ? (Number(speed.timeout) ? speed.timeout + 's' : '') : speed.timeout || '';
       if (log.auto_clean !== retention.auto_clean) changes.logs.auto_clean = log.auto_clean ? '1' : '0';
       if (log.retention_days !== retention.retention_days) changes.logs.retention_days = log.retention_days;
+      const check = u.read(schedule);
+      if (check.enabled !== schedule.enabled) changes.update.enabled = check.enabled ? '1' : '0';
+      if (check.interval !== schedule.interval) changes.update.interval = check.interval;
       return config.settings(snapshot, changes);
     });
     return map.render();

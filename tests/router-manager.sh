@@ -28,6 +28,7 @@ cp -R "$src/." "$root/package/template" "$tmp/"
 echo test > "$tmp/version"
 ucode "$root/tests/manager-scheduler.uc"
 ucode "$root/tests/manager-traffic.uc"
+ucode "$root/tests/manager-updates.uc"
 # Exercise the real task runner without invoking apk or changing any service.
 mkdir "$tmp/jobs"
 cat > "$tmp/jobs/mock.uc" <<'EOF'

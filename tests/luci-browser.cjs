@@ -241,6 +241,29 @@ async function run() {
       assert.deepEqual(await controls.evaluateAll(nodes => nodes.map(node => node.disabled)), disabled)
     }
     await checkControls([true, false, false])
+    assert.deepEqual(await rows.nth(1).locator('button:visible').allTextContents(), ['检查更新'])
+    const upgrades = []
+    fixtures.plugin_check = () => {
+      fixtures.status.plugin_update = { available: true, version: '0.2.0' }
+      return { checking: true }
+    }
+    fixtures.plugin_release = { version: '0.2.0', notes: '修复 DNS\n<b>Release</b>', token: 'preview' }
+    fixtures.plugin_upgrade = ({ token }) => {
+      upgrades.push(token)
+      return { installing: true, target: '0.2.0' }
+    }
+    await click('检查更新')
+    await click('升级至 0.2.0')
+    assert.equal(await modal.locator('pre').textContent(), fixtures.plugin_release.notes)
+    assert.equal(await modal.locator('pre b').count(), 0)
+    await click('取消')
+    assert.deepEqual(upgrades, [])
+    await click('升级至 0.2.0')
+    await click('确认升级')
+    await activity.getByText(/正在升级至/).waitFor()
+    assert.deepEqual(upgrades, ['preview'])
+    delete fixtures.status.plugin_update
+    await go('activity')
     const trafficTable = activity.locator('table').last()
     await trafficTable.getByText('8.00 KiB/s', { exact: true }).waitFor()
     assert.match(await trafficTable.innerText(), /下载\s+4\.00 KiB\/s\s+平均\s+6\.00 KiB\/s\s+峰值\s+8\.00 KiB\/s/)
@@ -855,7 +878,11 @@ async function run() {
     assert.ok((await call('profile_list')).profiles.some(p => p.title === 'temporary-profile'))
     calls.length = 0
     await go('settings')
-    assert.deepEqual(await page.locator('#view h3').allTextContents(), ['路由器自身', '测速', '日志'])
+    assert.deepEqual(await page.locator('#view h3').allTextContents(), ['路由器自身', '测速', '日志', '插件更新'])
+    assert.ok(await check('update', 'enabled').isChecked())
+    assert.equal(await input('update', 'interval').inputValue(), '24')
+    await check('update', 'enabled').uncheck()
+    await input('update', 'interval').fill('12')
     assert.deepEqual(await page.locator('#view [data-field^="cbid.json.router."] .cbi-value-title').allTextContents(), ['绕过用户'])
     assert.match(await field('router', 'bypass_user').innerText(), /dnsmasq \(453\)/)
     assert.ok(!calls.includes('luci.hako.status'))
@@ -872,6 +899,7 @@ async function run() {
     await save()
     const { settings } = await call('config_read', { scope: 'settings' })
     assert.deepEqual(settings.router, { bypass_user: ['dnsmasq'] })
+    assert.deepEqual(settings.update, { enabled: '0', interval: '12' })
     assert.equal(settings.logs.auto_clean, '0')
     assert.equal(settings.logs.retention_days, '8')
     assert.equal(await check('logs', 'auto_clean').isChecked(), false)

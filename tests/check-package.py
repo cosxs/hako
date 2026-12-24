@@ -1,5 +1,6 @@
 """Check the staged OpenWrt layout and ubus permissions without the SDK."""
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -8,11 +9,25 @@ from tempfile import TemporaryDirectory
 repo = Path(__file__).resolve().parents[1]
 package = repo / "package"
 server = repo / "server"
+
+
+def version(ref):
+    return subprocess.run(["sh", "scripts/version.sh"], cwd=repo,
+                          env={**os.environ, "GITHUB_REF": ref}, capture_output=True, text=True)
+
+
+assert version("refs/tags/v1.2.3").stdout.strip() == "1.2.3"
+assert version("refs/tags/v1.2").returncode != 0
+assert re.fullmatch(r"0_git\d+", version("refs/heads/main").stdout.strip())
+
 with TemporaryDirectory() as stage:
     subprocess.run(["make", "-s", "stage-server", f"DESTDIR={stage}"], cwd=package, check=True)
     root = Path(stage)
     share = root / "usr/share"
     files = share / "hako"
+    expected = version(os.getenv("GITHUB_REF", ""))
+    expected.check_returncode()
+    assert (files / "version").read_text().strip() == expected.stdout.strip() + "-r1"
     rpcd = share / "rpcd"
     acl = json.loads((rpcd / "acl.d/luci-app-hako.json").read_text())["luci-app-hako"]
     menus = json.loads((share / "luci/menu.d/luci-app-hako.json").read_text())
@@ -42,7 +57,7 @@ with TemporaryDirectory() as stage:
     assert not (rpcd / "ucode/luci.hako").exists()
     init = root / "etc/init.d/hako"
     assert list(init.parent.iterdir()) == [init]
-    for script in (init, files / "run.sh", files / "core-install.sh"):
+    for script in (init, files / "run.sh", files / "core-install.sh", files / "upgrade.sh"):
         assert (script.stat().st_mode & 0o777) == 0o755, script
     assert (root / "lib/upgrade/keep.d/hako").read_bytes() == (package / "hako.upgrade").read_bytes()
     for path in ("common.sh", "manager.uc", "worker.uc", "template/default.json",
@@ -64,6 +79,7 @@ assert {"config_read", "config_save", "profile_export", "core_install", "service
 assert {"apply_status", "status", "overview", "traffic"} <= read
 assert "uci" not in acl["write"]["ubus"]
 assert "file" not in acl["write"]
+assert {"plugin_check", "plugin_release", "plugin_upgrade"} <= write
 assert not {"core_latest", "core_takeover"} & public
 assert all("/usr/bin/sing-box" not in path.read_text() for path in server.rglob("*.uc"))
 assert 'CORE="/usr/libexec/hako/sing-box"' in (package / "scripts/common.sh").read_text()

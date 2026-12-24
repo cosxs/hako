@@ -1,2 +1,3 @@
 # OpenWrt release assets
 /dist/
+/package/.version

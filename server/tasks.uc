@@ -27,7 +27,7 @@ import { uuid } from './core/process.uc';
  */
 
 const deadlines = {
-  snapshot: 12000, verify: 12000, fetch: 28000, system: 32000, install: 600000,
+  snapshot: 12000, verify: 12000, fetch: 28000, update_check: 28000, system: 32000, install: 600000,
   activate: 16000, reconcile: 16000, network: 16000, halt: 105000, cleanup: 105000
 };
 

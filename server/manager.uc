@@ -8,6 +8,7 @@ import { methods } from './rpc.uc';
 import { registry, run } from './tasks.uc';
 import { configuration } from './config/cache.uc';
 import { system_tasks } from './system/jobs.uc';
+import { plugin_updates } from './system/updates.uc';
 import { application } from './core/scheduler.uc';
 import { network_events } from './network/events.uc';
 
@@ -28,6 +29,9 @@ const installation = {};
 let bus, object, reconnect, config, apply, events, maintenance, stopping = false, retry = 250;
 gc('stop');
 loop.init();
+const updates = ctx.live ? plugin_updates(ctx, info.version,
+  () => config?.update_settings(),
+  () => maintenance?.installing() || apply?.status()?.active_generation || config?.gate()?.saving) : null;
 
 function stop() {
   stopping = true;
@@ -58,7 +62,7 @@ function publish() {
   // procd starts a fresh manager on first install, upgrade and boot.
   if (ctx.live && !installation.task) maintenance.install();
   config = configuration(ctx, apply);
-  object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live));
+  object = bus.publish(info.object, methods(info, started, ctx.tasks, config, apply, maintenance, ctx.live, updates));
   if (!object)
     die('Unable to publish ' + info.object + ': ' + bus.error());
 
@@ -86,4 +90,5 @@ while (!stopping) {
   if (!stopping) warn('hako: ubus disconnected, reconnecting\n');
 }
 if (installation.cancel) installation.cancel();
+updates?.close();
 loop.done();
