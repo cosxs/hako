@@ -28,7 +28,6 @@ commit() {
 	[ "$(get "$reply" saved)" = true ] || { echo "$reply" >&2; return 1; }
 	wait_applied "$(get "$reply" desired_generation)"
 }
-settings() { commit "\"scope\":\"settings\",\"changes\":{\"router\":$1}"; }
 tun() { commit "\"scope\":\"profile\",\"ops\":[{\"kind\":\"inbound\",\"id\":\"tun\",\"action\":\"set\",$1}]"; }
 dns() { ip netns exec "$lan" nslookup -type=A "$1.hako.test" "$2"; }
 s=$(status)
@@ -36,7 +35,7 @@ s=$(status)
 [ "$(get "$s" network.ipv6)" = true ]
 [ "$(get "$s" network.dns_port)" = 1053 ]
 [ "$(get "$s" network.redirect)" = true ]
-initial_pid=$(get "$s" core_pid)
+dns_uid=$(id -u dnsmasq)
 tmp=$(mktemp -d /tmp/hako-net.XXXXXXXX)
 restore=
 sentinel=
@@ -54,14 +53,12 @@ cleanup() {
 ip netns add "$lan"
 trap cleanup EXIT
 trap 'exit 1' INT TERM
-rpc config_read '{"scope":"settings"}' >"$tmp/settings"
 rpc config_read '{"scope":"profile"}' >"$tmp/inbounds"
 cat >"$tmp/restore.uc" <<'UC'
 import * as fs from 'fs';
 import {connect} from 'ubus';
 const bus=connect(null,12);
 const saved=filter(json(fs.readfile(ARGV[0]+'/inbounds')).items, i => i.kind == 'inbound' && i.id == 'tun')[0];
-const router=json(fs.readfile(ARGV[0]+'/settings')).settings.router;
 function load(scope){return bus.call('luci.hako','config_read',{scope});}
 function save(scope, data) {
   const r=bus.call('luci.hako','config_save',{scope,revision:load(scope).revision,...data});
@@ -69,12 +66,11 @@ function save(scope, data) {
 }
 const row=filter(load('profile').items, i => i.kind == 'inbound' && i.id == 'tun')[0];
 const patch={}, unset=[];
-for(let k in ['interface_name','address','include_interface','exclude_interface','exclude_mac_address','include_mac_address']) {
+for(let k in ['auto_redirect','interface_name','address','include_interface','exclude_interface','exclude_mac_address','include_mac_address']) {
   if(k in saved.value) patch[k]=saved.value[k];
   else if(k in row.value) push(unset,k);
 }
 save('profile',{ops:[{kind:'inbound',id:'tun',action:'set',value:patch,unset,extra:{enabled:true}}]});
-save('settings',{changes:{router:{proxy:router.proxy,dns:router.dns,bypass_service:router.bypass_service??[]}}});
 UC
 ip link add "hk$$" type veth peer name eth0 netns "$lan"
 ip link set "hk$$" master br-lan up
@@ -97,27 +93,35 @@ dns automatic 192.168.72.1 | grep -q 'Address: 198.18.'
 tun '"value":{"interface_name":"hako-tun"}'
 echo 'ok detected kernel TUN name and restored explicit interface'
 initial_pid=$(get "$(status)" core_pid)
-settings '{"proxy":"1","dns":"0"}'
-nft list table inet hako | grep -q 'th dport 53 counter .*meta mark set'
-dns client2 192.168.72.1 | grep -q 'Address: 198.18.'
-settings '{"proxy":"0","dns":"1","bypass_service":["dnsmasq"]}'
-nslookup -type=A router3.hako.test 127.0.0.1 | grep -q 'Address: 198.18.'
-nft list table inet hako | grep -q 'cgroup '
-[ "$(get "$(status)" core_pid)" = "$initial_pid" ]
-settings '{"proxy":"1","dns":"1","bypass_service":[]}'
-echo 'ok independent router traffic/DNS, cgroup bypass and stable PID'
+if nft list table inet hako | grep -q 'chain router_output'; then exit 1; fi
+if nft list chain inet hako dstnat >/dev/null 2>&1; then exit 1; fi
+nft -s list chain inet hako nat_output | grep -q "meta skuid $dns_uid counter return"
+nft -s list chain inet sing-box output | grep -q "meta skuid $dns_uid counter return"
+echo 'ok native TUN and local DNS user bypass'
 fw4 reload
 nft delete table inet hako
-ip -4 rule del pref 32767 uidrange 453-453 unreachable
+ip -4 rule del pref 32767 uidrange "$dns_uid-$dns_uid" unreachable
 ubus send network.interface '{"interface":"lan","action":"ifupdate"}'
 sleep 3
-ip -4 rule | grep -q 'uidrange 453-453 unreachable'
-nft list table inet hako | grep -q 'chain dstnat'
+ip -4 rule | grep -q "uidrange $dns_uid-$dns_uid unreachable"
+nft list table inet hako | grep -q 'chain nat_output'
+if nft list chain inet hako dstnat >/dev/null 2>&1; then exit 1; fi
+dns repaired 192.168.72.1 | grep -q 'Address: 198.18.'
 [ "$(get "$(status)" core_pid)" = "$initial_pid" ]
 echo 'ok fw4 reload, table and UID-rule repair'
 if ip -4 rule | grep -q '^9003:'; then exit 1; fi
 ip -4 rule add pref 9003 from 203.0.113.29/32 lookup 17631
 sentinel=1
+tun '"value":{"auto_redirect":false}'
+nft list chain inet hako dstnat | grep -q 'redirect to :1053'
+dns fallback 192.168.72.1 | grep -q 'Address: 198.18.'
+ip -4 rule | grep -q 'from 203.0.113.29 lookup 17631'
+ip -4 rule | grep -q "uidrange $dns_uid-$dns_uid goto 9010"
+tun '"value":{"auto_redirect":true}'
+if nft list chain inet hako dstnat >/dev/null 2>&1; then exit 1; fi
+dns native 192.168.72.1 | grep -q 'Address: 198.18.'
+ip -4 rule | grep -q 'from 203.0.113.29 lookup 17631'
+echo 'ok non-redirect policy cleanup and foreign rule restoration'
 tun '"value":{"exclude_mac_address":["02:48:41:4b:4f:02"]}'
 ip -4 rule | grep -q 'from 203.0.113.29 lookup 17631'
 nft list table inet hako | grep -qi '02:48:41:4b:4f:02'
@@ -128,7 +132,7 @@ tun '"unset":["include_interface"],"value":{"address":["172.19.0.1/30"]}'
 nft list table inet hako | grep -q 'chain forward_ipv6'
 tun '"extra":{"enabled":false}'
 if nft list tables | grep -qE 'inet (sing-box|hako)$'; then exit 1; fi
-if ip rule | grep -qE 'lookup 2022|uidrange 453'; then exit 1; fi
+if ip rule | grep -qE "lookup 2022|uidrange $dns_uid-$dns_uid "; then exit 1; fi
 ip -4 rule | grep -q 'from 203.0.113.29 lookup 17631'
 ip -4 rule del pref 9003 from 203.0.113.29/32 lookup 17631
 sentinel=

@@ -41,7 +41,9 @@ function rules() {
   for (let family in families) {
     const text = output('/sbin/ip -o ' + family + ' rule show');
     if (!text) die('policy_failed');
-    result[family] = split(trim(text), '\n');
+    // ip annotates missing interfaces and jump targets after a core crash.
+    // These annotations aren't selectors and cannot be passed back to ip.
+    result[family] = split(trim(replace(text, / \[(detached|unresolved)\]/g, '')), '\n');
   }
   return result;
 }
@@ -53,24 +55,6 @@ function rules() {
 function list(value) {
   if (type(value) == 'array') return value;
   return value == null ? [] : [value];
-}
-
-/** @param {{bypass_service: array}} router */
-function service_ids(router) {
-  const ids = {};
-  if (!length(list(router.bypass_service))) return ids;
-  const bus = connect(null, 2) ?? die('procd_unavailable');
-  for (let name in uniq(list(router.bypass_service))) {
-    if (type(name) != 'string' || !match(name, /^[a-zA-Z0-9_][a-zA-Z0-9_.@+-]*$/)) continue;
-    // procd may retain an empty cgroup after the last instance exits.
-    const instances = bus.call('service', 'list', { name })?.[name]?.instances;
-    require_ok(!bus.error(), 'procd_unavailable');
-    if (type(instances) != 'object' || !length(filter(keys(instances), key => instances[key].running))) continue;
-    const info = fs.stat('/sys/fs/cgroup/services/' + name);
-    if (info && info.type == 'directory') ids[name] = info.inode;
-  }
-  bus.disconnect();
-  return ids;
 }
 
 // Prefer netifd's lan over the whole LAN zone, which can include VPNs.
@@ -125,7 +109,7 @@ function devices(include, exclude) {
 
 /**
  * @param {object} config
- * @param {{proxy: string, dns: string, bypass_user: array, bypass_group: array, bypass_service: array}} router
+ * @param {{bypass_user: array}} router
  */
 export function candidate(config, router) {
   const tun = tun_route(config);
@@ -147,12 +131,11 @@ export function candidate(config, router) {
     lan = devices(include, exclude);
     return lan;
   }
-  const script = firewall_plan(config, router, select_lan, table, service_ids(router));
+  const script = firewall_plan(config, router, select_lan, table);
   return {
-    managed: true, lan, script, uids, tun: tun.interface_name, dns_port: dns?.port,
+    managed: true, lan, script, uids, tun: tun.interface_name, dns_port: dns?.port, strict: !!tun.strict_route,
     route_table: params[0], priority: params[1], fallback: params[4], redirect: !!tun.auto_redirect,
     input_mark: params[2], output_mark: params[3], reset_mark: sprintf('0x%x', +(tun.auto_redirect_reset_mark ?? 0x2025)),
-    services: list(router.bypass_service),
     v4: !!length(filter(list(tun.address), a => type(a) == 'string' && index(a, ':') < 0)),
     v6: !!length(filter(list(tun.address), a => type(a) == 'string' && index(a, ':') >= 0))
   };
@@ -221,6 +204,29 @@ function rule_body(row) {
   return trim(substr(row, index(row, ':') + 1));
 }
 
+// Without auto_redirect sing-tun uses lookups and jumps. Their priorities
+// vary with the address family, interfaces and UID ranges.
+/**
+ * @param {{priority: integer, route_table: integer, strict: boolean, v4: boolean, v6: boolean}} plan
+ * @param {string} family
+ * @param {number} priority
+ * @param {string} rule
+ * @param {array} rows
+ */
+function tun_rule(plan, family, priority, rule, rows) {
+  const end = plan.priority + 10;
+  if (priority < plan.priority || priority > end) return false;
+  const lookup = match(rule, / lookup ([^ ]+)/)?.[1];
+  if (lookup)
+    return lookup === '' + plan.route_table || rule == 'not from all dport 53 lookup main suppress_prefixlength 0';
+  if (rule == 'from all unreachable') return plan.strict && !(family == '-4' ? plan.v4 : plan.v6);
+  if (rule == 'from all nop')
+    return priority == end || length(filter(rows, r => int(r) == priority - 2 &&
+      match(rule_body(r), / goto ([0-9]+)$/)?.[1] === '' + priority)) > 0;
+  const target = match(rule, / (all|iif [^ ]+|uidrange [0-9-]+) goto ([0-9]+)$/)?.[2];
+  return target != null && (+target == end || (+target == priority + 2 && +target < end));
+}
+
 /**
  * @param {{plan: object, baseline: object}} state
  * @param {string} family
@@ -241,8 +247,7 @@ export function created(state, family, current, added) {
     for (let spec in added ?? []) {
       if (spec[0] == family && priority == +spec[1] && rule == 'from all uidrange ' + spec[2] + ' unreachable') return true;
     }
-    if (!p.redirect)
-      return priority >= p.priority && priority <= p.priority + 10 && substr(rule, -length(dest)) == dest;
+    if (!p.redirect) return tun_rule(p, family, priority, rule, newRows);
     if (priority == 1) return !!loopback_table(row, family);
     if (priority == p.priority) return rule == jumpRow;
     if (priority == p.priority + 1) return rule == 'from all fwmark ' + p.input_mark + dest;
@@ -390,7 +395,7 @@ function check_core(plan, pid) {
  */
 export function activate(config, router, instance) {
   const plan = candidate(config, router);
-  if (!plan.managed) return { managed: false, lan: [], services: [] };
+  if (!plan.managed) return { managed: false, lan: [] };
   const state = previous();
   require_ok(instance?.id === state?.id && instance?.pid, 'network_conflict');
   check_core(plan, instance.pid);
@@ -401,7 +406,8 @@ export function activate(config, router, instance) {
     for (let family in families) {
       for (let row in state.owned[family]) {
         if (row in current[family]) continue;
-        if (type(row) != 'string' || index(row, 'uidrange ') < 0) die('tun_route_missing');
+        // Hako can repair its UID guard, but not sing-tun's UID jumps.
+        if (type(row) != 'string' || !match(row, / uidrange [0-9]+-[0-9]+ unreachable$/)) die('tun_route_missing');
       }
     }
   }
@@ -454,7 +460,6 @@ export function activate(config, router, instance) {
   }
   return {
     managed: true, tun: plan.tun, lan: plan.lan, dns_port: plan.dns_port, route_table: plan.route_table,
-    services: plan.services,
     ipv4: plan.v4, ipv6: plan.v6, redirect: plan.redirect, bypass_uids: plan.uids, changed: !!(changed || length(added))
   };
 };

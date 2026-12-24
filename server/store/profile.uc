@@ -137,8 +137,6 @@ function execute(kind, root, app, job, req) {
     db.set('hako', 'logs', 'retention_days', '7');
     seed(db, 'default', document(data.profile));
     db.set('hako', 'router', 'hako');
-    db.set('hako', 'router', 'proxy', '1');
-    db.set('hako', 'router', 'dns', '1');
     db.set('hako', 'router', 'bypass_user', ['dnsmasq']);
     const raw = serialize(db, job);
     current = commit(tx, data, { ...data, settings: raw }, 1, null, enabled);

@@ -200,8 +200,10 @@ export function apply_job(kind, request, job) {
       const profile = active_profile(db);
       const generated = validate(db, input, profile, true);
       const plan = generated.config;
-      const router = db.get_all('hako', 'router') ?? {};
-      router.mode = db.get('hako', 'profile_' + profile, 'mode') || plan.experimental?.clash_api?.default_mode || 'Rule';
+      const router = {
+        bypass_user: db.get('hako', 'router', 'bypass_user') ?? [],
+        mode: db.get('hako', 'profile_' + profile, 'mode') || plan.experimental?.clash_api?.default_mode || 'Rule'
+      };
       network.preflight(plan, router);
       if (!request.force && good && active?.id === good.id && sprintf('%J', plan) === sprintf('%J', good.plan) && core.ready(active)) {
         if (!target(generation, false)) return { stale: true };

@@ -11,8 +11,6 @@ config hako 'latency'
   option timeout '3s'
 
 config hako 'router'
-  option proxy '1'
-  option dns '1'
   list bypass_user 'dnsmasq'
 
 config profile 'profile_default'

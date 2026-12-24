@@ -7,8 +7,6 @@ config hako 'logs'
   option retention_days '7'
 
 config hako 'router'
-  option proxy '1'
-  option dns '1'
   list bypass_user 'dnsmasq'
 
 config profile 'profile_sub'

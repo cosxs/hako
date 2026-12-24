@@ -22,8 +22,7 @@ config zone
   list network 'vpn'
 EOF
 export HAKO_ROOT="$tmp" HAKO_TEMPLATE_DIR="$resources/template"
-export HAKO_CONFDIR="$tmp" HAKO_SAVEDIR="$tmp/.uci" HAKO_PASSWD="$root/tests/passwd" HAKO_GROUP="$tmp/group"
-echo 'test:x:751:' > "$tmp/group"
+export HAKO_CONFDIR="$tmp" HAKO_SAVEDIR="$tmp/.uci" HAKO_PASSWD="$root/tests/passwd"
 config() { uci -c "$tmp" -P "$tmp/.uci" "$@"; }
 tun() {
   ucode -e '
@@ -32,6 +31,7 @@ tun() {
     if (ARGV[0] == "read") print(join(" ", o[key] ?? []));
     else {
       if (ARGV[0] == "delete") delete o[key];
+      else if (ARGV[0] == "set") o[key] = key == "auto_redirect" ? ARGV[2] == "true" : ARGV[2];
       else {
         o[key] ??= [];
         push(o[key], key == "exclude_uid" ? +ARGV[2] : ARGV[2]);
@@ -56,49 +56,46 @@ excluded=$(tun read route_exclude_address)
 test -z "$(config -q get hako.firewall || :)"
 test "$(echo "$excluded" | wc -w)" -eq 11
 test -z "$(tun read route_exclude_address_set || :)"
-config add_list hako.router.bypass_group=test
 config add_list hako.router.bypass_user=1234
-if [ -d /sys/fs/cgroup/services/dnsmasq ]; then
-  config add_list hako.router.bypass_service=dnsmasq
-fi
-for traffic in 0 1; do
-  for dns in 0 1; do
-    config set hako.router.proxy="$traffic"
-    config set hako.router.dns="$dns"
-    render
-    require_rule 'iifname @lan'
-    reject_rule 'vpn-extra'
-    require_rule 'th dport 53 redirect to :1053'
-    if [ "$dns" = 1 ]; then require_rule 'chain nat_output'; else reject_rule 'chain nat_output'; fi
-    require_rule 'meta skuid { 453, 1234 }'
-    require_rule 'meta skgid { 751 }'
-    if [ -d /sys/fs/cgroup/services/dnsmasq ]; then require_rule 'socket cgroupv2 level 2 "services/dnsmasq"'; fi
-    require_rule 'hook output priority mangle - 1'
-    if [ "$dns" = 0 ]; then require_rule 'th dport 53 counter meta mark set 0x2024'; else reject_rule 'th dport 53 counter meta mark set 0x2024'; fi
-    if [ "$traffic" = 0 ]; then
-      require_rule 'ipv6-icmp } counter meta mark set 0x2024'
-      if [ "$dns" = 1 ]; then require_rule 'th dport 53 return'; fi
-    else
-      reject_rule 'ipv6-icmp } counter meta mark set 0x2024'
-    fi
-    test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]' | xargs)" = "453 1234"
-    test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[@.tag="dns-in"].listen_port')" = 1053
-    echo "ok tun proxy=$traffic dns=$dns"
-  done
-done
+render
+reject_rule 'chain dstnat'
+reject_rule 'vpn-extra'
+reject_rule 'chain router_output'
+reject_rule 'meta mark set'
+require_rule 'th dport 53 redirect to :1053'
+require_rule 'chain nat_output'
+require_rule 'meta skuid { 453, 1234 } counter return'
+test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]' | xargs)" = "453 1234"
+test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[@.tag="dns-in"].listen_port')" = 1053
+echo 'ok user bypass in native TUN and local DNS'
 
+# The default and explicit hijack modes delegate gateway DNS to sing-box.
+for mode in hijack native disabled; do
+  tun set dns_mode "$mode"
+  render
+  if [ "$mode" = native ]; then require_rule 'chain dstnat'; else reject_rule 'chain dstnat'; fi
+  if [ "$mode" = disabled ]; then reject_rule 'chain nat_output'; else require_rule 'chain nat_output'; fi
+  tun set auto_redirect false
+  render
+  if [ "$mode" = disabled ]; then reject_rule 'chain dstnat'; else require_rule 'chain dstnat'; fi
+  reject_rule 'chain nat_output'
+  tun set auto_redirect true
+done
+tun delete dns_mode
+echo 'ok gateway and loopback DNS rules across TUN DNS modes'
+
+tun add exclude_uid "321"
+tun add exclude_uid "453"
+profile_hash=$(sha256sum "$tmp/profile.json")
+render
+test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]' | xargs)" = "321 453 1234"
+test "$(sha256sum "$tmp/profile.json")" = "$profile_hash"
 config delete hako.router.bypass_user
-config delete hako.router.bypass_group
-config -q delete hako.router.bypass_service || :
 render
 reject_rule 'meta skuid'
-reject_rule 'meta skgid'
-reject_rule 'socket cgroupv2'
 reject_rule 'chain output_ipv6'
-tun add exclude_uid "321"
-render
-test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]')" = 321
-echo "ok empty bypass lists and explicit TUN exclusion"
+test "$(jsonfilter -i "$tmp/config.json" -e '@.inbounds[0].exclude_uid[*]' | xargs)" = "321 453"
+echo "ok user bypass merges with native TUN exclusions without changing the profile"
 
 # Use synthetic netifd names so the guest's real network stays untouched.
 cat > "$tmp/network" <<'EOF'
@@ -124,8 +121,7 @@ config zone
   option name 'wan'
   list network 'testuplink'
 EOF
-config set hako.router.proxy=1
-config set hako.router.dns=1
+config add_list hako.router.bypass_user=dnsmasq
 tun delete address
 tun add address "172.19.0.1/30"
 render
@@ -134,7 +130,10 @@ require_rule 'ip6 daddr != @tun_excluded6 reject'
 require_rule 'ip6 daddr @tun_excluded6 return'
 require_rule 'chain output_ipv6'
 require_rule 'chain nat_output'
+test "$(grep -c 'meta skuid { 453 } counter return' "$tmp/rules")" -eq 2
 
+# Exercise the fallback chain with interface and MAC filters.
+tun set dns_mode native
 # Explicit selection can add a trusted VPN. Never add WAN, lo or unknown
 # devices to the shared set used for LAN DNS and forwarded IPv6.
 for device in br-test test-wg test-wan unknown0; do
@@ -171,7 +170,7 @@ render
 reject_rule 'chain dstnat'
 reject_rule 'chain forward_ipv6'
 
-echo 'ok TUN device selection, local switches and IPv6'
+echo 'ok TUN device selection, loopback scope and IPv6'
 
 # Both LAN protections follow the same source MAC filter.
 tun delete exclude_interface

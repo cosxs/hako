@@ -95,7 +95,7 @@ async function run() {
       },
       traffic: { up: [5120, 3072], down: [8192, 4096] },
       upstream_dns: { addresses: ['192.0.2.1'] }, outbounds: { available: false },
-      router_options: { users: {}, groups: {}, services: [] },
+      router_options: { users: { dnsmasq: 453 } },
     }
     // LuCI may batch its own reads with Hako calls. Only forward the former
     // to the guest HTTP server, and serialize all private bus transactions.
@@ -856,6 +856,8 @@ async function run() {
     calls.length = 0
     await go('settings')
     assert.deepEqual(await page.locator('#view h3').allTextContents(), ['路由器自身', '测速', '日志'])
+    assert.deepEqual(await page.locator('#view [data-field^="cbid.json.router."] .cbi-value-title').allTextContents(), ['绕过用户'])
+    assert.match(await field('router', 'bypass_user').innerText(), /dnsmasq \(453\)/)
     assert.ok(!calls.includes('luci.hako.status'))
     assert.equal(await page.getByRole('button', { name: /^(重新安装|重试安装)$/ }).count(), 0)
     assert.equal(await page.locator('#tabmenu a[href$="/hako/logs"]').count(), 0)
@@ -869,6 +871,7 @@ async function run() {
     await input('latency', 'timeout').fill('9')
     await save()
     const { settings } = await call('config_read', { scope: 'settings' })
+    assert.deepEqual(settings.router, { bypass_user: ['dnsmasq'] })
     assert.equal(settings.logs.auto_clean, '0')
     assert.equal(settings.logs.retention_days, '8')
     assert.equal(await check('logs', 'auto_clean').isChecked(), false)

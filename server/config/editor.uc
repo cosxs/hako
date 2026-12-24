@@ -22,7 +22,7 @@ const CONFIG_DNS = [ 'local', 'tailscale' ];
 const UCI_KEYS = {
   logs: [ 'auto_clean', 'retention_days' ],
   latency: [ 'url', 'timeout' ],
-  router: [ 'proxy', 'dns', 'bypass_user', 'bypass_group', 'bypass_service' ]
+  router: [ 'bypass_user' ]
 };
 
 // Hako-specific settings have their own small, allowlisted UCI interface.

@@ -1,7 +1,7 @@
 // LAN discovery is supplied by the caller.
 'use strict';
 import { dns_inbound, tun_route, tun_mac_filter, tun_route_params } from './tun.uc';
-import { router_users, router_groups, router_services, bypass_ids } from '../system/accounts.uc';
+import { bypass_uids } from '../system/accounts.uc';
 
 /**
  * @param {string|array|integer|null} value
@@ -16,12 +16,11 @@ function list(value) {
 
 /**
  * @param {object} running
- * @param {{proxy: string, dns: string, bypass_user: array, bypass_group: array, bypass_service: array}} router
+ * @param {{bypass_user: array}} router
  * @param {function} select_lan
  * @param {string} table
- * @param {object} service_ids
  */
-export function firewall_plan(running, router, select_lan, table, service_ids) {
+export function firewall_plan(running, router, select_lan, table) {
   if (table != 'hako') die('invalid_table');
   let script = '';
   /** @param {string} text */
@@ -34,37 +33,12 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
   const included = list(tun.include_interface);
   const excluded = list(tun.exclude_interface);
   const lan = list(select_lan(included, excluded));
-  const allowRouter = (!length(included) || 'lo' in included) && !('lo' in excluded);
-  const ownMark = tun.auto_redirect ? tun_route_params(running)[3] : null;
+  const local = tun.auto_redirect && (!length(included) || 'lo' in included) && !('lo' in excluded);
+  const ownMark = local ? tun_route_params(running)[3] : null;
   if (ownMark && (type(ownMark) != 'string' || !match(ownMark, /^0x[0-9a-fA-F]{1,8}$/))) die('invalid_mark');
-  const routerProxy = allowRouter && router.proxy != '0';
-  const routerDns = allowRouter && router.dns != '0';
-  const uids = bypass_ids(router.bypass_user, router_users());
-  const gids = bypass_ids(router.bypass_group, router_groups());
-  const services = service_ids ?? (router.bypass_service ? router_services() : {});
-
-  // Only use numeric IDs and service names verified against the cgroup tree.
-  // The inode also changes the rendered rules when procd recreates a service.
-  /** @param {string} action */
-  function exceptions(action) {
-    let rules = '';
-    if (length(uids))
-      rules += `
-    meta skuid { ${join(', ', uids)} } counter ${action}`;
-    if (length(gids))
-      rules += `
-    meta skgid { ${join(', ', gids)} } counter ${action}`;
-    for (let name in uniq(list(router.bypass_service))) {
-      if (type(services[name]) == 'int')
-        rules += `
-    socket cgroupv2 level 2 "services/${name}" counter ${action} comment "cgroup ${services[name]}"`;
-      else
-        warn(`hako: bypass service unavailable: ${name}\n`);
-    }
-    return rules;
-  }
-
-  const exempt = exceptions('return');
+  const uids = bypass_uids(router.bypass_user);
+  const exempt = length(uids) ? `
+    meta skuid { ${join(', ', uids)} } counter return` : '';
 
   /** @param {array} values */
   function elements(values) {
@@ -93,31 +67,6 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
     meta iiftype != ether return
     ether saddr != @tun_macs return` : `
     meta iiftype ether ether saddr @tun_macs return`;
-  }
-
-  // sing-box's TUN output hooks start at mangle + 1. A return from a
-  // different base chain cannot bypass them: set the configured bypass mark
-  // first. Keep original LAN packets and replies out of this output policy.
-  if (allowRouter && ownMark) {
-    const skip = `meta mark set ${ownMark} return`;
-    let rules = exceptions(skip);
-    if (!routerDns)
-      rules += `
-    meta l4proto { tcp, udp } th dport 53 counter ${skip}`;
-    if (!routerProxy) {
-      if (routerDns)
-        rules += '\n    meta l4proto { tcp, udp } th dport 53 return';
-      rules += `
-    meta l4proto { tcp, udp, icmp, ipv6-icmp } counter ${skip}`;
-    }
-    if (length(rules))
-      emit(`
-  chain router_output {
-    type route hook output priority mangle - 1; policy accept;
-    ct direction reply return
-    meta mark ${ownMark} return${rules}
-  }
-`);
   }
 
   // IPv6 not taken over: IPv6 connections from the LAN and the router are
@@ -153,12 +102,12 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
   }
 `);
 
-    if (ownMark && routerProxy)
+    if (ownMark)
       emit(`
   chain output_ipv6 {
     type filter hook output priority filter; policy accept;
     meta nfproto != ipv6 return
-    meta mark ${ownMark} return${exempt}${routerDns ? '' : '\n    meta l4proto { tcp, udp } th dport 53 return'}
+    meta mark ${ownMark} return${exempt}
     fib daddr type { local, multicast } return
     ip6 daddr { fe80::/10, ff00::/8 } return${length(excludedV6) ? '\n    ip6 daddr @tun_excluded6 return' : ''}
     meta l4proto { tcp, udp } reject with icmpx no-route
@@ -166,9 +115,10 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
 `);
   }
 
-  // sing-box handles DNS to other destinations. Also cover requests sent
-  // to the gateway and the router's own loopback resolver.
-  if (dnsPort && length(lan))
+  // On Linux auto_redirect also hijacks LAN queries to the gateway.
+  // Loopback queries still need nat_output.
+  const gatewayHijacked = tun.auto_redirect && (tun.dns_mode || 'hijack') == 'hijack';
+  if (dnsPort && length(lan) && !gatewayHijacked)
     emit(`
   chain dstnat {
     type nat hook prerouting priority dstnat; policy accept;${skipMac}
@@ -176,7 +126,7 @@ export function firewall_plan(running, router, select_lan, table, service_ids) {
   }
 `);
 
-  if (routerDns && dnsPort && ownMark)
+  if (dnsPort && ownMark)
     emit(`
   chain nat_output {
     type nat hook output priority -100; policy accept;

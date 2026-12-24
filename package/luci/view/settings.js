@@ -6,12 +6,6 @@
 'require hako.api as api';
 'require hako.config as config';
 
-function excludesRouter(tun) {
-  if (!tun) return true;
-  const include = fields.list(tun.include_interface);
-  return (include.length && !include.includes('lo')) || fields.list(tun.exclude_interface).includes('lo');
-}
-
 return view.extend({
   load() {
     return Promise.all([config.read('settings'),
@@ -19,25 +13,13 @@ return view.extend({
   },
   render([snapshot, options]) {
     const { router, latency, logs } = snapshot.settings;
-    const blocked = excludesRouter(snapshot.tun);
-    const original = {
-      proxy: !blocked && router?.proxy !== '0',
-      dns: !blocked && router?.dns !== '0',
-      bypass_user: router ? fields.list(router.bypass_user) : ['dnsmasq'],
-      bypass_group: fields.list(router?.bypass_group),
-      bypass_service: fields.list(router?.bypass_service)
-    };
+    const original = { bypass_user: fields.list(router.bypass_user) };
     const map = new form.JSONMap({ router: {}, latency: {}, logs: {} });
-    const local = map.section(form.NamedSection, 'router', 'router', '路由器自身',
-      blocked ? '当前 TUN 未接管本机流量。恢复接管后将沿用原设置。' : null);
+    const local = map.section(form.NamedSection, 'router', 'router', '路由器自身');
     const r = fields.bind(map, local, original);
-    r.add(null, 'proxy', form.Flag, { fallback: false, title: '接管流量' }).readonly = blocked;
-    r.add(null, 'dns', form.Flag, { fallback: false, title: '接管 DNS' }).readonly = blocked;
-    const accounts = ids => Object.fromEntries(Object.entries(ids || {}).map(([name, id]) => [name, name + ' (' + id + ')']));
-    r.add(null, 'bypass_user', form.MultiValue, { choices: accounts(options?.users), title: '绕过用户' });
-    r.add(null, 'bypass_group', form.MultiValue, { choices: accounts(options?.groups), title: '绕过用户组' });
-    r.add(null, 'bypass_service', form.MultiValue, { choices: fields.choices(options?.services || []), title: '绕过服务' });
-    if (!options) ui.addNotification(null, E('p', {}, '无法读取路由器用户、用户组和服务列表。'), 'error');
+    const users = Object.fromEntries(Object.entries(options?.users || {}).map(([name, uid]) => [name, name + ' (' + uid + ')']));
+    r.add(null, 'bypass_user', form.MultiValue, { choices: users, title: '绕过用户' });
+    if (!options) ui.addNotification(null, E('p', {}, '无法读取路由器用户列表。'), 'error');
     const test = {
       url: latency?.url || 'https://www.gstatic.com/generate_204',
       timeout: (latency?.timeout || '5').replace(/^(\d+)s$/, '$1')
@@ -61,10 +43,8 @@ return view.extend({
     this.handleSave = () => fields.submit(map, null, () => {
       const next = r.read(original), speed = l.read(test), log = cleanup.read(retention);
       const changes = { router: {}, latency: {}, logs: {} };
-      for (const key of Object.keys(original)) {
-        if (fields.same(original[key], next[key])) continue;
-        changes.router[key] = typeof original[key] === 'boolean' ? (next[key] ? '1' : '0') : next[key] || [];
-      }
+      if (!fields.same(original.bypass_user, next.bypass_user))
+        changes.router.bypass_user = next.bypass_user || [];
       if (speed.url !== test.url) changes.latency.url = speed.url || '';
       if (speed.timeout !== test.timeout) changes.latency.timeout = /^\d+$/.test(speed.timeout)
         ? (Number(speed.timeout) ? speed.timeout + 's' : '') : speed.timeout || '';

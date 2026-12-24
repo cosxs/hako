@@ -2,7 +2,7 @@
 import { readfile, access, popen } from 'fs';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
-import { router_users, router_groups, router_services } from './accounts.uc';
+import { router_users } from './accounts.uc';
 import { log_read } from './logs.uc';
 import { latency, delay } from './latency.uc';
 import { clash_api, clash_request, select, outbounds } from '../core/clash.uc';
@@ -231,7 +231,7 @@ function wireguard_keypair() {
 
 const methods = {
   upstream_dns: () => ({ addresses: upstream_dns() }),
-  router_options: () => ({ users: router_users(), groups: router_groups(), services: sort(keys(router_services())) }),
+  router_options: () => ({ users: router_users() }),
   wireguard_keypair, status, overview, external_ip, log_read,
   latency: () => latency(network_state().wan, upstream_dns(), running_clash_api()),
   outbounds: () => outbounds(running_clash_api()),

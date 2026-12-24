@@ -109,9 +109,7 @@ export function configuration(ctx, apply) {
   function project(args) {
     if (!view) return { error: error || 'snapshot_invalid' };
     if (args.profile && args.profile != view.name) return { error: 'revision_conflict', revision };
-    if (args.scope == 'settings' && type(view.items) == 'array')
-      return { revision, settings: view.settings, tun: filter(view.items, i =>
-        i.kind == 'inbound' && i.value.type == 'tun' && i.extra.enabled && i.value.auto_route)[0]?.value };
+    if (args.scope == 'settings') return { revision, settings: view.settings };
     if (args.scope == 'groups') return view.groups;
     if (args.scope != 'profile') return { error: 'invalid_scope' };
     return view;

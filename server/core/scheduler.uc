@@ -79,7 +79,7 @@ export function application(ctx, store, dispatch) {
   /** @param {object|null} active */
   function network_status(active) {
     return {
-      ...(net ?? { managed: false, services: [], lan: [] }),
+      ...(net ?? { managed: false, lan: [] }),
       error: netError ?? null, last_event: lastEvent ?? null, updated_at: lastRefresh ?? null,
       refreshing: networkPending || active?.kind == 'network'
     };

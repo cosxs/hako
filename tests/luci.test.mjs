@@ -113,10 +113,10 @@ test('all sing-box edits target the current profile and Hako settings stay separ
   })('hako.config')
   await api.save(profile, { kind: 'inbound', id: 'tun', action: 'set', extra: { enabled: false } })
   await api.save(profile, [null, api.edit('ntp', null, { enabled: false })])
-  await api.settings({ revision: 'v1', settings: { router: { proxy: '1', dns: '1' } } }, { router: { proxy: '1', dns: '0' } })
+  await api.settings({ revision: 'v1', settings: { router: { bypass_user: ['dnsmasq'] } } }, { router: { bypass_user: [] } })
   assert.deepEqual(calls.map(c => c.scope), ['profile', 'profile', 'settings'])
   assert.equal(calls[0].profile, profile.name)
-  assert.deepEqual(calls[2].changes, { router: { dns: '0' } })
+  assert.deepEqual(calls[2].changes, { router: { bypass_user: [] } })
   assert.equal(calls[1].ops.length, 1)
 })
 
@@ -241,11 +241,11 @@ test('independent settings can be retried once, overlapping settings cannot', as
   for (const overlap of [true, false]) {
     const writes = []
     const api = modules((method, args) => {
-      if (method === 'config_read') return { revision: 'v2', settings: { router: { proxy: overlap ? '0' : '1', dns: '0' } } }
+      if (method === 'config_read') return { revision: 'v2', settings: { router: { bypass_user: overlap ? ['nobody'] : ['dnsmasq'] }, logs: { retention_days: '9' } } }
       writes.push(args.revision)
       return writes.length === 1 ? { error: 'revision_conflict', revision: 'v2' } : { saved: true, revision: 'v3' }
     })('hako.config')
-    const saved = api.settings({ revision: 'v1', settings: { router: { proxy: '1', dns: '1' } } }, { router: { proxy: '0' } })
+    const saved = api.settings({ revision: 'v1', settings: { router: { bypass_user: ['dnsmasq'] } } }, { router: { bypass_user: [] } })
     if (overlap) await assert.rejects(saved)
     else assert.ok(await saved)
     assert.deepEqual(writes, overlap ? ['v1'] : ['v1', 'v2'])

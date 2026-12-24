@@ -23,6 +23,35 @@ const owned = created(rules, '-4', [
 ], [['-4','32767','453-453']]);
 check(length(owned) == 1 && owned[0] === guard, 'claimed a foreign rule');
 
+// auto_redirect=false uses a different rule layout. Include a custom
+// priority and table, a pre-existing rule and concurrent foreign additions.
+const nativeRules = {
+  plan: { ...rules.plan, priority: 7100, route_table: 3042, redirect: false },
+  baseline: { '-4': ['7103:\tfrom 192.0.2.3 lookup 3042'], '-6': [] }
+};
+const nativeRows = [
+  '7100:\tfrom all uidrange 453-453 goto 7110',
+  '7101:\tfrom all iif br-lan goto 7103',
+  '7102:\tfrom all goto 7110',
+  '7103:\tfrom all nop',
+  '7104:\tfrom all to 172.19.0.0/30 lookup 3042',
+  '7105:\tfrom all lookup 3042 suppress_prefixlength 0',
+  '7106:\tnot from all dport 53 lookup main suppress_prefixlength 0',
+  '7106:\tfrom all iif hako-tun goto 7110',
+  '7107:\tnot from all iif lo lookup 3042',
+  '7110:\tfrom all nop'
+];
+const foreign = [
+  ...nativeRules.baseline['-4'], '7105:\tfrom all lookup 30420',
+  '7106:\tfrom 203.0.113.29 lookup 17631', '7106:\tfrom all fwmark 0x42 goto 7110',
+  '7107:\tfrom all nop', '7111:\tfrom all lookup 3042'
+];
+const claimed = created(nativeRules, '-4', [...nativeRows, ...foreign]);
+check(sprintf('%J', claimed) == sprintf('%J', nativeRows), 'wrong native IPv4 rule ownership');
+const v6 = ['7101:\tfrom ::/1 iif lo goto 7110', '7101:\tfrom 8000::/1 iif lo goto 7110',
+  '7102:\tfrom all lookup 3042', '7110:\tfrom all nop'];
+check(length(created(nativeRules, '-6', v6)) == length(v6), 'missed native IPv6 rules');
+
 loop.init();
 const store = { desired_generation: 1, installing: false };
 let app;

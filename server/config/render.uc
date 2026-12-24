@@ -2,7 +2,7 @@
 'use strict';
 import { expand_groups } from './groups.uc';
 import { dns_listener, tun_mac_filter, tun_route } from '../network/tun.uc';
-import { router_users, bypass_ids } from '../system/accounts.uc';
+import { bypass_uids } from '../system/accounts.uc';
 import { array, GROUPS, read_items, assemble, state_path } from './native.uc';
 
 /**
@@ -85,7 +85,7 @@ export function render(uci, profile, config, options) {
   const items = filter(profileItems, (i) => i.extra.enabled != '0');
   assemble(config, items);
   const inbounds = array(config.inbounds);
-  const users = bypass_ids(uci.get('hako', 'router', 'bypass_user'), router_users());
+  const users = bypass_uids(uci.get('hako', 'router', 'bypass_user'));
   for (let inbound in inbounds) {
     if (inbound.type != 'tun') continue;
     if (length(inbound.include_interface) && length(inbound.exclude_interface))
