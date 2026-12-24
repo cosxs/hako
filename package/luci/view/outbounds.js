@@ -6,6 +6,7 @@
 'require hako.outbound as outbound';
 'require hako.api as api';
 'require hako.config as config';
+'require hako.tabs as tabs';
 'require hako.ui as controls';
 
 const { button, grid, actions, notify } = controls;
@@ -47,7 +48,7 @@ function runtime(initial) {
     for (const [tag, cell] of cells) {
       const g = group(tag);
       cell.rate.textContent = testing.has(tag) ? '测速中…' : delay(tag);
-      cell.test.disabled = !ready(tag, cell.group) || testing.has(tag);
+      cell.test.disabled = !cell.enabled || !ready(tag, cell.group) || testing.has(tag);
       if (!cell.group || cell.select === document.activeElement || cell.saving) continue;
       if (!g) {
         cell.snapshot = null;
@@ -108,7 +109,8 @@ function runtime(initial) {
     if (cells.has(tag)) return cells.get(tag);
     const isGroup = outbound.isGroup(row.value);
     const data = {
-      group: isGroup, rate: E('span'), test: controls.runtime(button('测速', () => test(tag, isGroup), 'neutral')),
+      group: isGroup, enabled: isGroup || row.extra.enabled, rate: E('span'),
+      test: controls.runtime(button('测速', () => test(tag, isGroup), 'neutral')),
       select: E('select', { class: 'cbi-input-select', 'aria-label': '当前成员 ' + tag })
     };
     if (isGroup) data.select.addEventListener('change', async () => {
@@ -144,63 +146,62 @@ return view.extend({
   },
   async render([profile, current, status]) {
     const map = controls.profileMap(profile);
+    map.tabbed = true;
     const data = profile.items.filter(s => s.kind === 'outbound');
     const proxies = data.filter(s => !outbound.isGroup(s.value) && !s.extra.hidden);
     const selectors = data.filter(s => outbound.isGroup(s.value));
     const global = selectors.find(s => s.id === 'global');
     const globalMode = (status.clash_api?.mode || profile.mode || '').toLowerCase() === 'global';
     const live = runtime(current);
-    const toggle = row => [row.extra.enabled ? '停用' : '启用', () => outbound.toggle(profile, row)];
     const testAll = () => {
       if (global && live.group(global.value.tag)) live.test(global.value.tag, true);
       else for (const s of proxies) if (s.extra.enabled) live.test(s.value.tag, false);
     };
 
+    function rowActions(row) {
+      const { group, test } = live.cell(row);
+      if (row === global) return [test];
+      const editor = group ? groups : nodes;
+      return [
+        button('编辑', () => editor.open(profile, row), 'edit', !group && !nodes.types[row.value.type]),
+        test,
+        group && row.extra.enabled && row.extra.subscription?.enabled &&
+          button('更新订阅', () => refreshSource(profile, row), 'neutral'),
+        button('删除', () => outbound.remove(profile, row, group ? '策略组' : '节点'), 'remove')
+      ];
+    }
+
     grid(map, 'proxies', '节点', proxies, [
       ['名称', s => s.value.tag], ['类型', s => nodes.types[s.value.type] || s.value.type],
-      ['服务器', s => s.value.server || s.value.realm?.server_url || '—'],
+      ['连接地址', s => nodes.address(s.value)],
       ['延迟', s => s.extra.enabled ? live.cell(s).rate : '已停用']
-    ], s => [
-      nodes.types[s.value.type] && button('编辑', () => nodes.open(profile, s)),
-      s.extra.enabled && live.cell(s).test,
-      controls.menu('节点操作 ' + s.value.tag, [
-        toggle(s), nodes.types[s.value.type] && ['复制', () => nodes.open(profile, s, true)],
-        ['删除', () => outbound.remove(profile, s, '节点')]
-      ])
-    ], () => actions(button('添加节点', () => nodes.open(profile), 'add'),
+    ], rowActions, () => actions(button('添加节点', () => nodes.open(profile), 'add'),
       live.batch('测试全部节点', testAll)));
 
-    function groupRows(key, title, items) {
-      return grid(map, key, title, items, [
+    function groupRows(target, key, title, items) {
+      return grid(target, key, title, items, [
         ['名称', s => s.value.tag],
-        ['类型', s => s.value.type === 'selector' ? '手动选择' : '自动测速'],
-        ['订阅', s => s.extra.subscription?.enabled ? '启用' : s.extra.subscription?.policy_path ? '停用' : '—'],
+        ['类型', s => s.value.type],
         ['当前成员', s => live.cell(s).select],
         ['延迟', s => live.cell(s).rate]
-      ], s => [
-        s !== global && button('编辑', () => groups.open(profile, s)),
-        live.cell(s).test,
-        s !== global && controls.menu('策略组操作 ' + s.value.tag, [
-          s.extra.subscription?.enabled && s.extra.enabled && ['更新订阅', () => refreshSource(profile, s)],
-          ['复制', () => groups.open(profile, s, true)], ['删除', () => outbound.remove(profile, s, '策略组')]
-        ])
-      ], key === 'groups' ? () => actions(
+      ], rowActions, key === 'groups' ? () => actions(
         button('添加策略组', () => groups.open(profile), 'add'),
         live.batch('测试全部策略组', () => items.forEach(s => live.test(s.value.tag, true)))
       ) : null);
     }
     const visible = selectors.filter(s => s !== global && !s.extra.hidden);
     if (global && globalMode) visible.unshift(global);
-    groupRows('groups', '策略组', visible);
+    groupRows(map, 'groups', '策略组', visible);
+    const root = await map.render();
+    tabs.syncVisibility(map.findElement('.cbi-map-tabbed'));
     const hidden = selectors.filter(s => s !== global && s.extra.hidden);
     if (hidden.length) {
-      const section = groupRows('hidden', '隐藏策略组', hidden);
-      const render = section.render.bind(section);
-      section.render = async () => E('details', {}, [
-        E('summary', {}, ['隐藏策略组（' + hidden.length + '）']), await render()
-      ]);
+      // Only top-level sections become tabs. Keep hidden groups in the groups pane.
+      const section = groupRows(controls.profileMap(profile), 'hidden', null, hidden);
+      map.findElement('#cbi-json-groups').append(E('details', {}, [
+        E('summary', {}, ['隐藏策略组（' + hidden.length + '）']), await section.render()
+      ]));
     }
-    const root = await map.render();
     live.redraw();
     return root;
   },

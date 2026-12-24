@@ -17,7 +17,7 @@ wget -O - https://github.com/cosxs/hako/raw/main/scripts/install.sh | sh
 
 Hako 首次安装时自动下载专用的 sing-box 内核，升级时仅在内核缺失或版本过低时下载。
 
-打开 LuCI **服务 → Hako → 运行状态**，点击 **启用并启动**。
+打开 LuCI **服务 → Hako → 概览**，在「服务控制」一行点击 **启动**。
 
 ## 卸载
 

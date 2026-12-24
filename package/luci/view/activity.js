@@ -6,6 +6,10 @@
 'require hako.graph as graph';
 
 const labels = { direct: '直接连接', rule: '规则判定', global: '全局代理' };
+const installErrors = {
+  download_failed: '下载或校验失败', check_failed: '当前配置未通过检查',
+  storage_error: '内核写入失败', no_space: '存储空间不足', busy: '安装任务未结束'
+};
 
 return view.extend({
   load() {
@@ -16,23 +20,35 @@ return view.extend({
     const bandwidth = graph.bandwidth(svg);
     const service = E('span'), version = E('span'), core = E('span'), uptime = E('span'), profile = E('span');
     const mode = E('select', { class: 'cbi-input-select', 'aria-label': '出站模式', style: 'width:210px;max-width:100%' });
+    const action = (name, text, variant) => E('button', {
+      type: 'button', class: 'btn cbi-button cbi-button-' + variant, click: () => change(name)
+    }, [text]);
+    const start = action('start', '启动', 'positive');
+    const stop = action('stop', '停止', 'negative');
+    const reload = action('reload', '重载', 'action');
+    const retry = action('retry', '重试', 'apply');
+    const install = action('install', '重试安装', 'edit');
+    const retryAction = E('span', {}, [' ', retry]);
+    const buttons = E('span', {}, [start, ' ', stop, ' ', reload, retryAction]);
     const rows = [
       ['服务状态', service], ['插件版本', version], ['内核版本', core],
-      ['已运行时长', uptime], ['当前配置', profile], ['出站模式', mode]
+      ['已运行时长', uptime], ['当前配置', profile], ['出站模式', mode], ['服务控制', buttons]
     ];
     const readonly = !L.hasViewPermission();
-    let status, busy = false, sequence = 0, lastService, refreshIn;
+    let status, busy = false, sequence = 0, refreshIn;
 
     async function change(action) {
       if (!status || busy || readonly) return;
       busy = true;
-      mode.disabled = true;
+      for (const control of [mode, start, stop, reload, retry, install]) control.disabled = true;
       const { desired_generation, config } = status;
       try {
         if (action === 'mode')
           await api.write('mode_set', { revision: config.revision, mode: mode.value }, false);
         else if (action === 'retry')
           await api.call('apply_retry', { desired_generation });
+        else if (action === 'install')
+          await api.call('core_install');
         else
           await api.write('service_control', { action, desired_generation }, false);
       } catch (error) {
@@ -45,11 +61,20 @@ return view.extend({
     mode.addEventListener('change', () => change('mode'));
 
     function update(next) {
-      const { running, enabled, apply_state, clash_api } = next || {};
+      const { running, enabled, apply_state, clash_api, core: kernel } = next || {};
       if (!running || next.core_pid !== status?.core_pid) bandwidth.update(null);
       status = next;
       version.textContent = next?.version || '—';
-      core.textContent = next?.core?.version || (next?.core?.installing ? '正在安装' : '—');
+      const usable = kernel?.installed && kernel.supported !== false && !kernel.installing;
+      const problem = kernel?.install_error ? (installErrors[kernel.install_error] || '安装失败')
+        : !kernel?.installed ? '未安装' : kernel.supported === false ? '版本过低' : '';
+      core.textContent = kernel?.version ? ['sing-box', kernel.version, kernel.arch].filter(Boolean).join(' ') : '—';
+      if (kernel?.installing) core.textContent = '正在安装';
+      else if (kernel && problem) {
+        core.textContent = kernel.version ? core.textContent + '（' + problem + '）' : problem;
+        install.disabled = readonly || !!next.active_generation;
+        core.append(' ', install);
+      }
       uptime.textContent = running && next.uptime != null ? '%t'.format(next.uptime) : '—';
       profile.textContent = next?.profile_title || next?.profile || '—';
 
@@ -61,26 +86,17 @@ return view.extend({
       else if (mode.length !== modes.length || modes.some((name, i) => mode.options[i].value !== name))
         mode.replaceChildren(...modes.map(name => E('option', { value: name }, [labels[name.toLowerCase()] || name])));
       if (!switching || !mode.disabled) mode.value = selected || '';
-      mode.disabled = readonly || switching || !modes.length || !next?.config?.revision;
+      const locked = readonly || switching || !next;
+      mode.disabled = locked || !modes.length || !next?.config?.revision;
 
-      const usable = next?.core?.installed && next.core.supported !== false && !next.core.installing;
-      const signature = JSON.stringify([running, enabled, apply_state, usable]);
-      if (signature === lastService) return;
-      lastService = signature;
+      const failed = apply_state === 'failed';
       const state = switching ? (enabled ? '正在应用' : '正在停止') : running ? '运行中' : '已停止';
-      service.replaceChildren(E('strong', {}, next ? state : '—'));
-      const action = (name, text, variant, disabled) =>
-        service.append(' ', controls.button(text, () => change(name), variant, readonly || disabled));
-      if (running) {
-        action('reload', '重载', 'edit', switching);
-        action('stop', '停止', 'negative', !enabled);
-      } else if (next && !(enabled && apply_state === 'failed')) {
-        action('start', enabled ? '启动' : '启用并启动', 'apply', switching || !usable);
-      }
-      if (apply_state === 'failed') {
-        service.append('　应用失败');
-        if (enabled) action('retry', '重试', 'apply', !usable);
-      }
+      service.textContent = next ? state + (failed ? '（应用失败）' : '') : '—';
+      start.disabled = locked || running || !usable;
+      reload.disabled = locked || !running || !enabled || !usable;
+      stop.disabled = locked || !running || !enabled;
+      retryAction.hidden = !failed || !enabled;
+      retry.disabled = locked || !usable;
     }
 
     async function refresh() {

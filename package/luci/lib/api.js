@@ -41,7 +41,7 @@ async function checkApply() {
   if (state?.desired_generation === target && state.apply_state === 'failed') {
     const code = state.error?.code;
     const reason = messages[code] || code;
-    ui.addNotification(null, E('p', {}, ['配置已保存，但应用失败。', reason ? reason + '。' : '', '请在运行状态页查看并重试。']), 'error');
+    ui.addNotification(null, E('p', {}, ['配置已保存，但应用失败。', reason ? reason + '。' : '', '请在「概览」页查看并重试。']), 'error');
   } else if (++attempts < 60 && (!state || (state.desired_generation === target &&
       !['stopped', 'applied'].includes(state.apply_state)))) return;
   poll.remove(checkApply);

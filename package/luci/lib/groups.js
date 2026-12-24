@@ -94,8 +94,7 @@ function key(v) {
   return JSON.stringify([ref(v), v.peer || '', v.exit_node || '']);
 }
 
-async function open(profile, item, copy = false) {
-  const editing = copy ? null : item;
+async function open(profile, item) {
   const old = item?.value || { type: 'selector' };
   const extra = item?.extra || {};
   const saved = extra.subscription || {};
@@ -110,11 +109,10 @@ async function open(profile, item, copy = false) {
     policy_regex_filter: extra.members?.policy_regex_filter || ''
   };
   const source = { ...old, hidden: !!extra.hidden, ...oldMembers, ...sub };
-  if (copy) source.tag = config.nextTag(profile.items, old.tag);
   const b = fields.editor('group', source, { basic: '基础', members: '成员', subscription: '订阅' });
   const { add, get } = b;
   add('basic', 'type', form.ListValue, { choices: { selector: 'selector', urltest: 'urltest' }, empty: false });
-  outbound.name(b, profile, editing);
+  outbound.name(b, profile, item);
   const testing = { type: 'urltest' };
   add('basic', 'url', form.Value, { when: testing, fallback: testUrl });
   b.timing('basic', 'interval', 'm', { fallback: '3', when: testing });
@@ -138,7 +136,7 @@ async function open(profile, item, copy = false) {
   add('basic', 'interrupt_exist_connections', form.Flag);
   add('basic', 'hidden', form.Flag);
 
-  const candidates = available(profile, editing);
+  const candidates = available(profile, item);
   const endpoints = new Map(client.endpoints(profile).map(e => [e.tag, e]));
   const options = candidates.map(s => s.value.tag).concat([...endpoints.keys()]);
   let timer, sequence = 0;
@@ -154,7 +152,7 @@ async function open(profile, item, copy = false) {
   interval.description = '小时，0 表示仅手动更新';
   add('subscription', 'external_policy_name_prefix').onchange = () => changed();
   add('subscription', 'user_agent').onchange = () => changed();
-  if (Number(extra.last_update) > 0 && !copy) {
+  if (Number(extra.last_update) > 0) {
     const last = new Date(Number(extra.last_update) * 1000);
     fields.slot(b, 'subscription', 'last_update', '上次更新', E('span', {}, [last.toLocaleString()]));
   }
@@ -201,12 +199,12 @@ async function open(profile, item, copy = false) {
   }
 
   updateChoices(profile.groups?.members?.[item?.id] || outbounds);
-  return b.open(copy ? '复制策略组' : item ? '编辑策略组' : '添加策略组', async () => {
+  return b.open(item ? '编辑策略组' : '添加策略组', async () => {
     clearTimeout(timer);
     sequence++;
     const tag = get('tag').trim();
     const next = { ...old, tag, type: get('type'), outbounds, interrupt_exist_connections: get('interrupt_exist_connections') === '1' };
-    if (editing && same(outbounds, list(old.outbounds))) {
+    if (item && same(outbounds, list(old.outbounds))) {
       if (old.outbounds == null) delete next.outbounds;
       else next.outbounds = old.outbounds;
     }
@@ -256,23 +254,23 @@ async function open(profile, item, copy = false) {
       else delete next.default;
     }
     if (subscription.enabled && draft().source) {
-      const used = new Set(profile.items.filter(s => s !== editing && ['endpoint','outbound'].includes(s.kind)).map(s => s.value.tag));
+      const used = new Set(profile.items.filter(s => s !== item && ['endpoint','outbound'].includes(s.kind)).map(s => s.value.tag));
       used.add(tag);
       for (const [id, nodes] of Object.entries(profile.groups?.nodes || {}))
-        if (id !== editing?.id) nodes.forEach(n => used.add(n.tag));
+        if (id !== item.id) nodes.forEach(n => used.add(n.tag));
       const prefix = subscription.external_policy_name_prefix;
       for (const node of profile.groups?.nodes?.[item.id] || result.cached || []) {
         const name = (prefix ? prefix + ' · ' : '') + node.name;
         if (used.has(name)) throw new Error('订阅节点「' + name + '」重名，请调整前缀');
       }
     }
-    const op = config.edit('outbound', editing, next, 'outbound_' + Date.now()) ||
-      { action: 'set', kind: 'outbound', id: editing.id };
+    const op = config.edit('outbound', item, next, 'outbound_' + Date.now()) ||
+      { action: 'set', kind: 'outbound', id: item.id };
     const updates = {};
     const hidden = get('hidden') === '1';
-    if (!editing || hidden !== !!extra.hidden) updates.hidden = hidden;
-    if (!editing || !same(oldMembers, membership)) updates.members = membership;
-    if (!editing || !same(sub, subscription)) updates.subscription = subscription;
+    if (!item || hidden !== !!extra.hidden) updates.hidden = hidden;
+    if (!item || !same(oldMembers, membership)) updates.members = membership;
+    if (!item || !same(sub, subscription)) updates.subscription = subscription;
     if (Object.keys(updates).length) op.extra = updates;
     if (!op.extra && !op.value) return false;
     return config.save(profile, op);

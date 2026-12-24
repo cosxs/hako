@@ -119,6 +119,15 @@ test('device, profile and Hako settings remain separate transactions', async () 
   assert.equal(calls[1].ops.length, 1)
 })
 
+test('node connection addresses include ports and preserve Realm URLs', () => {
+  const { address } = modules()('hako.nodes')
+  assert.equal(address({ server: '1.1.1.1', server_port: 443 }), '1.1.1.1:443')
+  assert.equal(address({ server: '2001:db8::1', server_port: 443 }), '[2001:db8::1]:443')
+  assert.equal(address({ type: 'ssh', server: 'host.example' }), 'host.example:22')
+  assert.equal(address({ server: 'host.example', server_ports: ['1000:2000', '3000:4000'] }), 'host.example:1000-2000, 3000-4000')
+  assert.equal(address({ realm: { server_url: 'https://realm.example' } }), 'https://realm.example')
+})
+
 test('device interfaces, MAC addresses, routing prefixes and durations', () => {
   const load = modules()
   const net = load('hako.network')
@@ -134,6 +143,22 @@ test('device interfaces, MAC addresses, routing prefixes and durations', () => {
   assert.equal(amount('3d', 'h'), '72')
   assert.equal(amount('1m500ms', 's'), '60.5')
   assert.equal(amount('60m', 'h'), '1')
+})
+
+test('DNS and route tables pair each condition with its value, excluding action options', () => {
+  const match = modules()('hako.match')
+  const dns = { invert: true, query_type: ['A', 'AAAA'], domain_suffix: 'example.org', server: 'Fake IP', rewrite_ttl: 30 }
+  assert.deepEqual(match.tableRow({ kind: 'dns_rule', value: dns }).matches,
+    [['NOT query_type', 'A, AAAA'], ['domain_suffix', 'example.org']])
+  assert.deepEqual(match.entries({ action: 'sniff' }, true), [['ALL', null]])
+  assert.equal(match.summary({ action: 'reject' }), 'ALL')
+  assert.deepEqual(match.entries({ domain_suffix: ['example.org', 'example.net'], port: [443],
+    rule_set: 'lan', rule_set_ip_cidr_match_source: true, action: 'route', outbound: 'DIRECT' }, true),
+    [['domain_suffix', 'example.org, example.net'], ['port', '443'], ['rule_set 来源地址', 'lan']])
+  assert.deepEqual(match.entries({ ip_is_private: true, interface_address: { lan: ['10.0.0.0/8'] } }, true),
+    [['ip_is_private', true], ['interface_address', 'lan = 10.0.0.0/8']])
+  assert.deepEqual(match.entries({ type: 'logical', mode: 'or', rules: [{ port: 53 }, { port: 443 }] }, true),
+    [['OR', '2 条子规则']])
 })
 
 test('route choices, source rule sets, subscription tags and endpoint references', () => {

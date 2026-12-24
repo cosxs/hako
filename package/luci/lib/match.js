@@ -165,6 +165,54 @@ function conditions(binding, source, refs, tab) {
   };
 }
 
+// Inline rule sets and logical rules share the same list of editable drafts.
+async function ruleList(part, initial, container, kind = 'inline') {
+  const node = container || E('div', { class: 'cbi-section' });
+  const rules = new Set();
+  const suffix = container ? '子规则' : '规则';
+  const toolbar = controls.actions(
+    button('添加普通' + suffix, () => append({}), 'add'),
+    button('添加逻辑' + suffix, () => append({ type: 'logical', mode: 'and', rules: [] }), 'add')
+  );
+  node.append(toolbar);
+
+  // Renumber headings without changing the form IDs or losing unsaved values.
+  let prefix = '';
+  function renumber(path = prefix) {
+    prefix = path;
+    let index = 0;
+    for (const rule of rules) rule.number?.(prefix + ++index);
+  }
+
+  async function append(value) {
+    const rule = await part(value, false);
+    rules.add(rule);
+    const remove = button(kind === 'inline' ? '删除' : '移除此子规则', () => {
+      rules.delete(rule);
+      rule.node.remove();
+      renumber();
+    }, 'remove');
+    if (kind === 'inline') {
+      const label = E('span');
+      const title = (value.type === 'logical' ? '逻辑' : '普通') + suffix;
+      remove.classList.add('pull-right');
+      rule.node.querySelector('h3').replaceChildren(remove, label);
+      rule.number = id => {
+        label.textContent = title + ' ' + id;
+        remove.setAttribute('aria-label', '删除' + label.textContent);
+        rule.children?.renumber(id + '.');
+      };
+      rule.number(prefix + rules.size);
+    } else rule.node.append(remove);
+
+    if (kind === 'inline' && container) node.append(rule.node);
+    else toolbar.before(rule.node);
+  }
+
+  for (const rule of initial) await append(rule);
+  return { node, renumber, read: () => Promise.all([...rules].map(rule => rule.read())) };
+}
+
 // One tree editor for DNS rules, route rules and inline rule sets.
 function tree(refs, actionFields) {
   let sequence = 0;
@@ -186,30 +234,19 @@ function tree(refs, actionFields) {
     if (group) binding.add(tab, 'mode', form.ListValue, { choices: { and: 'AND', or: 'OR' }, fallback: 'and', empty: false });
     binding.add(tab, 'invert', form.Flag);
     const node = await map.render();
-    const children = new Set();
+    let children;
     if (group) {
       const container = root ? node.querySelector('[data-tab-title][data-tab="match"]') : node;
-      const controls = E('div', { class: 'cbi-section-create' }, [
-        button('添加普通子规则', () => append({}), 'add'), ' ',
-        button('添加逻辑子规则', () => append({ type: 'logical', mode: 'and', rules: [] }), 'add')
-      ]);
-      container.append(controls);
-      async function append(rule) {
-        const child = await part(rule, false);
-        children.add(child);
-        child.node.append(button('移除此子规则', () => { children.delete(child); child.node.remove(); }, 'remove'));
-        controls.before(child.node);
-      }
-      for (const rule of old.rules || []) await append(rule);
+      children = await ruleList(part, old.rules || [], container, refs.kind);
     }
-    return { node, async read() {
+    return { node, children, async read() {
       await fields.parse(map);
       const next = binding.read(old, name => name === 'action');
       if (action) action(next);
       if (apply) apply(next);
       if (group) {
-        if (!children.size) throw new Error('逻辑规则至少需要一条子规则');
-        next.rules = await Promise.all([...children].map(child => child.read()));
+        next.rules = await children.read();
+        if (!next.rules.length) throw new Error('逻辑规则至少需要一条子规则');
       } else if (!root && !Object.keys(next).some(k => !['invert', 'type'].includes(k))) {
         throw new Error('普通子规则至少需要一个匹配条件');
       }
@@ -220,14 +257,36 @@ function tree(refs, actionFields) {
   return part;
 }
 
-function summary(rule, route = false) {
+function entries(rule, route = false) {
+  if (rule.type === 'logical')
+    return [[(rule.mode || 'and').toUpperCase(), (rule.rules || []).length + ' 条子规则']];
   const matches = route ? routeKeys : dnsKeys;
-  if (rule.type === 'logical') return (rule.mode || 'and').toUpperCase() + ' · ' + (rule.rules || []).length + ' 条子规则';
-  return matches.filter(key => rule[key] != null && rule[key] !== false).map(key => {
-    if (route && key === 'rule_set') return 'rule_set ' + (rule[sourceMatch] ? '来源地址' : '目标地址') + ' · ' + list(rule[key]).join(', ');
+  const keys = matches.filter(key => rule[key] != null && rule[key] !== false);
+  if (!keys.length) return [['ALL', null]];
+  return keys.map(key => {
+    const label = route && key === 'rule_set' ? 'rule_set ' + (rule[sourceMatch] ? '来源地址' : '目标地址') : key;
     const value = rule[key];
-    return value === true ? key : key + ' ' + (maps.includes(key) ? formatMap(value) : list(value)).join(', ');
-  }).join(' · ') || '全部匹配';
+    return [label, value === true ? true : (maps.includes(key) ? formatMap(value) : list(value)).join(', ')];
+  });
 }
 
-return baseclass.extend({ references, context, tree, summary, rcode, rcodes, protocols });
+function tableRow(row) {
+  const matches = entries(row.value, row.kind === 'route_rule');
+  if (row.value.invert) matches[0][0] = 'NOT ' + matches[0][0];
+  return { ...row, matches };
+}
+
+const columns = ['匹配条件', '值'].map((title, index) => [
+  title, row => E('span', {}, row.matches.flatMap((pair, i) => [
+    i ? E('br') : '', String(pair[index] ?? '—')
+  ]))
+]);
+
+function summary(rule, route = false) {
+  return (rule.invert ? 'NOT ' : '') + entries(rule, route).map(([label, value]) => {
+    if (value == null || value === true) return label;
+    return label + (rule.type === 'logical' || label.startsWith('rule_set ') ? ' · ' : ' ') + value;
+  }).join(' · ');
+}
+
+return baseclass.extend({ references, context, tree, ruleList, entries, tableRow, columns, summary, rcode, rcodes, protocols });

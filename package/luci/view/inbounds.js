@@ -80,6 +80,41 @@ function defaults(items, type) {
   return { type, tag, listen: '::', listen_port: port };
 }
 
+function mixedUsers({ map, section }, users) {
+  if (!Array.isArray(users)) throw new Error('请先在本机配置中检查 users 的格式');
+  const table = section.taboption('basic', form.SectionValue, '_users', form.TableSection, 'users', '用户').subsection;
+  table.anonymous = true;
+  table.addremove = true;
+  table.option(form.Value, 'username', 'username').rmempty = false;
+  const password = table.option(form.Value, 'password', 'password');
+  password.password = true;
+  password.rmempty = false;
+
+  const originals = new Map();
+  function append(user) {
+    const id = map.data.add('json', 'users', 'listener_users_' + originals.size);
+    originals.set(id, user);
+    for (const key of ['username', 'password']) map.data.set('json', id, key, user[key]);
+  }
+  users.forEach(append);
+
+  // LuCI's default add/remove reloads the entire map, losing other tabs' drafts.
+  async function redraw(remove) {
+    if (remove) map.data.remove('json', remove);
+    for (const id of table.cfgsections())
+      for (const option of table.children) option.cfgvalue(id, option.formvalue(id));
+    if (!remove) append({});
+    map.findElement('#cbi-json-users').replaceWith(await table.render());
+  }
+  table.handleAdd = () => redraw();
+  table.handleRemove = redraw;
+  return () => table.cfgsections().map(id => {
+    const user = originals.get(id);
+    const { username, password } = table.formvalue(id);
+    return { ...user, username: username === user.username ? username : username.trim(), password };
+  });
+}
+
 async function editListener(device, profile, type, item, draft) {
   const old = item?.value || defaults(device.items, type);
   if (draft) Object.assign(old, draft);
@@ -100,16 +135,7 @@ async function editListener(device, profile, type, item, draft) {
   fields.nameOption(binding, 'basic', device.items, item);
   let users;
   if (mixed) {
-    if (old.users != null && !Array.isArray(old.users)) throw new Error('请先在本机配置中检查 users 的格式');
-    users = await fields.collection(binding, 'basic', 'users', '用户', old.users || [], (sid, user) => {
-      const child = fields.editor(sid, user);
-      child.add(null, 'username').rmempty = false;
-      const password = child.add(null, 'password');
-      password.password = true;
-      password.rmempty = false;
-      child.value = () => child.read(user);
-      return child;
-    });
+    users = mixedUsers(binding, old.users ?? []);
   } else {
     const network = binding.add('basic', 'network', form.ListValue, { choices: { '': '全部', tcp: 'TCP', udp: 'UDP' } });
     network.description = 'TProxy 仅监听端口，需自行配置防火墙和策略路由。';
@@ -118,14 +144,14 @@ async function editListener(device, profile, type, item, draft) {
   binding.add('listen', 'listen').rmempty = false;
   binding.number('listen', 'listen_port', { min: 1, max: 65535 }).rmempty = false;
   net.listener(binding, !mixed);
-  return binding.open(item ? '编辑 ' + names[type] + ' 入站' : '添加入站', async () => {
+  return binding.open(item ? '编辑 ' + names[type] + ' 入站' : '添加入站', () => {
     const next = binding.read(old);
     next.listen = binding.get('listen').trim();
     if (profile.items.some(s => s.kind === 'endpoint' && s.value.tag === next.tag) ||
         profile.subscription_endpoints?.some(e => e.tag === next.tag)) throw new Error('入站标签已被端点使用');
     checkListener(device.items, item, next);
     if (users) {
-      const rows = await users();
+      const rows = users();
       if (rows.some(u => !u.username?.trim() || !u.password)) throw new Error('请填写完整的用户名和密码');
       if (new Set(rows.map(u => u.username)).size !== rows.length) throw new Error('用户名重复');
       if (rows.length) next.users = rows;
@@ -145,12 +171,12 @@ return view.extend({
     const tun = s => s.id === 'tun' && s.value.type === 'tun';
     const custom = s => !s.extra.hidden && !s.extra.builtin && ['mixed', 'tproxy'].includes(s.value.type);
     const address = ({ value }) => {
-      if (value.type === 'tun') return value.interface_name || '自动分配接口';
+      if (value.type === 'tun') return list(value.address).join(', ') || '—';
       const host = value.listen || '::';
       return (host.includes(':') ? '[' + host + ']' : host) + ':' + (value.listen_port || '—');
     };
     const columns = [['名称', s => s.value.tag || s.id], ['类型', s => names[s.value.type] || s.value.type],
-      ['接口或监听地址', address], ['状态', s => s.extra.enabled ? '启用' : '停用']];
+      ['地址', address], ['状态', s => s.extra.enabled ? '启用' : '停用']];
     async function toggle(row) {
       if (!row.extra.enabled) {
         if (tun(row)) {
@@ -174,10 +200,10 @@ return view.extend({
       button(s.extra.enabled ? '停用' : '启用', () => toggle(s), 'neutral'),
       custom(s) && button('删除', () => remove(s), 'remove')
     ];
-    grid(map, 'builtin', '内置入站', device.items.filter(s => !custom(s)).sort((a,b) => +tun(b) - +tun(a)), columns, buttons);
-    grid(map, 'custom', '自定义入站', device.items.filter(custom), columns, buttons, () => actions(
+    const pinned = device.items.filter(s => !custom(s)).sort((a, b) => +tun(b) - +tun(a));
+    grid(map, 'inbounds', '入站', [...pinned, ...device.items.filter(custom)], columns, buttons, () => actions(
       button(_('Add'), () => editListener(device, profile, 'mixed'), 'add')
-    ), rows => config.save(device, { kind: 'inbound', action: 'order', ids: rows.map(s => s.id) }));
+    ), rows => config.save(device, { kind: 'inbound', action: 'order', ids: rows.map(s => s.id) }), pinned.length);
     return map.render();
   },
   handleSave: null,

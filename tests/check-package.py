@@ -23,15 +23,14 @@ with TemporaryDirectory() as stage:
     routes = {key.removeprefix(home + "/"): row["action"] for key, row in menus.items() if key != home}
     assert all(key.startswith(home + "/") for key in menus if key != home)
     assert set(routes) == {
-        "activity", "takeover", "policy", "endpoints", "rules", "core", "profiles", "logs", "settings"
+        "activity", "inbounds", "outbounds", "endpoints", "services", "dns",
+        "rules", "core", "experimental", "profiles", "settings"
     }
-    for key in ("core", "rules"):
+    for key in routes:
         assert routes[key] == {"type": "view", "path": "hako/" + key}
     resources = root / "www/luci-static/resources"
     views = {action["path"] for action in routes.values() if action["type"] == "view"}
     assert views == {f"hako/{p.stem}" for p in (resources / "view/hako").glob("*.js")}
-    for action in routes.values():
-        assert action["type"] in {"firstchild", "view"}
     for folder, installed in [("view", "view/hako"), ("lib", "hako")]:
         for source in (package / "luci" / folder).glob("*.js"):
             script = resources / installed / source.name

@@ -2,11 +2,9 @@
 'require view';
 'require form';
 'require ui';
-'require poll';
 'require hako.form as fields';
 'require hako.api as api';
 'require hako.config as config';
-'require hako.ui as controls';
 
 function excludesRouter(device) {
   const tun = device.items.find(s => s.id === 'tun' && s.value.type === 'tun');
@@ -15,47 +13,13 @@ function excludesRouter(device) {
   return (include.length && !include.includes('lo')) || fields.list(tun.value.exclude_interface).includes('lo');
 }
 
-function kernel(initial) {
-  const version = E('span'), arch = E('span'), state = E('span');
-  let installing = false;
-  const install = controls.button('重试安装', async () => {
-    if (installing) return;
-    await api.call('core_install');
-    installing = true;
-    state.textContent = '正在安装';
-  });
-  const failed = { download_failed: '下载或校验失败', check_failed: '当前配置未通过检查',
-    storage_error: '内核写入失败', no_space: '存储空间不足', busy: '安装任务未结束' };
-  function update(core) {
-    const ready = core.installed && core.supported !== false;
-    version.textContent = core.version || '—';
-    arch.textContent = core.arch || '—';
-    installing = !!core.installing;
-    state.textContent = installing ? '正在安装' : core.install_error ? (failed[core.install_error] || '安装失败')
-      : ready ? '已安装' : core.installed ? '版本过低' : '未安装';
-    install.textContent = ready && !core.install_error ? '重新安装' : '重试安装';
-    install.disabled = installing;
-  }
-  update(initial);
-  poll.add(async () => {
-    const status = await L.resolveDefault(api.call('status'), {});
-    if (status.core) update(status.core);
-  }, 5);
-  const rows = [['版本', version], ['架构', arch], ['状态', E('span', {}, [state, ' ', install])]];
-  return E('div', { class: 'cbi-section' }, [E('h3', {}, 'sing-box'),
-    E('table', { class: 'table' }, rows.map(([name, value]) =>
-      E('tr', { class: 'tr' }, [E('td', { class: 'td left' }, [name]), E('td', { class: 'td left' }, [value])])
-    ))
-  ]);
-}
-
 return view.extend({
   load() {
-    return Promise.all([config.read('settings'), config.read('inbound'), api.call('status'),
+    return Promise.all([config.read('settings'), config.read('inbound'),
       L.resolveDefault(api.call('router_options'), null)]);
   },
-  render([snapshot, device, status, options]) {
-    const { router, latency } = snapshot.settings;
+  render([snapshot, device, options]) {
+    const { router, latency, logs } = snapshot.settings;
     const blocked = excludesRouter(device);
     const original = {
       proxy: !blocked && router?.proxy !== '0',
@@ -64,8 +28,7 @@ return view.extend({
       bypass_group: fields.list(router?.bypass_group),
       bypass_service: fields.list(router?.bypass_service)
     };
-    const map = new form.JSONMap({ router: {}, latency: {} });
-    controls.header(map, kernel(status.core));
+    const map = new form.JSONMap({ router: {}, latency: {}, logs: {} });
     const local = map.section(form.NamedSection, 'router', 'router', '路由器自身',
       blocked ? '当前 TUN 未接管本机流量。恢复接管后将沿用原设置。' : null);
     const r = fields.bind(map, local, original);
@@ -89,9 +52,16 @@ return view.extend({
     const timeout = l.add(null, 'timeout', form.Value, { title: '测速超时' });
     timeout.description = '秒';
     timeout.validate = (_, value) => /^(\d*|(\d+(ms|s|m))+)$/.test(value.trim()) || '请填写秒数或带单位的时间';
+    const retention = { auto_clean: logs?.auto_clean !== '0', retention_days: logs?.retention_days || '7' };
+    const cleanup = fields.bind(map, map.section(form.NamedSection, 'logs', 'logs', '日志'), retention);
+    cleanup.add(null, 'auto_clean', form.Flag, { title: '自动清理' });
+    const days = cleanup.add(null, 'retention_days', form.Value, { title: '保留天数' });
+    days.rmempty = false;
+    days.datatype = 'range(1,365)';
+
     this.handleSave = () => fields.submit(map, null, () => {
-      const next = r.read(original), speed = l.read(test);
-      const changes = { router: {}, latency: {} };
+      const next = r.read(original), speed = l.read(test), log = cleanup.read(retention);
+      const changes = { router: {}, latency: {}, logs: {} };
       for (const key of Object.keys(original)) {
         if (fields.same(original[key], next[key])) continue;
         changes.router[key] = typeof original[key] === 'boolean' ? (next[key] ? '1' : '0') : next[key] || [];
@@ -99,6 +69,8 @@ return view.extend({
       if (speed.url !== test.url) changes.latency.url = speed.url || '';
       if (speed.timeout !== test.timeout) changes.latency.timeout = /^\d+$/.test(speed.timeout)
         ? (Number(speed.timeout) ? speed.timeout + 's' : '') : speed.timeout || '';
+      if (log.auto_clean !== retention.auto_clean) changes.logs.auto_clean = log.auto_clean ? '1' : '0';
+      if (log.retention_days !== retention.retention_days) changes.logs.retention_days = log.retention_days;
       return config.settings(snapshot, changes);
     });
     return map.render();

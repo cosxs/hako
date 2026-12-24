@@ -143,23 +143,23 @@ function dialFields(binding, profile, row, when = {}) {
   for (const key of ['tcp_fast_open', 'tcp_multi_path', 'bind_address_no_port', 'udp_fragment'])
     dial(key, form.Flag);
 
-  resolverFields(dial, 'domain_resolver');
+  resolverFields((key, widget, options) =>
+    dial('domain_resolver.' + key, widget, { ...options, when: { domain_resolver: /.+/ } }));
   return update;
 }
 
-function resolverFields(dial, prefix) {
-  const when = { [prefix]: /.+/ };
-  dial(prefix + '.strategy', form.ListValue, { when, choices: {
+function resolverFields(add) {
+  add('strategy', form.ListValue, { choices: {
     prefer_ipv4: '优先 IPv4', prefer_ipv6: '优先 IPv6', ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6'
   } });
-  dial(prefix + '.timeout', form.Value, { when, parse(value, path) {
+  add('timeout', form.Value, { parse(value, path) {
     if (value.startsWith('-')) throw new Error(path + ' 不能为负数');
     return fields.time(value, path);
   } });
-  dial(prefix + '.disable_cache', form.Flag, { when });
-  dial(prefix + '.disable_optimistic_cache', form.Flag, { when });
-  dial(prefix + '.rewrite_ttl', form.Value, { when, parse: fields.uint }).datatype = 'range(0,4294967295)';
-  dial(prefix + '.client_subnet', form.Value, { when }).datatype = 'ipaddr';
+  add('disable_cache', form.Flag);
+  add('disable_optimistic_cache', form.Flag);
+  add('rewrite_ttl', form.Value, { parse: fields.uint }).datatype = 'range(0,4294967295)';
+  add('client_subnet', form.Value).datatype = 'ipaddr';
 }
 
 function httpFields(binding, mode) {

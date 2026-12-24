@@ -12,23 +12,23 @@
     }
   },
   "admin/services/hako/activity": {
-    "title": "运行状态",
+    "title": "概览",
     "order": 10,
     "action": {
       "type": "view",
       "path": "hako/activity"
     }
   },
-  "admin/services/hako/takeover": {
-    "title": "入站配置",
+  "admin/services/hako/inbounds": {
+    "title": "入站",
     "order": 20,
     "action": {
       "type": "view",
       "path": "hako/inbounds"
     }
   },
-  "admin/services/hako/policy": {
-    "title": "出站策略",
+  "admin/services/hako/outbounds": {
+    "title": "出站",
     "order": 30,
     "action": {
       "type": "view",
@@ -36,16 +36,32 @@
     }
   },
   "admin/services/hako/endpoints": {
-    "title": "端点配置",
+    "title": "端点",
     "order": 40,
     "action": {
       "type": "view",
       "path": "hako/endpoints"
     }
   },
-  "admin/services/hako/rules": {
-    "title": "路由规则",
+  "admin/services/hako/services": {
+    "title": "服务",
     "order": 50,
+    "action": {
+      "type": "view",
+      "path": "hako/services"
+    }
+  },
+  "admin/services/hako/dns": {
+    "title": "DNS",
+    "order": 60,
+    "action": {
+      "type": "view",
+      "path": "hako/dns"
+    }
+  },
+  "admin/services/hako/rules": {
+    "title": "路由",
+    "order": 70,
     "action": {
       "type": "view",
       "path": "hako/rules"
@@ -53,31 +69,31 @@
   },
   "admin/services/hako/core": {
     "title": "内核设置",
-    "order": 60,
+    "order": 80,
     "action": {
       "type": "view",
       "path": "hako/core"
     }
   },
+  "admin/services/hako/experimental": {
+    "title": "实验性",
+    "order": 90,
+    "action": {
+      "type": "view",
+      "path": "hako/experimental"
+    }
+  },
   "admin/services/hako/profiles": {
     "title": "配置文件",
-    "order": 70,
+    "order": 100,
     "action": {
       "type": "view",
       "path": "hako/profiles"
     }
   },
-  "admin/services/hako/logs": {
-    "title": "运行日志",
-    "order": 80,
-    "action": {
-      "type": "view",
-      "path": "hako/logs"
-    }
-  },
   "admin/services/hako/settings": {
     "title": "插件设置",
-    "order": 90,
+    "order": 110,
     "action": {
       "type": "view",
       "path": "hako/settings"

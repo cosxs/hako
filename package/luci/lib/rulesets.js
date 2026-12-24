@@ -23,25 +23,11 @@ function infer(value) {
 
 async function inlineEditor(profile, binding, old) {
   const refs = await match.context(profile, 'inline');
-  const part = match.tree(refs);
-  const rules = new Set();
-  const box = E('div');
-  const controls = actions(
-    button('添加普通规则', () => add({}), 'add'),
-    button('添加逻辑规则', () => add({ type: 'logical', mode: 'and', rules: [] }), 'add')
-  );
-  box.append(controls);
-  async function add(value) {
-    const rule = await part(value, false);
-    rules.add(rule);
-    rule.node.append(button('移除规则', () => { rule.node.remove(); rules.delete(rule); }, 'remove'));
-    controls.before(rule.node);
-  }
-  for (const rule of list(old.rules)) await add(rule);
-  const opt = binding.section.option(form.DummyValue, 'rules', '无头规则');
+  const rules = await match.ruleList(match.tree(refs), list(old.rules));
+  const opt = binding.section.option(form.DummyValue, 'rules');
   opt.depends('type', 'inline');
-  opt.renderWidget = () => box;
-  return () => Promise.all([...rules].map(r => r.read()));
+  opt.renderWidget = () => rules.node;
+  return rules.read;
 }
 
 async function edit(profile, sets, item) {

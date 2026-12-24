@@ -136,7 +136,7 @@ function session(profile, item) {
       if (!body.isConnected || token !== request) return;
       const active = s.state === 'Running';
       const key = s.key_auth || !!item.value.auth_key;
-      const message = s.unavailable === 'api' ? '请先在内核设置中配置 sing-box API。本机使用 auth_key 登录无需开启 API。'
+      const message = s.unavailable === 'api' ? '请先在「服务」页配置 sing-box API。本机使用 auth_key 登录无需开启 API。'
         : s.unavailable === 'stopped' ? '请先启动 Hako 服务。' : states[s.state] || s.state || '未获取到状态';
       const buttons = [controls.button('刷新', update, 'neutral')];
       if (s.state && !key && s.auth_url) {

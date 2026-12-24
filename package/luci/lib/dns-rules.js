@@ -117,13 +117,14 @@ async function edit(profile, rows, item, logical) {
   });
 }
 
-function sections(map, profile) {
-  const rows = profile.items.filter(s => s.kind === 'dns_rule');
+function panel(profile) {
+  const map = controls.profileMap(profile);
+  const rows = profile.items.filter(s => s.kind === 'dns_rule').map(match.tableRow);
   const custom = rows.filter(s => !s.extra.builtin);
   const columns = [
-    ['状态', s => s.extra.enabled ? '启用' : '停用'],
-    ['匹配条件', s => (s.value.invert ? 'NOT ' : '') + summary(s.value)],
-    ['动作', s => s.value.action || 'route'], ['服务器', s => s.value.server || '—']
+    ...match.columns,
+    ['动作', s => s.value.action || 'route'], ['服务器', s => s.value.server || '—'],
+    ['状态', s => s.extra.enabled ? '启用' : '停用']
   ];
   const kind = 'dns_rule';
   async function commit(next, op) {
@@ -152,15 +153,17 @@ function sections(map, profile) {
     await commit(next, { kind, action: 'order', ids: next.map(row => row.id) });
     rows.splice(0, rows.length, ...next);
   }
-  const modify = row => button(_('Edit'), () => edit(profile, rows, row));
-  controls.grid(map, 'rules', 'DNS 规则', custom, columns, row => [
+  const buttons = row => [
+    button(_('Edit'), () => edit(profile, rows, row)),
     button(row.extra.enabled ? '停用' : '启用', () => toggle(row), 'neutral'),
-    modify(row), button(_('Delete'), () => remove(row), 'remove')
-  ], () => controls.actions(
+    !row.extra.builtin && button(_('Delete'), () => remove(row), 'remove')
+  ];
+  controls.grid(map, 'rules', 'DNS 规则', custom, columns, buttons, () => controls.actions(
     button('添加普通规则', () => edit(profile, rows, null, false), 'add'),
     button('添加逻辑规则', () => edit(profile, rows, null, true), 'add')), reorder);
-  controls.grid(map, 'defaults', '内置 DNS 规则', rows.filter(s => s.extra.builtin), columns,
-    row => [modify(row)], () => controls.actions(button('恢复默认规则', restore, 'reset')));
+  controls.grid(map, 'defaults', '内置 DNS 规则', rows.filter(s => s.extra.builtin), columns, buttons,
+    () => controls.actions(button('恢复默认规则', restore, 'reset')));
+  return { map };
 }
 
-return baseclass.extend({ sections });
+return baseclass.extend({ panel });

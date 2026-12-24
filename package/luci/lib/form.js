@@ -45,13 +45,24 @@ function bind(map, section, source) {
   const sid = section.section;
   const fields = {};
 
+  function group(tab, path) {
+    const id = sid + '__' + path.replaceAll('.', '__');
+    map.data.add('json', id, id);
+    const title = path.split('.').at(-1);
+    const option = section.taboption(tab, form.SectionValue, '_' + id, form.NamedSection, id, id, title);
+    return { tab, path, section: option.subsection };
+  }
+
   // JSONMap handles validation and staging. Keep the unflattened document
   // and the initial display value separate so defaults never dirty a draft.
-  function add(tab, path, widget = form.Value, options = {}) {
-    const { title = path, when, choices, fallback, format, parse, member, literal, empty = true } = options;
+  function add(target, name, widget = form.Value, options = {}) {
+    const { title = name, when, choices, fallback, format, parse, member, literal, empty = true } = options;
+    const tab = target?.tab ?? target;
+    const path = target?.path ? target.path + '.' + name : name;
     const keys = path.split('.');
     const key = keys.join('__');
-    const opt = tab ? section.taboption(tab, widget, key, title) : section.option(widget, key, title);
+    const opt = target?.section ? target.section.option(widget, name, title)
+      : tab ? section.taboption(tab, widget, key, title) : section.option(widget, key, title);
     const raw = keys.reduce((value, k) => value?.[k], source);
     const multiple = widget === form.DynamicList || widget === form.MultiValue;
     let value = raw == null ? fallback : format ? format(raw) : member ? raw[member] ?? raw : raw;
@@ -60,7 +71,7 @@ function bind(map, section, source) {
     else if (widget === form.TextValue) value = list(value).join('\n');
     else value = String(value ?? '');
     if (choices) {
-      if (widget === form.ListValue && empty && !Object.hasOwn(choices, '')) opt.value('', '—');
+      if (widget === form.ListValue && empty && !Object.hasOwn(choices, '')) opt.value('', '');
       for (const [id, text] of Object.entries(choices)) opt.value(id, text);
       for (const v of list(value)) if (v && !Object.hasOwn(choices, v)) opt.value(v, v);
       if (widget === form.MultiValue && !opt.keylist?.length) opt.transformChoices = () => ({});
@@ -72,11 +83,11 @@ function bind(map, section, source) {
     // A retry after invalid input must also stage values reset to their initial state.
     opt.forcewrite = true;
     if (widget === form.Flag) opt.rmempty = false;
-    fields[path] = { opt, keys, tab, multiple, widget, parse, member, literal };
+    fields[path] = { opt, sid: opt.section.section, keys, tab, multiple, widget, parse, member, literal };
     return opt;
   }
 
-  const get = path => fields[path].opt.formvalue(sid);
+  const get = path => fields[path].opt.formvalue(fields[path].sid);
 
   function timing(tab, path, unit, { allowZero, ...options } = {}) {
     const opt = add(tab, path, form.Value, {
@@ -102,7 +113,7 @@ function bind(map, section, source) {
   function read(old, discard = () => false, liveTab) {
     const next = JSON.parse(JSON.stringify(old));
     for (const [path, field] of Object.entries(fields)) {
-      const { keys, opt, tab, widget, multiple, parse, member, literal } = field;
+      const { keys, opt, sid, tab, widget, multiple, parse, member, literal } = field;
       if (opt.readonly || (liveTab && tab !== liveTab)) continue;
       if (!opt.isActive(sid)) {
         if (discard(tab, path)) delete next[keys[0]];
@@ -129,7 +140,7 @@ function bind(map, section, source) {
     }
     return next;
   }
-  return { add, get, read, timing, number, section, sid, fields, source };
+  return { add, group, get, read, timing, number, section, sid, fields, source };
 }
 
 async function parse(map) {

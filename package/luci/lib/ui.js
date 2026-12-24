@@ -73,7 +73,7 @@ function profileMap(profile, data = {}) {
   return map;
 }
 
-function sortable(section, items, reorder) {
+function sortable(section, items, reorder, pinned) {
   const map = section.map;
   section.sortable = true;
   // Priority is explicit. Header clicks must not persist a whole column sort.
@@ -81,16 +81,17 @@ function sortable(section, items, reorder) {
   // LuCI shares its drag state across tables. Only accept drops from this list.
   const native = form.TableSection.prototype;
   const format = 'application/x-hako-' + section.sectiontype;
+  const accepts = ev => ev.dataTransfer.types.includes(format) && (!pinned || ev.currentTarget.querySelector('.drag-handle'));
   section.handleDragStart = (ev, row) => {
     native.handleDragStart.call(section, ev, row);
     ev.dataTransfer.setData(format, '1');
   };
   section.handleDragOver = ev => {
-    if (ev.dataTransfer.types.includes(format)) return native.handleDragOver.call(section, ev);
+    if (accepts(ev)) return native.handleDragOver.call(section, ev);
     ev.dataTransfer.dropEffect = 'none';
   };
   section.handleDrop = ev => {
-    if (ev.dataTransfer.types.includes(format)) return native.handleDrop.call(section, ev);
+    if (accepts(ev)) return native.handleDrop.call(section, ev);
     ev.preventDefault();
   };
 
@@ -99,6 +100,8 @@ function sortable(section, items, reorder) {
     const ids = section.cfgsections();
     const from = ids.indexOf(source), to = ids.indexOf(target);
     if (from < 0 || to < 0 || from === to) return;
+    // Touch sorting bypasses handleDrop and may have moved a row above the pinned prefix.
+    if (from < pinned || to < pinned) return map.render();
     const position = to + Number(after) - Number(from < to);
     if (position === from) return;
     const next = items.slice();
@@ -106,7 +109,7 @@ function sortable(section, items, reorder) {
     next.splice(position, 0, row);
     map.root.inert = true;
     try {
-      await reorder(next);
+      await reorder(pinned ? next.slice(pinned) : next);
       items.splice(0, items.length, ...next);
     } catch (error) { notify(error); }
     // Rebuild from the last confirmed order, including on a rejected save.
@@ -116,12 +119,12 @@ function sortable(section, items, reorder) {
 }
 
 // Row indices address this view only. Edits use the native record's stable id.
-function grid(map, key, title, items, columns, buttons, toolbar, reorder) {
+function grid(map, key, title, items, columns, buttons, toolbar, reorder, pinned = 0) {
   const section = map.section(form.GridSection, key, title);
   section.anonymous = true;
   section.cfgsections = () => items.map((_, i) => key + '_' + i);
   const index = id => Number(id.slice(key.length + 1));
-  if (reorder && !map.readonly) sortable(section, items, reorder);
+  if (reorder && !map.readonly) sortable(section, items, reorder, pinned);
   for (const [i, [name, render]] of columns.entries()) {
     const option = section.option(form.DummyValue, 'cell_' + i, name);
     option.textvalue = id => {
@@ -133,7 +136,7 @@ function grid(map, key, title, items, columns, buttons, toolbar, reorder) {
     const i = index(id);
     const actions = buttons(items[i], i).filter(Boolean);
     if (map.readonly) for (const node of actions) if (!node.runtime) node.disabled = true;
-    const cell = section.sortable
+    const cell = section.sortable && i >= pinned
       ? form.TableSection.prototype.renderRowActions.call(section, id)
       : E('td', { class: 'td cbi-section-table-cell nowrap cbi-section-actions' }, E('div'));
     cell.firstElementChild.append(...actions);
@@ -153,9 +156,4 @@ function runtime(node) {
   return node;
 }
 
-function header(map, content) {
-  const section = map.section(form.NamedSection, 'header', 'header');
-  section.render = () => content;
-}
-
-return baseclass.extend({ show, notify, button, actions, menu, grid, runtime, header, profileMap });
+return baseclass.extend({ show, notify, button, actions, menu, grid, runtime, profileMap });

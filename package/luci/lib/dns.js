@@ -1,7 +1,6 @@
 'use strict';
 'require baseclass';
 'require form';
-'require ui';
 'require validation';
 'require hako.form as fields';
 'require hako.client as client';
@@ -57,9 +56,12 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
     };
     add('basic', 'path', form.Value, { when: { type: http }, fallback: '/dns-query' });
     add('basic', 'headers', form.DynamicList, { when: { type: http }, ...client.headers });
-    const endpoint = add('basic', 'endpoint', form.ListValue, { when: { type: 'tailscale' }, choices: Object.fromEntries(tailscale.map(t => [t, t])), fallback: tailscale.length === 1 ? tailscale[0] : '' });
+    const endpoint = add('basic', 'endpoint', form.ListValue, {
+      when: { type: 'tailscale' }, choices: fields.choices(tailscale),
+      fallback: tailscale.length === 1 ? tailscale[0] : '', empty: tailscale.length !== 1
+    });
     endpoint.rmempty = false;
-    if (!tailscale.length) endpoint.description = '请先在端点配置中添加并启用 Tailscale 端点。';
+    if (!tailscale.length) endpoint.description = '请先在「端点」页添加并启用 Tailscale 端点。';
     for (const key of ['accept_default_resolvers', 'accept_search_domain'])
       add('basic', key, form.Flag, { when: { type: 'tailscale' } });
 
@@ -104,13 +106,22 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
   return binding.open(title, () => config.save(profile, config.edit('dns_server', row, read(), 'dns_server_' + Date.now())));
 }
 
-async function remove(profile, row) {
-  const tag = row.value.tag;
+async function checkUsage(profile, row) {
   const dns = profile.items.find(s => s.kind === 'dns')?.value;
   const active = profile.items.filter(s => s.kind === 'dns_server' && s.extra.enabled);
   if (!dns?.final && active[0] === row && active[1]?.value.type === 'fakeip')
-    return ui.addNotification(null, E('p', {}, '删除后 Fake IP 会排在首位，请先为 dns.final 选择其他服务器。'), 'error');
+    throw new Error('Fake IP 会排在首位，请先为 dns.final 选择其他服务器。');
   await config.checkReferences(profile, row);
+}
+
+async function toggle(profile, row) {
+  if (row.extra.enabled) await checkUsage(profile, row);
+  return config.save(profile, { kind: 'dns_server', action: 'set', id: row.id, extra: { enabled: !row.extra.enabled } });
+}
+
+async function remove(profile, row) {
+  await checkUsage(profile, row);
+  const tag = row.value.tag;
   show('删除 DNS 服务器', E('p', {}, ['确定删除「' + tag + '」吗？']),
     () => config.save(profile, { kind: 'dns_server', action: 'delete', id: row.id }), '删除');
 }
@@ -121,21 +132,23 @@ function address(server, addresses) {
   return server.type === 'tailscale' ? server.endpoint : server.server;
 }
 
-async function settings(profile) {
+function settings(profile) {
   const row = profile.items.find(s => s.kind === 'dns');
   const old = row?.value || { optimistic: true };
-  const servers = profile.items.filter(s => s.kind === 'dns_server' && s.extra.enabled && s.value.type !== 'fakeip');
-  const names = servers.map(s => s.value.tag);
+  const servers = snapshot => snapshot.items.filter(s => s.kind === 'dns_server' && s.extra.enabled && s.value.type !== 'fakeip')
+    .map(s => [s.id, s.value.tag]);
+  let available = servers(profile);
   const optimistic = old.optimistic;
   const source = {
     ...old,
     optimistic: typeof optimistic === 'object' ? !!optimistic.enabled : !!optimistic,
     optimistic_timeout: optimistic?.timeout
   };
-  const binding = fields.editor('dns', source);
+  const map = controls.profileMap(profile, { dns: {} });
+  const binding = fields.bind(map, map.section(form.NamedSection, 'dns', 'dns', 'DNS 设置'), source);
   const { add, get, timing, read } = binding;
-  const final = add(null, 'final', form.ListValue, { choices: fields.choices(names) });
-  final.rmempty = !names.length;
+  const final = add(null, 'final', form.ListValue, { choices: fields.choices(available.map(([, tag]) => tag)) });
+  final.rmempty = !available.length;
   add(null, 'strategy', form.ListValue, { choices: {
     prefer_ipv4: '优先 IPv4', prefer_ipv6: '优先 IPv6', ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6'
   } });
@@ -148,8 +161,19 @@ async function settings(profile) {
   add(null, 'reverse_mapping', form.Flag);
   add(null, 'client_subnet').datatype = 'ipaddr';
 
-  return binding.open('DNS 设置', () => {
-    if (names.length && !names.includes(get('final'))) throw new Error('请选择已启用的 DNS 服务器');
+  // A server can be added, renamed or removed while this form has unsaved edits.
+  function updateDraft(snapshot) {
+    const next = servers(snapshot);
+    if (fields.same(available, next)) return;
+    const select = final.getUIElement('dns').node.querySelector('select');
+    const selected = available.find(([, tag]) => tag === select.value)?.[0];
+    available = next;
+    final.rmempty = !available.length;
+    select.replaceChildren(new Option('', ''), ...available.map(([id, tag]) => new Option(tag, tag, false, id === selected)));
+  }
+
+  const save = () => fields.submit(map, profile, () => {
+    if (available.length && !available.some(([, tag]) => tag === get('final'))) throw new Error('请选择已启用的 DNS 服务器');
     const next = read(old);
     const timeout = next.optimistic_timeout;
     if (typeof optimistic === 'object' || timeout) {
@@ -158,28 +182,39 @@ async function settings(profile) {
       else if (timeout) next.optimistic.timeout = timeout;
     }
     delete next.optimistic_timeout;
-    return config.save(profile, config.edit('dns', row, next));
+    return config.edit('dns', row, next);
   });
+  return { map, save, updateDraft };
 }
 
-function panel(profile, addresses) {
+function serverPanel(profile, addresses) {
   const map = controls.profileMap(profile);
   const servers = profile.items.filter(row => row.kind === 'dns_server');
   const columns = [
     ['名称', s => s.value.tag || s.id],
     ['类型', s => types[s.value.type] || s.value.type],
-    ['服务器', s => address(s.value, addresses) || '—']
+    ['服务器', s => address(s.value, addresses) || '—'],
+    ['状态', s => s.extra.enabled ? '启用' : '停用']
   ];
-  const edit = row => button(_('Edit'), () => editor(profile, row));
-  controls.header(map, actions(button('DNS 设置', () => settings(profile), 'edit', map.readonly)));
-  grid(map, 'servers', 'DNS 服务器', servers.filter(s => s.value.type !== 'fakeip'), columns,
-    row => [edit(row), button(_('Delete'), () => remove(profile, row), 'remove')],
+  const buttons = row => [
+    button(_('Edit'), () => editor(profile, row)),
+    button(row.extra.enabled ? '停用' : '启用', () => toggle(profile, row), 'neutral'),
+    row.value.type !== 'fakeip' && button(_('Delete'), () => remove(profile, row), 'remove')
+  ];
+  grid(map, 'servers', 'DNS 服务器', servers.filter(s => s.value.type !== 'fakeip'), columns, buttons,
     () => actions(button(_('Add'), () => editor(profile), 'add')));
   const builtin = servers.filter(s => s.value.type === 'fakeip');
-  grid(map, 'builtin', '内置 DNS 服务器', builtin, columns, row => [edit(row)],
+  grid(map, 'builtin', '内置 DNS 服务器', builtin, columns, buttons,
     builtin.length ? null : () => actions(button('添加 FakeIP 服务器', () => editor(profile, null, true), 'add')));
-  rules.sections(map, profile);
   return { map };
 }
 
-return baseclass.extend({ panel });
+function tabs(addresses) {
+  return [
+    ['dns-settings', 'DNS 设置', settings],
+    ['dns-servers', 'DNS 服务器', profile => serverPanel(profile, addresses)],
+    ['dns-rules', 'DNS 规则', rules.panel]
+  ];
+}
+
+return baseclass.extend({ tabs });

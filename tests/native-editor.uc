@@ -144,8 +144,19 @@ if (renamed.extra.builtin || renamed.id != systemDns.id || renamed.value.tag != 
     !renamed.value.prefer_go || renamed.value.neighbor_domain[0] != '.lan' || renamed.value.bind_interface != 'lo' ||
     doc.dns.final != 'System' || doc.route.default_domain_resolver != 'System') die('local DNS role, fields or resolver lost after rename');
 rejected({ kind: 'dns_server', action: 'delete', id: pool.id });
-rejected({ kind: 'dns_server', action: 'set', id: pool.id, extra: { enabled: false } });
 rejected({ kind: 'dns_server', action: 'set', id: pool.id, value: { type: 'udp' } });
+const poolRule = items('dns_rule')[1];
+const dnsBefore = sprintf('%J', doc.dns);
+for (let enabled in [ false, true ]) {
+  edit([
+    { kind: 'dns_rule', action: 'set', id: poolRule.id, extra: { enabled } },
+    { kind: 'dns_server', action: 'set', id: pool.id, extra: { enabled } }
+  ]);
+  if (items('dns_server')[1].extra.enabled !== enabled || items('dns_rule')[1].extra.enabled !== enabled ||
+      items('dns_rule')[1].extra.builtin != 'fakeip' || sprintf('%J', doc.dns) != dnsBefore)
+    die('DNS toggle changed native configuration or lost state');
+  rejected({ kind: 'dns_server', action: 'delete', id: pool.id });
+}
 edit([ { kind: 'dns_server', action: 'set', id: pool.id, value: { tag: 'Pool', inet4_range: '198.19.0.0/16' } } ]);
 if (doc.dns.rules[1].server != 'Pool') die('renamed FakeIP target');
 edit([ { kind: 'dns_server', action: 'add', id: 'ordinary', value: { type: 'udp', tag: 'Fake IP', server: '192.0.2.1' } } ]);

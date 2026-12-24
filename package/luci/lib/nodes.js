@@ -13,8 +13,8 @@ const types = {
   hysteria2: 'Hysteria2', tuic: 'TUIC', anytls: 'AnyTLS', naive: 'NaiveProxy',
   snell: 'Snell', ssh: 'SSH', socks: 'SOCKS', http: 'HTTP'
 };
-const methods = ['2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305',
-  'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305', 'none'];
+const methods = ['none', 'aes-128-gcm', 'aes-192-gcm', 'aes-256-gcm', 'chacha20-ietf-poly1305', 'xchacha20-ietf-poly1305',
+  '2022-blake3-aes-128-gcm', '2022-blake3-aes-256-gcm', '2022-blake3-chacha20-poly1305'];
 const security = ['auto', 'none', 'zero', 'aes-128-gcm', 'chacha20-poly1305', 'aes-128-cfb'];
 const v2ray = ['vmess', 'vless', 'trojan'];
 const quic = ['hysteria2', 'tuic'];
@@ -26,8 +26,18 @@ const initialized = {
   snell: { version: 4 }, vmess: { security: 'auto', alter_id: 0 }
 };
 
+function address({ type, server, server_port, server_ports, realm }) {
+  if (!server) return realm?.server_url || '—';
+  const ranges = fields.list(server_ports).map(range => String(range).replace(':', '-'));
+  const port = ranges.join(', ') || server_port || initialized[type]?.server_port;
+  if (!port) return server;
+  const host = server.includes(':') && !server.startsWith('[') ? '[' + server + ']' : server;
+  return host + ':' + port;
+}
+
 function tabs(type) {
   const result = { basic: '基础' };
+  if (uot.includes(type)) result.uot = 'UoT';
   if (type === 'hysteria2') Object.assign(result, { obfs: '混淆', realm: 'Realm' });
   if (type === 'ssh') Object.assign(result, { key: '密钥', advanced: '高级配置' });
   if (v2ray.includes(type) || mandatory.includes(type) || type === 'http') result.tls = 'TLS';
@@ -47,7 +57,7 @@ function basics(b, type) {
   if (type === 'ssh') add('basic', 'user', form.Value, { fallback: 'root' });
   if (['vmess', 'vless', 'tuic'].includes(type)) add('basic', 'uuid').rmempty = false;
   if (type === 'shadowsocks') {
-    add('basic', 'method', form.ListValue, { choices: fields.choices(methods), fallback: methods[0] }).rmempty = false;
+    add('basic', 'method', form.ListValue, { choices: fields.choices(methods), fallback: methods[0], empty: false }).rmempty = false;
     add('basic', 'plugin', form.ListValue, { choices: { '': '未设置', ...fields.choices(['obfs-local', 'v2ray-plugin']) } });
     add('basic', 'plugin_opts', form.Value, { when: { plugin: /.+/ } });
   }
@@ -60,11 +70,13 @@ function basics(b, type) {
   if ([...v2ray, ...quic, 'shadowsocks', 'snell', 'socks'].includes(type))
     add('basic', 'network', form.ListValue, { choices: { '': 'TCP 和 UDP', tcp: 'TCP', udp: 'UDP' } });
   if (uot.includes(type)) {
-    add('basic', 'udp_over_tcp.enabled', form.Flag);
-    add('basic', 'udp_over_tcp.version', form.ListValue, { choices: { '1': '1', '2': '2' }, fallback: '2', parse: fields.uint });
+    add('uot', 'udp_over_tcp.enabled', form.Flag, { title: 'enabled' });
+    add('uot', 'udp_over_tcp.version', form.ListValue, {
+      title: 'version', choices: fields.choices(['1', '2']), empty: false, fallback: '2', parse: fields.uint
+    });
   }
   if (type === 'vmess') {
-    add('basic', 'security', form.ListValue, { choices: fields.choices(security), fallback: 'auto' }).rmempty = false;
+    add('basic', 'security', form.ListValue, { choices: fields.choices(security), fallback: 'auto', empty: false }).rmempty = false;
     number('basic', 'alter_id', { fallback: '0' });
     add('basic', 'global_padding', form.Flag);
     add('basic', 'authenticated_length', form.Flag);
@@ -149,12 +161,11 @@ function validate(next, b) {
   if (next.tls?.enabled) client.checkTls(next, quic.includes(type) || next.version === 3, b.original.tls);
 }
 
-function open(profile, item, copy = false, switched) {
+function open(profile, item, switched) {
   const selected = switched?.type || item?.value.type || 'shadowsocks';
   const sameType = selected === item?.value.type;
   const old = sameType ? item.value : { type: selected, ...initialized[selected] };
   const base = { ...old, ...switched };
-  if (copy && !switched) base.tag = config.nextTag(profile.items, old.tag);
   if (Array.isArray(base.network)) base.network = base.network.length === 1 ? base.network[0] : '';
   if (selected === 'vless' && base.packet_encoding === '') base.packet_encoding = 'disabled';
   if (typeof base.udp_over_tcp === 'boolean') base.udp_over_tcp = { enabled: base.udp_over_tcp, version: 2 };
@@ -162,7 +173,7 @@ function open(profile, item, copy = false, switched) {
   const b = fields.editor('node', base, tabs(selected));
   b.original = old;
   const type = b.add('basic', 'type', form.ListValue, { choices: types, empty: false });
-  outbound.name(b, profile, copy ? null : item);
+  outbound.name(b, profile, item);
   basics(b, selected);
   const finish = [];
   if (selected === 'naive') naive(b);
@@ -187,28 +198,25 @@ function open(profile, item, copy = false, switched) {
       for (const [path, field] of Object.entries(b.fields)) {
         if (field.tab === 'dial' && !path.includes('.')) shared[path] = draft[path];
       }
-      await open(profile, item, copy, shared);
+      await open(profile, item, shared);
     } catch (error) {
       type.getUIElement(sid).setValue(selected);
       controls.notify(error);
     }
   };
 
-  return b.open(copy ? '复制节点' : item ? '编辑节点' : '添加节点', () => {
+  return b.open(item ? '编辑节点' : '添加节点', () => {
     if (b.get('type') !== selected) throw new Error('正在切换协议，请稍后保存');
     const initial = { ...old, ...switched };
     if (typeof initial.udp_over_tcp === 'boolean') initial.udp_over_tcp = base.udp_over_tcp;
-    const next = b.read(initial, tab => ['basic', 'http2', 'quic'].includes(tab));
-    if (copy && !switched) next.tag = b.get('tag').trim();
+    const next = b.read(initial, tab => ['basic', 'uot', 'http2', 'quic'].includes(tab));
     if (typeof old.udp_over_tcp === 'boolean' && fields.same(next.udp_over_tcp, base.udp_over_tcp))
       next.udp_over_tcp = old.udp_over_tcp;
     for (const apply of finish) apply(next);
     validate(next, b);
     dial(next);
-    const op = config.edit('outbound', copy ? null : item, next, 'outbound_' + Date.now());
-    if (copy) op.extra = { enabled: item.extra.enabled };
-    return config.save(profile, op);
+    return config.save(profile, config.edit('outbound', item, next, 'outbound_' + Date.now()));
   });
 }
 
-return baseclass.extend({ types, open });
+return baseclass.extend({ types, address, open });

@@ -89,13 +89,6 @@ function edit(kind, row, next, id = kind) {
   if (Object.keys(value).length || unset.length) return { kind, id: row.id, action: 'set', value, unset };
 }
 
-function nextTag(items, tag) {
-  const names = new Set(items.map(s => s.value.tag));
-  let name = tag + ' 副本';
-  for (let i = 2; names.has(name); i++) name = tag + ' 副本 ' + i;
-  return name;
-}
-
 // The server walks the rendered reference graph, including nested rules and
 // device-wide references. Group membership is pruned by the editor on delete.
 async function checkReferences(profile, item) {
@@ -115,4 +108,4 @@ async function checkReferences(profile, item) {
     [...new Set(refs.map(r => r.source + '.' + r.field))].join('、'));
 }
 
-return baseclass.extend({ read, save, edit, settings, nextTag, equal, checkReferences });
+return baseclass.extend({ read, save, edit, settings, equal, checkReferences });

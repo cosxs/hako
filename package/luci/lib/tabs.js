@@ -5,6 +5,17 @@
 'require hako.config as config';
 'require hako.ui as controls';
 
+// LuCI collapses inactive panes visually. Keep their controls out of the
+// keyboard focus order as well, without disabling or clearing the inputs.
+function syncVisibility(group) {
+  function activate(active) {
+    for (const pane of group.children) pane.hidden = pane !== active;
+  }
+  for (const pane of group.children)
+    pane.addEventListener('cbi-tab-active', () => activate(pane));
+  activate(group.querySelector(':scope > [data-tab-active="true"]'));
+}
+
 // Each tab owns its JSONMap and actions. LuCI's default view footer would
 // parse every map, including hidden drafts and read-only profile sections.
 async function render(snapshot, definitions) {
@@ -13,20 +24,14 @@ async function render(snapshot, definitions) {
   }));
   const group = E('div', {}, panes.map(pane => pane.node));
   const root = E('div', {}, group);
-  // LuCI collapses inactive panes visually. Keep their controls out of the
-  // keyboard focus order as well, without disabling or clearing the inputs.
-  function activate(active) {
-    for (const pane of panes) pane.node.hidden = pane.node !== active;
-  }
-  for (const pane of panes)
-    pane.node.addEventListener('cbi-tab-active', () => activate(pane.node));
 
   async function mount(pane) {
     const source = { ...snapshot, onSaved: (result, order) => refresh(pane, result, order) };
-    const { map, save } = pane.build(source);
+    const { map, save, updateDraft } = pane.build(source);
     const node = await map.render();
     node.id = 'cbi-hako-' + pane.id;
     pane.source = source;
+    pane.updateDraft = updateDraft;
     dom.content(pane.node, node);
     if (save) {
       const action = (name, label, fn) => E('button', {
@@ -56,16 +61,18 @@ async function render(snapshot, definitions) {
         return mount(pane);
       // Never promote an older draft across an external update or profile switch.
       if (pane.source.revision === previous && previous === result.previous &&
-          snapshot.revision === result.revision && snapshot.name === pane.source.name)
+          snapshot.revision === result.revision && snapshot.name === pane.source.name) {
         pane.source.revision = snapshot.revision;
+        if (!order) pane.updateDraft?.(snapshot);
+      }
     }));
     ui.tabs.updateTabs(null, root);
   }
 
   await Promise.all(panes.map(mount));
   ui.tabs.initTabGroup(group.children);
-  activate(group.querySelector(':scope > [data-tab-active="true"]'));
+  syncVisibility(group);
   return root;
 }
 
-return baseclass.extend({ render });
+return baseclass.extend({ render, syncVisibility });

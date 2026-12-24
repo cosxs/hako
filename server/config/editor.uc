@@ -102,8 +102,7 @@ function check_dns_servers(previous, source) {
   for (let old in previous) {
     if (old.kind != 'dns_server') continue;
     if (is_fakeip_server(old)) {
-      if (!length(pools) || old.extra.enabled !== pools[0].extra.enabled)
-        die('内置 FakeIP 服务器不能删除或停用');
+      if (!length(pools)) die('内置 FakeIP 服务器不能删除');
     } else if (old.value.type in CONFIG_DNS) {
       const next = tags[old.value.tag] ?? filter(servers, (s) => s.id == old.id)[0];
       if (!next || next.value.type in CONFIG_DNS) continue;
@@ -495,8 +494,8 @@ function change_profile(uci, name, doc, site, ops) {
     } else {
       if (!old) die('配置项已变化，请刷新');
       if (is_fakeip_server(old) && (op.action == 'delete' || (op.value?.type ?? 'fakeip') != 'fakeip' ||
-          'type' in (op.unset ?? []) || op.extra?.enabled === false))
-        die('内置 DNS 服务器不能删除、停用或更换类型');
+          'type' in (op.unset ?? [])))
+        die('内置 DNS 服务器不能删除或更换类型');
       if (kind == 'endpoint' && !(old.value.type in ENDPOINTS)) die('暂不支持编辑此类型的端点');
       if (kind == 'route_rule' && old.extra.builtin) die('固定的内置路由规则不可修改');
       if (op.action == 'delete') {

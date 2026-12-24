@@ -46,12 +46,14 @@ function v2ray(b) {
 }
 
 function multiplex(b) {
-  b.add('mux', 'multiplex.enabled', form.Flag);
-  select(b, 'mux', 'multiplex.protocol', ['h2mux', 'smux', 'yamux'], 'h2mux');
-  for (const key of ['max_connections', 'min_streams', 'max_streams']) b.number('mux', 'multiplex.' + key);
-  b.add('mux', 'multiplex.padding', form.Flag);
-  b.add('mux', 'multiplex.brutal.enabled', form.Flag);
-  for (const key of ['up_mbps', 'down_mbps']) b.number('mux', 'multiplex.brutal.' + key);
+  const group = b.group('mux', 'multiplex');
+  b.add(group, 'enabled', form.Flag);
+  select(b, group, 'protocol', ['h2mux', 'smux', 'yamux'], 'h2mux');
+  for (const key of ['max_connections', 'min_streams', 'max_streams']) b.number(group, key);
+  b.add(group, 'padding', form.Flag);
+  const brutal = b.group('mux', 'multiplex.brutal');
+  b.add(brutal, 'enabled', form.Flag);
+  for (const key of ['up_mbps', 'down_mbps']) b.number(brutal, key);
   return next => {
     const mux = next.multiplex;
     if (!mux) return;
