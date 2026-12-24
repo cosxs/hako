@@ -182,7 +182,18 @@ export function update_references(previous, source, local, visit) {
     } else if (k in ['route_rule', 'dns_rule']) rule_refs(v, k == 'dns_rule');
     else if (k == 'clash_api') rewrite(v, 'external_ui_download_detour', 'outbound');
     else if (k == 'rule_set') rewrite(v, 'http_client', 'http_client');
-    else if (k == 'outbound' && v.type in GROUPS) {
+    else if (k == 'profile_service') {
+      if (v.type != 'derp') continue;
+      rewrite(v, 'verify_client_endpoint', 'endpoint');
+      rewrite(v, 'verify_client_inbound', 'inbound');
+      rewrite(v, 'detour', 'inbound');
+      if (type(v.stun) == 'object') rewrite(v.stun, 'detour', 'inbound');
+      for (let client in array(v.verify_client_url))
+        if (type(client) == 'object') rewrite(client, 'tag', 'http_client');
+      dial(v.verify_client_url);
+      dial(v.mesh_with);
+      dial(v.tls);
+    } else if (k == 'outbound' && v.type in GROUPS) {
       if (v.default && removed(v.default)) delete v.default;
       rewrite(v, 'default', 'outbound');
       members(v, 'outbounds');

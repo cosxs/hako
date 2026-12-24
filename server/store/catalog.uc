@@ -122,7 +122,7 @@ function raw_profile(db, data, name, original, site, text) {
   const local = db.get('hako', 'main', 'profile') === name ? read_items(db, '@device', site) : [];
   // Only a unique tag-only edit may inherit another row's ID and extensions.
   // Never associate two indistinguishable rows by position.
-  const named = ['dns_server','http_client','outbound','rule_set'];
+  const named = ['dns_server','http_client','outbound','rule_set','profile_service'];
   const oldKeys = {}, newKeys = {};
   for (let row in old) oldKeys[row.kind + '/' + row.value.tag] = true;
   for (let row in rows) newKeys[row.kind + '/' + row.value.tag] = true;

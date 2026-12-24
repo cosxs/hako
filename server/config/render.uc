@@ -3,7 +3,7 @@
 import { expand_groups } from './groups.uc';
 import { dns_listener, tun_mac_filter, tun_route } from '../network/tun.uc';
 import { router_users, bypass_ids } from '../system/accounts.uc';
-import { array, GROUPS, read_items, assemble, has_api_listener, state_path } from './native.uc';
+import { array, GROUPS, read_items, assemble, has_service_listener, state_path } from './native.uc';
 
 /**
  * @typedef {object} SingBoxConfig
@@ -22,7 +22,7 @@ import { array, GROUPS, read_items, assemble, has_api_listener, state_path } fro
 // Check the final subscription overlay, including the staged download.
 // A paused local endpoint still owns its label and identity directory.
 /**
- * @param {{route: object, dns: object}} config
+ * @param {SingBoxConfig} config
  * @param {array} profileItems
  * @param {array} deviceItems
  * @param {array} subNodes
@@ -31,7 +31,8 @@ import { array, GROUPS, read_items, assemble, has_api_listener, state_path } fro
 function check_endpoints(config, profileItems, deviceItems, subNodes, group_issue) {
   const inbound = { 'dns-in': true }, targets = {}, directories = {}, dns = {};
   for (let item in deviceItems)
-    if (item.kind == 'inbound' && item.value.tag) inbound[item.value.tag] = true;
+    if (item.kind == 'inbound' && item.value.tag)
+      inbound[item.value.tag] = item.extra.enabled != '0' ? item.value.type : null;
 
   /**
    * @param {{tag: string, type: string, state_directory: string}} v
@@ -58,6 +59,13 @@ function check_endpoints(config, profileItems, deviceItems, subNodes, group_issu
     for (let child in rule.rules ?? []) check_rule(child);
   }
   for (let rule in config.route?.rules ?? []) check_rule(rule);
+  for (let service in config.services ?? []) {
+    if (service.type != 'derp') continue;
+    for (let tag in array(service.verify_client_endpoint))
+      if (targets[tag] != 'tailscale') group_issue('DERP 的 verify_client_endpoint 需要已启用的 Tailscale 端点：' + tag);
+    for (let tag in array(service.verify_client_inbound))
+      if (inbound[tag] != 'tailcat') group_issue('DERP 的 verify_client_inbound 需要已启用的 Tailcat 入站：' + tag);
+  }
   for (let server in config.dns?.servers ?? []) {
     if (server.type != 'tailscale') continue;
     const tag = server.endpoint;
@@ -91,7 +99,7 @@ export function render(uci, profile, config, device, options) {
   }
   const services = filter(array(config.services), (s) => s.type != 'api');
   for (let service in device.services ?? [])
-    if (has_api_listener(service)) push(services, service);
+    if (has_service_listener(service)) push(services, service);
   if (length(services) || config.services != null) config.services = services;
 
   const users = bypass_ids(uci.get('hako', 'router', 'bypass_user'), router_users());

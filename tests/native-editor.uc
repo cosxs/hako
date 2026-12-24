@@ -289,3 +289,37 @@ for (let value in [site.experimental.clash_api.external_ui_download_detour, doc.
 if (selector.outbounds[0].peer != 'east') die('unrelated peer changed');
 rejected({ ...endpointEdit, value:{ peers:[peerA] } });
 print('ok   endpoint reference objects, peer rename and removal\n');
+
+// DERP belongs to the profile, the API to the device. Keep unrelated services
+// and unedited nested fields when either side changes.
+const other = { type: 'ssm-api', tag: 'other-service', custom: { keep: true } };
+doc.services = [other];
+const derp = { type: 'derp', tag: 'relay', listen: '127.0.0.1', listen_port: 15443,
+  tls: { enabled: true, insecure: true }, config_path: 'relay.key', stun: 13478,
+  verify_client_endpoint: ['ts-test'], verify_client_url: ['https://example.org/check',
+    { url: 'https://example.org/auth', tag: doc.http_clients[0].tag }],
+  mesh_with: [{server:'localhost',server_port:443,detour:'via',domain_resolver:'lan'}], mesh_psk_file:'mesh.key' };
+const addDerp = { action: 'add', kind: 'profile_service', id: 'relay' };
+for (let patch in [ { type: 'api' }, { config_path: '' }, { tls: { enabled: false } }, { listen_port: 0 } ])
+  rejected({ ...addDerp, value: { ...derp, ...patch } });
+edit([
+  { action:'add', kind:'endpoint', id:'tail_test', value:{ type:'tailscale', tag:'ts-test' } },
+  { action:'add', kind:'service', id:'local_api', value:{type:'api',listen:'127.0.0.1',listen_port:19092} },
+  { ...addDerp, value: derp }
+]);
+edit([
+  { action:'set', kind:'endpoint', id:'tail_test', value:{tag:'ts-renamed'} },
+  { action:'set', kind:'http_client', id:client.id, value:{tag:'verifier'} },
+  { action:'set', kind:'outbound', id:'wg_selector', value:{tag:'mesh-egress'} }
+]);
+const relay = doc.services[1] ?? die('missing DERP service');
+if (relay.verify_client_endpoint[0] != 'ts-renamed' || relay.verify_client_url[1].tag != 'verifier' ||
+    relay.mesh_with[0].detour != 'mesh-egress' || relay.stun != 13478 || !doc.services[0]?.custom?.keep)
+  die('DERP reference rewrite or native option preservation failed');
+rejected({ action:'delete', kind:'endpoint', id:'tail_test' });
+edit([{...addDerp, action:'set', extra:{ enabled:false }}]);
+if (items('profile_service')[1].extra.enabled || 'enabled' in doc.services[1]) die('DERP toggle scope');
+edit([{...addDerp, action:'delete'}]);
+if (length(doc.services) != 1 || doc.services[0]?.tag != other.tag ||
+    length(site.services) != 1 || site.services[0].type != 'api') die('deleting DERP affected other services');
+print('ok   DERP native services, API isolation and references\n');

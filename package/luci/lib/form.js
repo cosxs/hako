@@ -174,8 +174,8 @@ function editor(sid, source, tabs = {}) {
 
 // Own the child maps until the parent saves. No partial writes on Add or Remove.
 async function collection(binding, tab, key, label, values, make, options = {}) {
-  const container = E('div');
-  const group = binding.section.taboption(tab, form.DummyValue, key, label);
+  const container = options.title ? E('div', { class: 'cbi-section' }, E('h3', {}, [options.title])) : E('div');
+  const group = binding.section.taboption(tab, form.DummyValue, key, options.title ? null : label);
   group.renderWidget = () => container;
   const children = new Map();
   let seq = 0;

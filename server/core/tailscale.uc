@@ -4,7 +4,7 @@
 import { readfile, writefile, popen } from 'fs';
 import { cursor } from 'uci';
 import { CORE, instance, checked_plan, owns_listener } from './process.uc';
-import { array, valid_name, has_api_listener, load_document, profile_file, read_items } from '../config/native.uc';
+import { array, valid_name, has_service_listener, load_document, profile_file, read_items } from '../config/native.uc';
 
 /** @param {{listen: string, tls: object, listen_port: integer}} api */
 function api_url(api) {
@@ -76,7 +76,7 @@ export function tailscale(request, work) {
   const running = checked_plan(active.id);
   const ep = filter(array(running.endpoints), (s) => s.type == 'tailscale' && s.tag === tag)[0];
   if (!ep || ep.state_directory !== item.value.state_directory) die('端点尚未生效，请稍后重试');
-  const api = filter(array(running.services), (s) => s.type == 'api' && has_api_listener(s))[0];
+  const api = filter(array(running.services), (s) => s.type == 'api' && has_service_listener(s))[0];
   if (!api || !owns_listener(active.pid, api.listen_port)) return { unavailable: 'api' };
   if (action == 'reauthenticate' && ep.auth_key) die('使用 auth_key 的端点不支持交互式重新认证');
 

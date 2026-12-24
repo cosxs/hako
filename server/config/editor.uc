@@ -3,7 +3,7 @@
 'use strict';
 import { update_references } from './references.uc';
 import { valid_tag, read_items, save_extras, assemble, array, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, extension_keys,
-  template_items, load_document, TEMPLATES, has_api_listener, tailscale_directory } from './native.uc';
+  template_items, load_document, TEMPLATES, has_service_listener, tailscale_directory } from './native.uc';
 
 /**
  * @typedef {object} ConfigItem
@@ -14,7 +14,7 @@ import { valid_tag, read_items, save_extras, assemble, array, GROUPS, MEMBER_KEY
  */
 
 const DEVICE = [ 'log', 'service', 'cache_file', 'clash_api' ];
-const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set' ];
+const PROFILE = [ 'dns', 'dns_server', 'dns_rule', 'ntp', 'http_client', 'outbound', 'endpoint', 'route', 'route_rule', 'rule_set', 'profile_service' ];
 const SINGLE = [ 'log', 'cache_file', 'clash_api', 'dns', 'ntp', 'route' ];
 const RULES = [ 'dns_rule', 'route_rule' ];
 const ENDPOINTS = [ 'wireguard', 'tailscale' ];
@@ -424,9 +424,15 @@ function check_wireguard(v) {
 function check_value(kind, item, old) {
   const v = item.value;
   if (kind == 'clash_api') check_clash_controller(v.external_controller);
-  if (kind == 'service') {
-    if (v.type != 'api') die('设备服务仅支持 API');
-    if (!has_api_listener(v)) die('请填写监听地址和端口（1–65535）');
+  if (kind in [ 'service', 'profile_service' ]) {
+    const protocol = kind == 'service' ? 'api' : 'derp';
+    if (v.type != protocol || (old && old.type != protocol)) die('不支持的服务类型');
+    if (!has_service_listener(v)) die('请填写监听地址和端口（1–65535）');
+    if (protocol == 'derp') {
+      if (v.tag != null && !valid_tag(v.tag)) die('标签无效');
+      if (type(v.config_path) != 'string' || !length(trim(v.config_path))) die('请填写 DERP config_path');
+      if (v.tls?.enabled !== true) die('DERP 必须启用 TLS');
+    }
   }
   if (kind in [ 'outbound', 'endpoint', 'rule_set', 'http_client', 'dns_server' ] && (!old || old.tag !== v.tag)) {
     if (!valid_tag(v.tag) ||
@@ -493,6 +499,7 @@ function change_profile(uci, name, doc, site, ops) {
         die('配置项已存在或无法创建');
     } else {
       if (!old) die('配置项已变化，请刷新');
+      if (kind == 'profile_service' && old.value.type != 'derp') die('暂不支持编辑此类型的服务');
       if (is_fakeip_server(old) && (op.action == 'delete' || (op.value?.type ?? 'fakeip') != 'fakeip' ||
           'type' in (op.unset ?? [])))
         die('内置 DNS 服务器不能删除或更换类型');

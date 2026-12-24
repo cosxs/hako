@@ -61,19 +61,19 @@ async function devices() {
   return { names, clients };
 }
 
-function listener(binding, seconds = false) {
+function listener(binding, seconds = false, target = 'listen') {
   const { add, timing } = binding;
-  add('listen', 'detour');
-  add('listen', 'bind_interface');
-  add('listen', 'routing_mark', form.Value, { parse: fields.mark });
-  add('listen', 'netns');
-  add('listen', 'reuse_addr', form.Flag);
-  add('listen', 'disable_tcp_keep_alive', form.Flag);
-  add('listen', 'tcp_keep_alive', form.Value, { parse: fields.time });
-  add('listen', 'tcp_keep_alive_interval', form.Value, { parse: fields.time });
-  for (const key of ['tcp_fast_open', 'tcp_multi_path', 'udp_fragment']) add('listen', key, form.Flag);
-  if (seconds) timing('listen', 'udp_timeout', 's', { fallback: '300' });
-  else add('listen', 'udp_timeout', form.Value, { parse: fields.time });
+  add(target, 'detour');
+  add(target, 'bind_interface');
+  add(target, 'routing_mark', form.Value, { parse: fields.mark });
+  add(target, 'netns');
+  add(target, 'reuse_addr', form.Flag);
+  add(target, 'disable_tcp_keep_alive', form.Flag);
+  add(target, 'tcp_keep_alive', form.Value, { parse: fields.time });
+  add(target, 'tcp_keep_alive_interval', form.Value, { parse: fields.time });
+  for (const key of ['tcp_fast_open', 'tcp_multi_path', 'udp_fragment']) add(target, key, form.Flag);
+  if (seconds) timing(target, 'udp_timeout', 's', { fallback: '300' });
+  else add(target, 'udp_timeout', form.Value, { parse: fields.time });
 }
 
 function udpNat(binding, timeout = true) {

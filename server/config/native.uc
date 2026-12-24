@@ -60,7 +60,7 @@ export function valid_tag(tag) {
 
 // An omitted or zero port would make sing-box allocate a temporary port.
 /** @param {{listen: string, listen_port: integer}} v */
-function has_api_listener(v) {
+function has_service_listener(v) {
   return type(v.listen) == 'string' && length(trim(v.listen)) &&
     type(v.listen_port) == 'int' && v.listen_port >= 1 && v.listen_port <= 65535;
 }
@@ -164,7 +164,7 @@ function extension_keys(kind) {
   const fields = [];
   if (kind in [ 'inbound', 'dns_rule', 'route_rule' ]) push(fields, 'builtin');
   if (kind in [ 'inbound', 'outbound' ]) push(fields, 'hidden');
-  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set' ])
+  if (kind in [ 'inbound', 'dns_rule', 'route_rule', 'dns_server', 'outbound', 'endpoint', 'http_client', 'rule_set', 'profile_service' ])
     push(fields, 'enabled');
   if (kind == 'outbound') push(fields, ...EXTRA);
   return fields;
@@ -261,6 +261,8 @@ function read_items(uci, owner, doc, runtime) {
     for (let v in doc.services ?? []) if (v.type == 'api') add('service', v);
     for (let k in [ 'cache_file', 'clash_api' ]) add(k, doc.experimental?.[k]);
   } else {
+    // The local API is overlaid at runtime. Preserve the profile's services in order.
+    for (let v in doc.services ?? []) add('profile_service', v);
     add('dns', doc.dns);
     for (let v in doc.dns?.servers ?? []) add('dns_server', v);
     for (let v in doc.dns?.rules ?? []) add('dns_rule', v);
@@ -479,7 +481,7 @@ function seed(uci, owner, doc) {
   return items;
 }
 
-export { ROOT, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_api_listener, tailscale_directory, tailscale_base, state_path,
+export { ROOT, TEMPLATES, GROUPS, MEMBER_KEYS, SUBSCRIPTION_KEYS, group_extra, profile_file, load_document, has_service_listener, tailscale_directory, tailscale_base, state_path,
   match_endpoints, without_tag,
   array, read_items, save_extras, save_device_items, set_profile, seed, template_items, extension_keys };
 
@@ -531,6 +533,7 @@ function assemble(doc, items, device) {
     put(doc, 'http_clients', entries('http_client'));
     put(doc, 'outbounds', entries('outbound'));
     put(doc, 'endpoints', entries('endpoint'));
+    put(doc, 'services', entries('profile_service'));
   }
   return doc;
 }

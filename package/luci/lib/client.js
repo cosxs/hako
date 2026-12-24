@@ -164,7 +164,7 @@ function resolverFields(add) {
 
 function httpFields(binding, mode) {
   const node = mode === 'node', quic = mode === 'quic';
-  const h2 = quic ? null : { version: node ? /^(0|2|3)$/ : /^[23]$/ };
+  const h2 = quic ? null : { version: /^[023]$/ };
   const h3 = quic ? null : { version: '3' };
   const tab = node ? 'http2' : quic ? 'quic' : 'basic';
   const keys = ['idle_timeout', 'keep_alive_period', 'stream_receive_window', 'connection_receive_window'];

@@ -9,24 +9,33 @@
 
 const versions = { '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' };
 
-async function edit(profile, clients, item) {
-  const old = item?.value || { version: 2 };
-  const binding = fields.editor('client', old, { basic: '基础', tls: 'TLS', dial: '拨号字段' });
+function transportFields(binding, profile, item, embedded = false) {
   const { add, get } = binding;
-  fields.nameOption(binding, 'basic', clients, item);
-  add('basic', 'version', form.ListValue, { choices: versions, fallback: '2', empty: false, parse: fields.uint });
+  add('basic', 'version', form.ListValue, {
+    choices: embedded ? { '0': '自动', ...versions } : versions,
+    fallback: embedded ? '0' : '2', empty: false, parse: fields.uint
+  });
   add('basic', 'disable_version_fallback', form.Flag);
   add('basic', 'headers', form.DynamicList, client.headers);
   const transport = client.httpFields(binding, 'client');
   client.tlsFields(binding, false);
   const detour = client.dialFields(binding, profile, item);
-  return binding.open(item ? '编辑 HTTP 客户端' : '新增 HTTP 客户端', () => {
-    const next = binding.read(old, tab => tab === 'basic');
+  return () => {
+    const next = binding.read(binding.source, tab => tab === 'basic');
     transport(next);
-    client.checkTls(next, get('version') === '3', old.tls);
+    client.checkTls(next, get('version') === '3', binding.source.tls);
     detour(next);
-    return config.save(profile, config.edit('http_client', item, next, 'http_client_' + Date.now()));
-  });
+    return next;
+  };
+}
+
+function edit(profile, clients, item) {
+  const old = item?.value || { version: 2 };
+  const binding = fields.editor('client', old, { basic: '基础', tls: 'TLS', dial: '拨号字段' });
+  fields.nameOption(binding, 'basic', clients, item);
+  const read = transportFields(binding, profile, item);
+  return binding.open(item ? '编辑 HTTP 客户端' : '新增 HTTP 客户端', () =>
+    config.save(profile, config.edit('http_client', item, read(), 'http_client_' + Date.now())));
 }
 
 function panel(profile) {
@@ -48,4 +57,4 @@ function panel(profile) {
   return { map };
 }
 
-return baseclass.extend({ panel });
+return baseclass.extend({ panel, transportFields });
