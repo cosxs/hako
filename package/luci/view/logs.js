@@ -2,8 +2,10 @@
 'require view';
 'require form';
 'require poll';
-'require hako.profile as api';
-'require hako.fields as fields';
+'require hako.form as fields';
+'require hako.api as api';
+'require hako.config as config';
+'require hako.ui as controls';
 
 const limit = 256 * 1024;
 const encoder = new TextEncoder();
@@ -26,7 +28,7 @@ function appendLog(previous, chunk) {
 }
 
 return view.extend({
-  load() { return api.read('settings'); },
+  load() { return config.read('settings'); },
   async render(snapshot) {
     const old = snapshot.settings.logs || {};
     const map = new form.JSONMap({ logs: {} }, 'Hako · 运行日志');
@@ -34,18 +36,14 @@ return view.extend({
     const { add, get } = fields.bind(map, section, {
       auto_clean: old.auto_clean !== '0', retention_days: old.retention_days || '7'
     });
-    add(null, 'auto_clean', form.Flag, null, null, false, '自动清理');
-    const days = add(null, 'retention_days', form.Value, null, null, '7', '保留天数');
+    add(null, 'auto_clean', form.Flag, { fallback: false, title: '自动清理' });
+    const days = add(null, 'retention_days', form.Value, { fallback: '7', title: '保留天数' });
     days.rmempty = false;
     days.datatype = 'range(1,365)';
 
-    this.handleSave = async () => {
-      try {
-        await map.parse();
-        if (await api.settings(snapshot, { logs: { auto_clean: get('auto_clean'), retention_days: get('retention_days') } }))
-          window.location.reload();
-      } catch (error) { fields.notify(error); }
-    };
+    this.handleSave = () => fields.submit(map, null, () => config.settings(snapshot, {
+      logs: { auto_clean: get('auto_clean'), retention_days: get('retention_days') }
+    }));
 
     const output = E('textarea', { id: 'syslog', class: 'cbi-input-textarea', readonly: true,
       wrap: 'off', rows: 22, spellcheck: 'false', 'aria-label': '运行日志', placeholder: '没有新的日志' });
@@ -77,14 +75,14 @@ return view.extend({
       output.scrollTop = output.scrollHeight;
       refresh();
     });
-    const clear = fields.button('清空显示', () => {
+    const clear = controls.button('清空显示', () => {
       request++;
       buffers[source.value] = { size: buffers[source.value]?.size || 0, content: '' };
       output.value = '';
     }, 'neutral');
     poll.add(refresh, 3);
     return E('div', {}, [await map.render(), E('div', { class: 'cbi-section' }, [
-      fields.actions(source, clear), warning, output, E('p', {}, '只显示当天的日志，每 3 秒刷新。清空显示不会删除日志文件。')
+      controls.actions(source, clear), warning, output, E('p', {}, '只显示当天的日志，每 3 秒刷新。清空显示不会删除日志文件。')
     ])]);
   },
   handleSaveApply: null,

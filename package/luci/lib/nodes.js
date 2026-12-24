@@ -1,11 +1,12 @@
 'use strict';
 'require baseclass';
 'require form';
-'require hako.profile as api';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.client as client';
 'require hako.transport as transport';
 'require hako.outbound as outbound';
+'require hako.config as config';
+'require hako.ui as controls';
 
 const types = {
   shadowsocks: 'Shadowsocks', vmess: 'VMess', vless: 'VLESS', trojan: 'Trojan',
@@ -41,57 +42,55 @@ function tabs(type) {
 function basics(b, type) {
   const { add, number } = b;
   add('basic', 'server');
-  number('basic', 'server_port', null, type === 'ssh' ? '22' : '', 1, 65535);
+  number('basic', 'server_port', { fallback: type === 'ssh' ? '22' : '', min: 1, max: 65535 });
   if (['naive', 'socks', 'http'].includes(type)) add('basic', 'username');
-  if (type === 'ssh') add('basic', 'user', form.Value, null, null, 'root');
+  if (type === 'ssh') add('basic', 'user', form.Value, { fallback: 'root' });
   if (['vmess', 'vless', 'tuic'].includes(type)) add('basic', 'uuid').rmempty = false;
   if (type === 'shadowsocks') {
-    add('basic', 'method', form.ListValue, null, fields.choices(methods), methods[0]).rmempty = false;
-    add('basic', 'plugin', form.ListValue, null, { '': '未设置', ...fields.choices(['obfs-local', 'v2ray-plugin']) });
-    add('basic', 'plugin_opts', form.Value, { plugin: /.+/ });
+    add('basic', 'method', form.ListValue, { choices: fields.choices(methods), fallback: methods[0] }).rmempty = false;
+    add('basic', 'plugin', form.ListValue, { choices: { '': '未设置', ...fields.choices(['obfs-local', 'v2ray-plugin']) } });
+    add('basic', 'plugin_opts', form.Value, { when: { plugin: /.+/ } });
   }
   if (type === 'socks') {
-    add('basic', 'version', form.ListValue, null, fields.choices(['4', '4a', '5']), '5');
-    b.fields.version.string = true;
+    add('basic', 'version', form.ListValue, { choices: fields.choices(['4', '4a', '5']), fallback: '5', empty: false });
   }
   if (!['vmess', 'vless', 'snell'].includes(type))
-    add('basic', 'password', form.Value, type === 'socks' ? { version: '5' } : null).password = true;
+    add('basic', 'password', form.Value, { when: type === 'socks' ? { version: '5' } : null }).password = true;
 
   if ([...v2ray, ...quic, 'shadowsocks', 'snell', 'socks'].includes(type))
-    add('basic', 'network', form.ListValue, null, { '': 'TCP 和 UDP', tcp: 'TCP', udp: 'UDP' });
+    add('basic', 'network', form.ListValue, { choices: { '': 'TCP 和 UDP', tcp: 'TCP', udp: 'UDP' } });
   if (uot.includes(type)) {
     add('basic', 'udp_over_tcp.enabled', form.Flag);
-    add('basic', 'udp_over_tcp.version', form.ListValue, null, { '1': '1', '2': '2' }, '2');
+    add('basic', 'udp_over_tcp.version', form.ListValue, { choices: { '1': '1', '2': '2' }, fallback: '2' });
   }
   if (type === 'vmess') {
-    add('basic', 'security', form.ListValue, null, fields.choices(security), 'auto').rmempty = false;
-    number('basic', 'alter_id', null, '0');
+    add('basic', 'security', form.ListValue, { choices: fields.choices(security), fallback: 'auto' }).rmempty = false;
+    number('basic', 'alter_id', { fallback: '0' });
     add('basic', 'global_padding', form.Flag);
     add('basic', 'authenticated_length', form.Flag);
   }
   if (type === 'vless')
-    add('basic', 'flow', form.ListValue, null, { '': '无', 'xtls-rprx-vision': 'xtls-rprx-vision' });
+    add('basic', 'flow', form.ListValue, { choices: { '': '无', 'xtls-rprx-vision': 'xtls-rprx-vision' } });
   if (type === 'vmess' || type === 'vless') {
     const encoding = type === 'vmess' ? { '': '禁用' } : { '': '默认（xudp）', disabled: '禁用' };
-    add('basic', 'packet_encoding', form.ListValue, null, { ...encoding, packetaddr: 'packetaddr', xudp: 'xudp' });
+    add('basic', 'packet_encoding', form.ListValue, { choices: { ...encoding, packetaddr: 'packetaddr', xudp: 'xudp' } });
   }
   if (type === 'anytls') {
     for (const name of ['idle_session_check_interval', 'idle_session_timeout']) {
-      b.timing('basic', name, 's', '30');
-      b.fields[name].allowZero = true;
+      b.timing('basic', name, 's', { fallback: '30', allowZero: true });
     }
-    number('basic', 'min_idle_session', null, '0');
+    number('basic', 'min_idle_session', { fallback: '0' });
     add('basic', 'client_metadata');
   }
   if (type === 'snell') {
-    add('basic', 'version', form.ListValue, null, { '4': '4', '6': '6' }, '4');
+    add('basic', 'version', form.ListValue, { choices: { '4': '4', '6': '6' }, fallback: '4', empty: false, parse: fields.uint });
     const psk = add('basic', 'psk');
     psk.password = true;
     psk.rmempty = false;
     add('basic', 'userkey').password = true;
     add('basic', 'reuse', form.Flag);
     transport.select(b, 'basic', 'obfs_mode', ['none', 'http', 'tls'], 'none', { version: '4' });
-    add('basic', 'obfs_host', form.Value, { version: '4', obfs_mode: /^(http|tls)$/ });
+    add('basic', 'obfs_host', form.Value, { when: { version: '4', obfs_mode: /^(http|tls)$/ } });
     transport.select(b, 'basic', 'mode', ['default', 'unshaped', 'unsafe-raw'], 'default', { version: '6' });
   }
   if (type === 'ssh') {
@@ -103,23 +102,23 @@ function basics(b, type) {
       add('advanced', key, form.DynamicList);
   }
   if (type === 'http') {
-    add('basic', 'version', form.ListValue, null, { '0': '自动', '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }, '0');
+    add('basic', 'version', form.ListValue, { choices: { '0': '自动', '1': 'HTTP/1.1', '2': 'HTTP/2', '3': 'HTTP/3' }, fallback: '0', empty: false, parse: fields.uint });
     add('basic', 'disable_version_fallback', form.Flag);
     add('basic', 'path');
-    add('basic', 'headers', form.DynamicList);
+    add('basic', 'headers', form.DynamicList, client.headers);
   }
 }
 
 function naive(b) {
-  b.number('basic', 'insecure_concurrency', null, '0');
-  b.add('basic', 'extra_headers', form.DynamicList);
+  b.number('basic', 'insecure_concurrency', { fallback: '0' });
+  b.add('basic', 'extra_headers', form.DynamicList, client.headers);
   b.add('basic', 'quic', form.Flag);
   transport.select(b, 'basic', 'quic_congestion_control', ['cubic', 'bbr', 'bbr2', 'reno'], 'cubic');
   for (const key of ['stream_receive_window', 'connection_receive_window', 'connection_rotation_interval'])
-    b.add('basic', key);
-  b.add('tls', 'tls.enabled', form.Flag, null, null, true).readonly = true;
+    b.add('basic', key, form.Value, { parse: key.endsWith('_window') ? fields.size : fields.time });
+  b.add('tls', 'tls.enabled', form.Flag, { fallback: true, title: 'enabled' }).readonly = true;
   for (const key of ['server_name', 'certificate', 'certificate_path', 'ech.enabled', 'ech.config', 'ech.config_path', 'ech.query_server_name'])
-    b.add('tls', 'tls.' + key, key === 'ech.enabled' ? form.Flag : ['certificate','ech.config'].includes(key) ? form.TextValue : form.Value);
+    b.add('tls', 'tls.' + key, key === 'ech.enabled' ? form.Flag : ['certificate','ech.config'].includes(key) ? form.TextValue : form.Value, { title: key });
 }
 
 function validate(next, b) {
@@ -157,14 +156,14 @@ function open(profile, item, copy = false, switched) {
   const sameType = selected === item?.value.type;
   const old = sameType ? item.value : { type: selected, ...initialized[selected] };
   const base = { ...old, ...switched };
-  if (copy && !switched) base.tag = api.nextTag(profile.items, old.tag);
+  if (copy && !switched) base.tag = config.nextTag(profile.items, old.tag);
   if (Array.isArray(base.network)) base.network = base.network.length === 1 ? base.network[0] : '';
   if (selected === 'vless' && base.packet_encoding === '') base.packet_encoding = 'disabled';
   if (typeof base.udp_over_tcp === 'boolean') base.udp_over_tcp = { enabled: base.udp_over_tcp, version: 2 };
   if (mandatory.includes(selected)) base.tls = { ...base.tls, enabled: true };
   const b = fields.editor('node', base, tabs(selected));
   b.original = old;
-  const type = b.add('basic', 'type', form.ListValue, null, types);
+  const type = b.add('basic', 'type', form.ListValue, { choices: types, empty: false });
   outbound.name(b, profile, copy ? null : item);
   basics(b, selected);
   const finish = [];
@@ -191,7 +190,7 @@ function open(profile, item, copy = false, switched) {
       await open(profile, item, copy, shared);
     } catch (error) {
       type.getUIElement(sid).setValue(selected);
-      fields.notify(error);
+      controls.notify(error);
     }
   };
 
@@ -206,9 +205,9 @@ function open(profile, item, copy = false, switched) {
     for (const apply of finish) apply(next);
     validate(next, b);
     dial(next);
-    const op = api.edit('outbound', copy ? null : item, next, 'outbound_' + Date.now());
+    const op = config.edit('outbound', copy ? null : item, next, 'outbound_' + Date.now());
     if (copy) op.extra = { enabled: item.extra.enabled };
-    return api.save(profile, op);
+    return config.save(profile, op);
   });
 }
 

@@ -1,7 +1,8 @@
 'use strict';
 'require baseclass';
-'require hako.profile as api';
-'require hako.fields as fields';
+'require hako.form as fields';
+'require hako.config as config';
+'require hako.ui as controls';
 
 function ref(value) {
   return value?.tag || value || '';
@@ -39,49 +40,20 @@ function name(binding, profile, item, endpoint = false) {
   };
 }
 
-async function uses(profile, item) {
-  const tag = item.value.tag;
-  const { references } = await api.call('config_references', { tag });
-  const kinds = item.kind === 'endpoint' ? ['outbound', 'endpoint', 'origin'] : ['outbound', 'group'];
-  // The runtime Global group includes every node. Membership is pruned by the
-  // native editor, whereas a route, resolver or dialer must be retargeted first.
-  const refs = references.filter(r => r.profile === profile.name && kinds.includes(r.kind) &&
-    !['outbounds', 'include_other_group', 'default'].includes(r.field));
-  if (refs.length) throw new Error('请先修改引用此标签的配置：' +
-    [...new Set(refs.map(r => r.source + '.' + r.field))].join('、'));
-}
-
 async function toggle(profile, item) {
-  if (item.extra.enabled) await uses(profile, item);
-  await api.save(profile, { kind: item.kind, id: item.id, action: 'set', extra: { enabled: !item.extra.enabled } });
+  if (item.extra.enabled) await config.checkReferences(profile, item);
+  await config.save(profile, { kind: item.kind, id: item.id, action: 'set', extra: { enabled: !item.extra.enabled } });
   window.location.reload();
 }
 
 async function remove(profile, item, title) {
-  await uses(profile, item);
+  await config.checkReferences(profile, item);
   const members = profile.items.filter(s => s.kind === 'outbound' && isGroup(s.value) &&
     [...fields.list(s.value.outbounds), ...fields.list(s.extra.members?.include_other_group), s.value.default]
       .some(value => ref(value) === item.value.tag));
   const note = members.length ? '同时从以下策略组移除：' + members.map(s => s.value.tag).join('、') : '';
-  fields.show('删除' + title, E('p', {}, ['确定删除「' + item.value.tag + '」吗？', note]),
-    () => api.save(profile, { action: 'delete', kind: item.kind, id: item.id }), '删除');
+  controls.show('删除' + title, E('p', {}, ['确定删除「' + item.value.tag + '」吗？', note]),
+    () => config.save(profile, { action: 'delete', kind: item.kind, id: item.id }), '删除');
 }
 
-// Additional actions use a native dropdown to avoid overflowing the table.
-function menu(title, entries) {
-  const select = E('select', { class: 'btn cbi-button cbi-button-neutral', 'aria-label': title }, [E('option', { value: '' }, '更多操作')]);
-  const methods = entries.filter(Boolean);
-  methods.forEach(([label], index) => select.append(E('option', { value: index + 1 }, [label])));
-  select.addEventListener('change', async () => {
-    const action = methods[Number(select.value) - 1];
-    if (!action) return;
-    select.value = '';
-    select.disabled = true;
-    try { await action[1](); }
-    catch (error) { fields.notify(error); }
-    finally { select.disabled = false; }
-  });
-  return select;
-}
-
-return baseclass.extend({ ref, label, isGroup, subscribed, tags, name, toggle, remove, menu });
+return baseclass.extend({ ref, label, isGroup, subscribed, tags, name, toggle, remove });

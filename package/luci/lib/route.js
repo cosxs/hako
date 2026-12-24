@@ -1,7 +1,7 @@
 'use strict';
 'require baseclass';
 'require form';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.client as client';
 'require hako.outbound as outbound';
 'require hako.match as match';
@@ -12,7 +12,8 @@ const routes = { action: /^(route|bypass|route-options)$/ };
 
 function httpClients(profile, inherit) {
   const clients = profile.items.filter(s => s.kind === 'http_client' && s.extra.enabled).map(s => s.value.tag);
-  const selected = inherit && profile.items.find(s => s.kind === 'route')?.value.default_http_client;
+  if (!inherit) return choices(clients);
+  const selected = profile.items.find(s => s.kind === 'route')?.value.default_http_client;
   return { '': selected || clients[0] || '未定义 HTTP 客户端', ...choices(clients) };
 }
 
@@ -37,34 +38,33 @@ function actionFields(profile, binding, old) {
   const available = destinations(profile);
   const defaultTag = available.DIRECT || Object.keys(available)[0];
   const types = ['route', 'bypass', 'reject', 'hijack-dns', 'route-options', 'sniff', 'resolve'];
-  const action = add('action', 'action', form.ListValue, null, choices(types), 'route');
+  const action = add('action', 'action', form.ListValue, { choices: choices(types), fallback: 'route', empty: false });
   const finish = client.outbound(binding, profile, old, 'action', 'outbound', { action: /^(route|bypass)$/ },
     { '': '不指定', ...available }, !old.action || old.action === 'route' ? defaultTag : '');
-  add('action', 'override_address', form.Value, routes);
-  binding.number('action', 'override_port', routes, '', 1, 65535);
-  add('action', 'network_strategy', form.ListValue, routes, choices(['default', 'hybrid', 'fallback']), 'default');
-  add('action', 'fallback_delay', form.Value, routes);
-  add('action', 'udp_disable_domain_unmapping', form.Flag, routes);
-  add('action', 'udp_connect', form.Flag, routes);
-  add('action', 'udp_timeout', form.Value, routes);
-  add('action', 'tls_fragment', form.ListValue, routes, choices(['segment', 'disorder', 'record']));
-  add('action', 'tls_fragment_fallback_delay', form.Value, { ...routes, tls_fragment: 'segment' });
-  add('action', 'tls_spoof', form.Value, routes);
-  add('action', 'tls_spoof_method', form.ListValue, { ...routes, tls_spoof: /.+/ },
-    choices(['wrong-sequence', 'wrong-checksum', 'wrong-ack', 'wrong-md5', 'wrong-timestamp']), 'wrong-sequence');
+  add('action', 'override_address', form.Value, { when: routes });
+  binding.number('action', 'override_port', { when: routes, min: 1, max: 65535 });
+  add('action', 'network_strategy', form.ListValue, { when: routes, choices: choices(['default', 'hybrid', 'fallback']), fallback: 'default' });
+  add('action', 'fallback_delay', form.Value, { when: routes });
+  add('action', 'udp_disable_domain_unmapping', form.Flag, { when: routes });
+  add('action', 'udp_connect', form.Flag, { when: routes });
+  add('action', 'udp_timeout', form.Value, { when: routes, parse: fields.time });
+  add('action', 'tls_fragment', form.ListValue, { when: routes, choices: choices(['segment', 'disorder', 'record']) });
+  add('action', 'tls_fragment_fallback_delay', form.Value, { when: { ...routes, tls_fragment: 'segment' } });
+  add('action', 'tls_spoof', form.Value, { when: routes });
+  add('action', 'tls_spoof_method', form.ListValue, { when: { ...routes, tls_spoof: /.+/ }, choices: choices(['wrong-sequence', 'wrong-checksum', 'wrong-ack', 'wrong-md5', 'wrong-timestamp']), fallback: 'wrong-sequence' });
 
-  add('action', 'method', form.ListValue, { action: 'reject' }, choices(['default', 'drop', 'reply']), 'default');
-  add('action', 'no_drop', form.Flag, { action: 'reject', method: /^(default|reply|)$/ });
-  add('action', 'sniffer', form.MultiValue, { action: 'sniff' }, choices(match.protocols));
-  add('action', 'timeout', form.Value, { action: /^(resolve|sniff)$/ });
+  add('action', 'method', form.ListValue, { when: { action: 'reject' }, choices: choices(['default', 'drop', 'reply']), fallback: 'default' });
+  add('action', 'no_drop', form.Flag, { when: { action: 'reject', method: /^(default|reply|)$/ } });
+  add('action', 'sniffer', form.MultiValue, { when: { action: 'sniff' }, choices: choices(match.protocols) });
+  add('action', 'timeout', form.Value, { when: { action: /^(resolve|sniff)$/ } });
   const resolve = { action: 'resolve' };
-  add('action', 'server', form.ListValue, resolve, { '': '按 DNS 规则', ...servers(profile) });
-  add('action', 'route_only', form.Flag, resolve);
-  add('action', 'strategy', form.ListValue, resolve, strategies);
-  add('action', 'disable_cache', form.Flag, resolve);
-  add('action', 'disable_optimistic_cache', form.Flag, resolve);
-  binding.number('action', 'rewrite_ttl', resolve);
-  add('action', 'client_subnet', form.Value, resolve).datatype = 'ipaddr';
+  add('action', 'server', form.ListValue, { when: resolve, choices: { '': '按 DNS 规则', ...servers(profile) } });
+  add('action', 'route_only', form.Flag, { when: resolve });
+  add('action', 'strategy', form.ListValue, { when: resolve, choices: strategies });
+  add('action', 'disable_cache', form.Flag, { when: resolve });
+  add('action', 'disable_optimistic_cache', form.Flag, { when: resolve });
+  binding.number('action', 'rewrite_ttl', { when: resolve });
+  add('action', 'client_subnet', form.Value, { when: resolve }).datatype = 'ipaddr';
 
   let previous = old.action || 'route';
   action.onchange = (_, sid, value) => {

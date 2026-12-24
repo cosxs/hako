@@ -2,9 +2,9 @@
 'require view';
 'require form';
 'require validation';
-'require hako.profile as profiles';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.client as client';
+'require hako.config as config';
 
 function controller(sid, value) {
   const match = /^(.+):(\d{1,5})$/.exec(value.trim());
@@ -19,7 +19,7 @@ function controller(sid, value) {
 }
 
 return view.extend({
-  load() { return profiles.read(); },
+  load() { return config.read(); },
 
   render(profile) {
     const map = new form.JSONMap({ clash_api: {}, cache_file: {} }, 'Hako · 内核设置');
@@ -45,16 +45,16 @@ return view.extend({
     c.add(null, 'cache_id');
     c.add(null, 'store_fakeip', form.Flag);
     c.add(null, 'store_dns', form.Flag);
-    c.add(null, 'buffer_size');
-    c.add(null, 'flush_interval');
+    c.add(null, 'buffer_size', form.Value, { parse: fields.size });
+    c.add(null, 'flush_interval', form.Value, { parse: fields.time });
 
     this.handleSave = () => fields.submit(map, profile, () => {
       const nextApi = a.read(api);
       detour(nextApi);
       const nextFile = c.read(file);
       return [
-        !fields.same(api, nextApi) && profiles.edit('clash_api', clash, nextApi),
-        !fields.same(file, nextFile) && profiles.edit('cache_file', cache, nextFile)
+        !fields.same(api, nextApi) && config.edit('clash_api', clash, nextApi),
+        !fields.same(file, nextFile) && config.edit('cache_file', cache, nextFile)
       ];
     });
     return map.render();

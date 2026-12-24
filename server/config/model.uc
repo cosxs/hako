@@ -205,6 +205,7 @@ export function snapshot(db, data, name, current) {
       if (node.endpoint) push(subscription_endpoints, { source: id, tag: node.tag, type: node.endpoint, ...(node.peers ? { peers: node.peers } : {}) });
   return {
     name, revision: current.revision, desired_generation: current.desired_generation, items, inbounds,
+    readonly: db.get('hako', 'profile_' + name, 'type') == 'remote',
     title: db.get('hako', 'profile_' + name, 'title'), settings: settings(db), groups: report,
     mode: db.get('hako', 'main', 'mode') ?? '', tailscale_base: tailscale_base(name),
     inbound_tags: map(filter(inbounds, (i) => i.value.tag), (i) => i.value.tag), subscription_endpoints

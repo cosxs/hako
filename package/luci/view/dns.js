@@ -1,14 +1,14 @@
 'use strict';
 'require view';
 'require form';
-'require rpc';
-'require ui';
-'require hako.profile as profiles';
+'require hako.api as api';
 'require hako.dns as editor';
-'require hako.fields as fields';
-'require hako.rules as rules';
+'require hako.form as fields';
+'require hako.dns-rules as rules';
+'require hako.config as config';
+'require hako.ui as controls';
 
-const upstream = rpc.declare({ object: 'luci.hako', method: 'upstream_dns', expect: { addresses: [] } });
+const { button, actions, grid } = controls;
 
 function address(server, addresses) {
   if (server.type === 'local') return addresses.join(', ') || '系统 DNS';
@@ -27,25 +27,23 @@ async function settings(profile) {
     optimistic: typeof optimistic === 'object' ? !!optimistic.enabled : !!optimistic,
     optimistic_timeout: optimistic?.timeout
   };
-  const map = new form.JSONMap({ dns: {} });
-  const section = map.section(form.NamedSection, 'dns', 'dns');
-  const { add, get, timing, read } = fields.bind(map, section, source);
-  const final = add(null, 'final', form.ListValue, null, fields.choices(names));
+  const binding = fields.editor('dns', source);
+  const { add, get, timing, read } = binding;
+  const final = add(null, 'final', form.ListValue, { choices: fields.choices(names) });
   final.rmempty = !names.length;
-  add(null, 'strategy', form.ListValue, null, {
+  add(null, 'strategy', form.ListValue, { choices: {
     prefer_ipv4: '优先 IPv4', prefer_ipv6: '优先 IPv6', ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6'
-  });
+  } });
   add(null, 'optimistic', form.Flag);
-  timing(null, 'optimistic_timeout', 'h', '72', 'optimistic.timeout');
+  timing(null, 'optimistic_timeout', 'h', { fallback: '72', title: 'optimistic.timeout' });
   add(null, 'disable_cache', form.Flag);
   add(null, 'disable_expire', form.Flag);
-  add(null, 'cache_capacity', form.Value, null, null, 0).datatype = 'range(0,4294967295)';
-  timing(null, 'timeout', 's', '10');
+  binding.number(null, 'cache_capacity', { fallback: 0 });
+  timing(null, 'timeout', 's', { fallback: '10' });
   add(null, 'reverse_mapping', form.Flag);
   add(null, 'client_subnet').datatype = 'ipaddr';
 
-  fields.show('DNS 设置', await map.render(), async () => {
-    await map.parse();
+  return binding.open('DNS 设置', () => {
     if (names.length && !names.includes(get('final'))) throw new Error('请选择已启用的 DNS 服务器');
     const next = read(old);
     const timeout = next.optimistic_timeout;
@@ -55,54 +53,33 @@ async function settings(profile) {
       else if (timeout) next.optimistic.timeout = timeout;
     }
     delete next.optimistic_timeout;
-    return profiles.save(profile, profiles.edit('dns', row, next));
+    return config.save(profile, config.edit('dns', row, next));
   });
 }
 
 return view.extend({
   load() {
-    return Promise.all([profiles.read(), L.resolveDefault(upstream(), [])]);
+    return Promise.all([config.read(), L.resolveDefault(api.call('upstream_dns'), {})]);
   },
 
-  async render([profile, addresses]) {
+  render([profile, { addresses = [] }]) {
+    const map = controls.profileMap(profile, 'Hako · 内核设置');
     const servers = profile.items.filter(row => row.kind === 'dns_server');
-    const data = { servers: [], builtin: [] };
-    for (const { id, value } of servers) {
-      const group = value.type === 'fakeip' ? data.builtin : data.servers;
-      group.push({ '.name': id, tag: value.tag || id, type: editor.types[value.type] || value.type,
-        address: address(value, addresses) || '—' });
-    }
-
-    const map = new form.JSONMap(data, 'Hako · 内核设置');
-    const grid = (key, title) => {
-      const section = map.section(form.GridSection, key, title);
-      section.anonymous = true;
-      section.option(form.DummyValue, 'tag', '名称');
-      section.option(form.DummyValue, 'type', '类型');
-      section.option(form.DummyValue, 'address', '服务器');
-      section.renderMoreOptionsModal = id => editor.open(profile, servers.find(s => s.id === id));
-      return section;
-    };
-
-    const list = grid('servers', 'DNS 服务器');
-    list.addremove = true;
-    list.handleAdd = () => editor.open(profile);
-    list.handleRemove = id => editor.remove(profile, servers.find(s => s.id === id));
-
-    const builtin = grid('builtin', '内置 DNS 服务器');
-    if (!data.builtin.length) {
-      builtin.addremove = true;
-      builtin.addbtntitle = '添加 FakeIP 服务器';
-      builtin.handleAdd = () => editor.open(profile, null, true);
-    }
-
+    const columns = [
+      ['名称', s => s.value.tag || s.id],
+      ['类型', s => editor.types[s.value.type] || s.value.type],
+      ['服务器', s => address(s.value, addresses) || '—']
+    ];
+    const edit = row => button(_('Edit'), () => editor.open(profile, row));
+    controls.header(map, actions(button('DNS 设置', () => settings(profile), 'edit', map.readonly)));
+    grid(map, 'servers', 'DNS 服务器', servers.filter(s => s.value.type !== 'fakeip'), columns,
+      row => [edit(row), button(_('Delete'), () => editor.remove(profile, row), 'remove')],
+      () => actions(button(_('Add'), () => editor.open(profile), 'add')));
+    const builtin = servers.filter(s => s.value.type === 'fakeip');
+    grid(map, 'builtin', '内置 DNS 服务器', builtin, columns, row => [edit(row)],
+      builtin.length ? null : () => actions(button('添加 FakeIP 服务器', () => editor.open(profile, null, true), 'add')));
     rules.sections(map, profile);
-    const node = await map.render();
-    const tools = E('div', { class: 'cbi-section-create' }, [
-      E('button', { class: 'btn cbi-button cbi-button-edit', click: ui.createHandlerFn(this, () => settings(profile)) }, 'DNS 设置')
-    ]);
-    node.querySelector('h2').after(tools);
-    return node;
+    return map.render();
   },
 
   handleSave: null,

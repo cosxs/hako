@@ -194,6 +194,7 @@ wait_task(call('profile_refresh', {profile:remote}));
 // switching away during download. Private ubus never starts a real proxy.
 const initialText = call('profile_export',{profile:remote}).content;
 mutate('profile_use', {profile:remote});
+check(view().readonly === true, 'remote profile must be marked read-only');
 call('service_control', {action:'start', desired_generation:view().desired_generation});
 fs.writefile(dir + '/slow','1');
 fs.unlink(dir + '/accepted');
@@ -202,6 +203,7 @@ const delayed = call('profile_refresh',{profile:remote});
 for (let i=0; i<100 && !fs.stat(dir+'/accepted'); i++) sleep(20);
 check(!!fs.stat(dir+'/accepted'),'delayed source');
 mutate('profile_use', {profile:name});
+check(view().readonly === false, 'local profile must be writable');
 check(wait_task(delayed,true).error == 'check_failed','missing offline check');
 check(call('profile_export',{profile:remote}).content === initialText,'invalid candidate replaced known-good content');
 call('service_control', {action:'stop',desired_generation:view().desired_generation});

@@ -1,12 +1,13 @@
 'use strict';
 'require view';
 'require form';
-'require ui';
-'require hako.profile as api';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.network as net';
+'require hako.config as config';
+'require hako.ui as controls';
 
-const { grid, button, actions, list } = fields;
+const { list } = fields;
+const { grid, button, actions } = controls;
 const names = { tun: 'TUN', mixed: 'Mixed', tproxy: 'TProxy' };
 
 function checkTun(value) {
@@ -45,18 +46,18 @@ async function editTun(device, profile, item) {
   const { add } = binding;
   add('basic', 'interface_name');
   add('basic', 'address', form.DynamicList).rmempty = false;
-  binding.number('basic', 'mtu', null, '', 1280, 65535);
+  binding.number('basic', 'mtu', { min: 1280, max: 65535 });
   for (const key of ['exclude_mptcp', 'strict_route', 'multi_queue']) add('basic', key, form.Flag);
   const sets = fields.choices(profile.items.filter(s => s.kind === 'rule_set').map(s => s.value.tag));
   for (const field of ['route_address', 'route_exclude_address']) {
     add('routes', field, form.DynamicList);
-    add('routes', field + '_set', form.MultiValue, null, sets);
+    add('routes', field + '_set', form.MultiValue, { choices: sets });
   }
   const { names, clients } = await net.devices();
   names.lo = 'lo (loopback)';
-  for (const key of ['include_interface', 'exclude_interface']) add('devices', key, form.MultiValue, null, names).create = true;
+  for (const key of ['include_interface', 'exclude_interface']) add('devices', key, form.MultiValue, { choices: names }).create = true;
   for (const key of ['include_mac_address', 'exclude_mac_address'])
-    add('devices', key, form.MultiValue, null, clients).create = true;
+    add('devices', key, form.MultiValue, { choices: clients }).create = true;
   net.udpNat(binding);
   return binding.open('编辑 TUN 入站', () => {
     const next = binding.read(source);
@@ -67,7 +68,7 @@ async function editTun(device, profile, item) {
       if (addresses.length) next[key] = [...new Set(addresses)];
     }
     checkTun(next);
-    return api.save(device, api.edit('inbound', item, next));
+    return config.save(device, config.edit('inbound', item, next));
   });
 }
 
@@ -101,12 +102,12 @@ async function editListener(device, profile, type, item) {
       return child;
     });
   } else {
-    const network = binding.add('basic', 'network', form.ListValue, null, { '': '全部', tcp: 'TCP', udp: 'UDP' });
+    const network = binding.add('basic', 'network', form.ListValue, { choices: { '': '全部', tcp: 'TCP', udp: 'UDP' } });
     network.description = 'TProxy 仅监听端口，需自行配置防火墙和策略路由。';
     net.udpNat(binding, false);
   }
   binding.add('listen', 'listen').rmempty = false;
-  binding.number('listen', 'listen_port', null, '', 1, 65535).rmempty = false;
+  binding.number('listen', 'listen_port', { min: 1, max: 65535 }).rmempty = false;
   net.listener(binding, !mixed);
   return binding.open((item ? '编辑 ' : '添加 ') + names[type] + ' 入站', async () => {
     const next = binding.read(old);
@@ -121,15 +122,16 @@ async function editListener(device, profile, type, item) {
       if (rows.length) next.users = rows;
       else delete next.users;
     }
-    const op = api.edit('inbound', item, next, type + '_' + Date.now());
+    const op = config.edit('inbound', item, next, type + '_' + Date.now());
     if (!item) op.extra = { enabled: false };
-    return api.save(device, op);
+    return config.save(device, op);
   });
 }
 
 return view.extend({
-  load() { return Promise.all([api.read('inbound'), api.read()]); },
-  render([device, profile]) {
+  load() { return config.read(); },
+  render(profile) {
+    const device = { revision: profile.revision, items: profile.inbounds };
     const map = new form.JSONMap({}, 'Hako · 入站配置');
     const tun = s => s.id === 'tun' && s.value.type === 'tun';
     const custom = s => !s.extra.hidden && !s.extra.builtin && ['mixed', 'tproxy'].includes(s.value.type);
@@ -150,14 +152,13 @@ return view.extend({
             throw new Error('TUN 的 DNS 监听端口 1053 已被占用');
         } else checkListener(device.items, row, { ...row.value, listen: row.value.listen || '::' });
       }
-      await api.save(device, { kind: 'inbound', id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } });
+      await config.save(device, { kind: 'inbound', id: row.id, action: 'set', extra: { enabled: !row.extra.enabled } });
       window.location.reload();
     }
     async function remove(row) {
-      const { users } = await api.call('config_references', { inbound_id: row.id });
-      if (users?.length) throw new Error('请先修改引用此入站的配置：' + users.join('、'));
-      fields.show('删除入站', E('p', {}, ['确定删除「' + row.value.tag + '」吗？此入站由所有配置共享。']),
-        () => api.save(device, { kind: 'inbound', id: row.id, action: 'delete' }), '删除');
+      await config.checkReferences(profile, row);
+      controls.show('删除入站', E('p', {}, ['确定删除「' + row.value.tag + '」吗？此入站由所有配置共享。']),
+        () => config.save(device, { kind: 'inbound', id: row.id, action: 'delete' }), '删除');
     }
     const buttons = s => !custom(s) && (!tun(s) || s.extra.hidden) ? [] : [
       button('编辑', () => tun(s) ? editTun(device, profile, s) : editListener(device, profile, s.value.type, s)),

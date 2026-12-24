@@ -1,11 +1,11 @@
 'use strict';
 'require view';
 'require form';
-'require ui';
-'require hako.profile as api';
-'require hako.fields as fields';
+'require hako.form as fields';
+'require hako.api as api';
+'require hako.ui as controls';
 
-const { button, actions, show } = fields;
+const { button, actions, show } = controls;
 const names = { create: '从默认模板新建', remote: '添加远程配置', import: '导入配置', copy: '复制为本地配置', rename: '重命名' };
 
 function parse(text) {
@@ -19,15 +19,15 @@ async function nameDialog(data, method, item, file) {
   const content = file ? (await file.text()).replace(/^\uFEFF/, '') : '';
   if (file) parse(content);
   const { add, get, section, open } = fields.editor('profile', { title: initial });
-  const title = add(null, 'title', form.Value, null, null, '', '配置名');
+  const title = add(null, 'title', form.Value, { title: '配置名' });
   title.rmempty = false;
   title.validate = (_, v) => !!v.trim() && !data.profiles.some(p =>
     (method !== 'rename' || p.name !== item.name) && p.title === v.trim()) || '请填写唯一的配置名';
   if (method === 'remote') {
-    const url = add(null, 'url', form.Value, null, null, '', '配置地址');
+    const url = add(null, 'url', form.Value, { title: '配置地址' });
     url.rmempty = false;
     url.validate = (_, value) => /^https?:\/\/[^/\s?#]+\S*$/.test(value.trim()) || '请输入 HTTP 或 HTTPS 地址';
-    const hours = add(null, 'interval', form.Value, null, null, '24', '更新间隔');
+    const hours = add(null, 'interval', form.Value, { fallback: '24', title: '更新间隔' });
     hours.rmempty = false;
     hours.datatype = 'uinteger';
     hours.description = '小时，0 为手动更新';
@@ -122,36 +122,28 @@ return view.extend({
     file.addEventListener('change', () => {
       const selected = file.files[0];
       file.value = '';
-      if (selected) nameDialog(data, 'import', null, selected).catch(fields.notify);
+      if (selected) nameDialog(data, 'import', null, selected).catch(controls.notify);
     });
-    const methods = {
-      raw: '原始配置', preview: '配置预览', runtime: '实际运行', copy: '复制为本地配置',
-      rename: '重命名', update: '更新远程配置', remove: '删除'
-    };
-    function menu(item) {
-      const select = E('select', { class: 'btn cbi-button cbi-button-neutral', 'aria-label': '配置操作 ' + item.title },
-        [E('option', { value: '' }, '更多操作')]);
-      for (const [key, label] of Object.entries(methods)) {
-        if ((key === 'update' && item.type !== 'remote') || (key === 'remove' && data.profile === item.name)) continue;
-        select.append(E('option', { value: key }, [label]));
-      }
-      select.addEventListener('change', ui.createHandlerFn(null, async () => {
-        const key = select.value;
-        select.value = '';
-        try {
-          if (key === 'copy' || key === 'rename') await nameDialog(data, key, item);
-          else if (key === 'update') {
-            await api.download('profile_refresh', { profile: item.name });
-            window.location.reload();
-          } else if (key === 'remove') {
-            show('删除配置', E('p', {}, ['确定删除「' + item.title + '」吗？']),
-              () => api.write('profile_delete', { profile: item.name, revision: data.revision }), '删除');
-          } else if (key) await documentDialog(item, key);
-        } catch (error) { fields.notify(error); }
-      }));
-      return select;
+    async function refresh(item) {
+      await api.download('profile_refresh', { profile: item.name });
+      window.location.reload();
     }
-    fields.grid(map, 'profiles', '配置文件', data.profiles, [
+    function remove(item) {
+      show('删除配置', E('p', {}, ['确定删除「' + item.title + '」吗？']),
+        () => api.write('profile_delete', { profile: item.name, revision: data.revision }), '删除');
+    }
+    function menu(item) {
+      return controls.menu('配置操作 ' + item.title, [
+        ['原始配置', () => documentDialog(item, 'raw')],
+        ['配置预览', () => documentDialog(item, 'preview')],
+        ['实际运行', () => documentDialog(item, 'runtime')],
+        ['复制为本地配置', () => nameDialog(data, 'copy', item)],
+        ['重命名', () => nameDialog(data, 'rename', item)],
+        item.type === 'remote' && ['更新远程配置', () => refresh(item)],
+        data.profile !== item.name && ['删除', () => remove(item)]
+      ]);
+    }
+    controls.grid(map, 'profiles', '配置文件', data.profiles, [
       ['名称', p => p.title], ['来源', p => p.type === 'remote' ? '远程' : '本地'],
       ['描述', p => p.summary && [p.summary.rules + ' 条规则', p.summary.nodes + ' 个节点', p.summary.subscriptions + ' 个订阅'].join('，')]
     ], item => [

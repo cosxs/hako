@@ -3,7 +3,7 @@
 'require rpc';
 'require form';
 'require validation';
-'require hako.fields as fields';
+'require hako.form as fields';
 
 function ip(value) {
   if (!value) return;
@@ -63,21 +63,24 @@ async function devices() {
 
 function listener(binding, seconds = false) {
   const { add, timing } = binding;
-  for (const key of ['detour', 'bind_interface', 'routing_mark', 'netns']) add('listen', key);
+  add('listen', 'detour');
+  add('listen', 'bind_interface');
+  add('listen', 'routing_mark', form.Value, { parse: fields.mark });
+  add('listen', 'netns');
   add('listen', 'reuse_addr', form.Flag);
   add('listen', 'disable_tcp_keep_alive', form.Flag);
-  add('listen', 'tcp_keep_alive');
-  add('listen', 'tcp_keep_alive_interval');
+  add('listen', 'tcp_keep_alive', form.Value, { parse: fields.time });
+  add('listen', 'tcp_keep_alive_interval', form.Value, { parse: fields.time });
   for (const key of ['tcp_fast_open', 'tcp_multi_path', 'udp_fragment']) add('listen', key, form.Flag);
-  if (seconds) timing('listen', 'udp_timeout', 's', '300');
-  else add('listen', 'udp_timeout');
+  if (seconds) timing('listen', 'udp_timeout', 's', { fallback: '300' });
+  else add('listen', 'udp_timeout', form.Value, { parse: fields.time });
 }
 
 function udpNat(binding, timeout = true) {
   const names = ['endpoint_independent', 'address_dependent', 'address_and_port_dependent'];
-  if (timeout) binding.timing('udp', 'udp_timeout', 's', '300');
+  if (timeout) binding.timing('udp', 'udp_timeout', 's', { fallback: '300' });
   for (const key of ['udp_mapping', 'udp_filtering'])
-    binding.add('udp', key, form.ListValue, null, fields.choices(names), names[0]);
+    binding.add('udp', key, form.ListValue, { choices: fields.choices(names), fallback: names[0] });
   binding.number('udp', 'udp_nat_max');
 }
 

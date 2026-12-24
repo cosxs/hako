@@ -24,7 +24,7 @@
     "order": 20,
     "action": {
       "type": "view",
-      "path": "hako/takeover"
+      "path": "hako/inbounds"
     }
   },
   "admin/services/hako/policy": {
@@ -32,7 +32,7 @@
     "order": 30,
     "action": {
       "type": "view",
-      "path": "hako/policy"
+      "path": "hako/outbounds"
     }
   },
   "admin/services/hako/endpoints": {
@@ -63,7 +63,7 @@
     "order": 20,
     "action": {
       "type": "view",
-      "path": "hako/sets"
+      "path": "hako/rulesets"
     }
   },
   "admin/services/hako/rules/settings": {
@@ -86,7 +86,7 @@
     "order": 10,
     "action": {
       "type": "view",
-      "path": "hako/log"
+      "path": "hako/logging"
     }
   },
   "admin/services/hako/core/dns": {

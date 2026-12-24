@@ -1,15 +1,14 @@
 'use strict';
 'require view';
-'require form';
-'require ui';
 'require poll';
-'require hako.profile as api';
-'require hako.fields as fields';
 'require hako.nodes as nodes';
 'require hako.groups as groups';
 'require hako.outbound as outbound';
+'require hako.api as api';
+'require hako.config as config';
+'require hako.ui as controls';
 
-const { button, grid, actions, notify } = fields;
+const { button, grid, actions, notify } = controls;
 
 function runtime(initial) {
   let state = initial;
@@ -102,7 +101,7 @@ function runtime(initial) {
     if (cells.has(tag)) return cells.get(tag);
     const isGroup = outbound.isGroup(row.value);
     const data = {
-      group: isGroup, rate: E('span'), test: button('测速', () => test(tag, isGroup), 'neutral'),
+      group: isGroup, rate: E('span'), test: controls.runtime(button('测速', () => test(tag, isGroup), 'neutral')),
       select: E('select', { class: 'cbi-input-select', 'aria-label': '当前成员 ' + tag })
     };
     if (isGroup) data.select.addEventListener('change', async () => {
@@ -141,11 +140,11 @@ async function refreshSources(profile, entries) {
 
 return view.extend({
   load() {
-    return Promise.all([api.read(), L.resolveDefault(api.call('outbounds'), { available: false }),
+    return Promise.all([config.read(), L.resolveDefault(api.call('outbounds'), { available: false }),
       L.resolveDefault(api.call('status'), {})]);
   },
   async render([profile, current, status]) {
-    const map = new form.JSONMap({}, 'Hako · 出站策略');
+    const map = controls.profileMap(profile, 'Hako · 出站策略');
     const data = profile.items.filter(s => s.kind === 'outbound');
     const proxies = data.filter(s => !outbound.isGroup(s.value) && !s.extra.hidden);
     const selectors = data.filter(s => outbound.isGroup(s.value));
@@ -166,15 +165,15 @@ return view.extend({
     ], s => [
       nodes.types[s.value.type] && button('编辑', () => nodes.open(profile, s)),
       s.extra.enabled && live.cell(s).test,
-      outbound.menu('节点操作 ' + s.value.tag, [
+      controls.menu('节点操作 ' + s.value.tag, [
         toggle(s), nodes.types[s.value.type] && ['复制', () => nodes.open(profile, s, true)],
         ['删除', () => outbound.remove(profile, s, '节点')]
       ])
     ], () => actions(button('添加节点', () => nodes.open(profile), 'add'),
-      button('测试全部节点', testAll, 'neutral', !current.available)));
+      controls.runtime(button('测试全部节点', testAll, 'neutral', !current.available))));
 
     function groupRows(key, title, items) {
-      grid(map, key, title, items, [
+      return grid(map, key, title, items, [
         ['名称', s => s.value.tag],
         ['类型', s => s.value.type === 'selector' ? '手动选择' : '自动测速'],
         ['订阅', s => s.extra.subscription?.enabled ? '启用' : s.extra.subscription?.policy_path ? '停用' : '—'],
@@ -183,29 +182,28 @@ return view.extend({
       ], s => [
         s !== global && button('编辑', () => groups.open(profile, s)),
         live.cell(s).test,
-        s !== global && outbound.menu('策略组操作 ' + s.value.tag, [
+        s !== global && controls.menu('策略组操作 ' + s.value.tag, [
           s.extra.subscription?.enabled && s.extra.enabled && ['更新订阅', () => refreshSources(profile, [s])],
           ['复制', () => groups.open(profile, s, true)], ['删除', () => outbound.remove(profile, s, '策略组')]
         ])
       ], key === 'groups' ? () => actions(
         button('添加策略组', () => groups.open(profile), 'add'),
         button('全部更新', () => refreshSources(profile, providers), 'neutral', !providers.length),
-        button('测试全部策略组', () => items.forEach(s => live.test(s.value.tag, true)), 'neutral', !current.available)
+        controls.runtime(button('测试全部策略组', () => items.forEach(s => live.test(s.value.tag, true)), 'neutral', !current.available))
       ) : null);
     }
     const visible = selectors.filter(s => s !== global && !s.extra.hidden);
     if (global && globalMode) visible.unshift(global);
     groupRows('groups', '策略组', visible);
     const hidden = selectors.filter(s => s !== global && s.extra.hidden);
-    if (hidden.length) groupRows('hidden', '隐藏策略组', hidden);
-    const root = await map.render();
     if (hidden.length) {
-      const section = root.querySelectorAll('.cbi-section');
-      const last = section[section.length - 1];
-      const more = E('details', {}, [E('summary', {}, ['隐藏策略组（' + hidden.length + '）'])]);
-      last.before(more);
-      more.append(last);
+      const section = groupRows('hidden', '隐藏策略组', hidden);
+      const render = section.render.bind(section);
+      section.render = async () => E('details', {}, [
+        E('summary', {}, ['隐藏策略组（' + hidden.length + '）']), await render()
+      ]);
     }
+    const root = await map.render();
     live.redraw();
     return root;
   },

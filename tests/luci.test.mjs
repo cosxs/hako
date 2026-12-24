@@ -12,7 +12,7 @@ const baseclass = { extend: methods => methods }
 function modules(send = () => { throw new Error('Unexpected RPC') }) {
   const rpc = {
     declare: ({ method, params = [] }) => (...values) =>
-      send(method, Object.fromEntries(params.map((key, i) => [key, values[i]]))),
+      send(method, Array.isArray(params) ? Object.fromEntries(params.map((key, i) => [key, values[i]])) : values[0]),
   }
   const validation = {
     parseIPv4: s => isIPv4(s) ? s.split('.') : null,
@@ -23,9 +23,9 @@ function modules(send = () => { throw new Error('Unexpected RPC') }) {
   function load(name) {
     if (Object.hasOwn(loader, name)) return loader[name]
     if (cache.has(name)) return cache.get(name)
-    const [, folder, id] = /^(view\.)?hako\.(\w+)$/.exec(name)
+    const [, folder, id] = /^(view\.)?hako\.([\w-]+)$/.exec(name)
     const source = read((folder ? 'view/' : 'lib/') + id + '.js')
-    const deps = [...source.matchAll(/^'require ([\w.]+)(?: as (\w+))?';/gm)]
+    const deps = [...source.matchAll(/^'require ([\w.-]+)(?: as (\w+))?';/gm)]
     const body = new Function(...deps.map(m => m[2] || m[1]), source)
     const result = body(...deps.map(m => load(m[1])))
     cache.set(name, result)
@@ -55,21 +55,22 @@ const row = { kind: 'dns_server', id: 'dns1', value: { type: 'https', tag: 'loca
 const profile = { name: 'example', revision: 'v1', items: [row] }
 
 test('native patches preserve unknown keys and include only actual edits', () => {
-  const api = modules()('hako.profile')
+  const api = modules()('hako.config')
   assert.equal(api.edit(row.kind, row, structuredClone(row.value)), undefined)
   const next = { ...row.value, path: undefined, server_port: 443 }
   assert.deepEqual(api.edit(row.kind, row, next), { action: 'set', kind: row.kind, id: row.id, value: { server_port: 443 }, unset: ['path'] })
 })
 
 test('conflict handling retries once only when edited keys and item identity still match', async () => {
-  for (const variant of ['unrelated', 'same-field', 'rename', 'profile', 'timeout', 'twice', 'delete']) {
+  for (const variant of ['unrelated', 'same-row', 'same-field', 'rename', 'profile', 'timeout', 'twice', 'delete']) {
     const writes = []
     const latest = structuredClone(profile)
     latest.revision = 'v2'
     if (variant === 'same-field') latest.items[0].value.path = '/changed'
     if (variant === 'rename') latest.items[0].value.tag = 'changed'
     if (variant === 'profile') latest.name = 'different'
-    latest.items[0].value.server_port = 8443
+    latest.items.push({ kind: 'ntp', id: 'ntp', value: { server_port: 123 } })
+    if (variant === 'same-row') latest.items[0].value.server_port = 8443
     const api = modules((method, args) => {
       if (method === 'config_read') return latest
       assert.equal(method, 'config_save')
@@ -77,7 +78,7 @@ test('conflict handling retries once only when edited keys and item identity sti
       if (variant === 'timeout') throw new Error('timed out')
       if (writes.length === 1 || variant === 'twice') return { error: 'revision_conflict', revision: 'v2' }
       return { saved: true, revision: 'v3' }
-    })('hako.profile')
+    })('hako.config')
     const op = variant === 'delete' ? { action: 'delete', kind: row.kind, id: row.id }
       : api.edit(row.kind, row, { ...row.value, path: '/new' })
     if (variant === 'unrelated') assert.equal(await api.save(profile, op), true)
@@ -91,7 +92,7 @@ test('device, profile and Hako settings remain separate transactions', async () 
   const api = modules((_, args) => {
     calls.push(args)
     return { saved: true, revision: 'v2' }
-  })('hako.profile')
+  })('hako.config')
   await api.save({ revision: 'v1' }, { kind: 'inbound', id: 'tun', action: 'set', extra: { enabled: false } })
   await api.save(profile, [null, api.edit('ntp', null, { enabled: false })])
   await api.settings({ revision: 'v1', settings: { router: { proxy: '1', dns: '1' } } }, { router: { proxy: '1', dns: '0' } })
@@ -111,7 +112,7 @@ test('device interfaces, MAC addresses, routing prefixes and durations', () => {
     assert.throws(() => net.prefixes(value, true))
   assert.throws(() => net.interfaceName('a'.repeat(16)))
   assert.throws(() => net.interfaceName('坏接口名太长'))
-  const { amount } = load('hako.fields')
+  const { amount } = load('hako.form')
   assert.equal(amount('3d', 'h'), '72')
   assert.equal(amount('1m500ms', 's'), '60.5')
   assert.equal(amount('60m', 'h'), '1')
@@ -148,4 +149,51 @@ test('required TLS, Reality, URL version fallback and HTTP headers', () => {
   const auto = { path: '/proxy', initial_packet_size: 1200, keep_alive_period: '5s' }
   validate(auto)
   assert.deepEqual(auto, { path: '/proxy' })
+})
+
+test('concurrent changes to a rule action never replay an incompatible edit', async () => {
+  for (const kind of ['route_rule', 'dns_rule']) {
+    const rule = { kind, id: 'rule', value: { action: 'route', domain: 'example.org' }, extra: { enabled: true } }
+    const before = { ...profile, items: [rule] }
+    const after = structuredClone(before)
+    after.revision = 'v2'
+    after.items[0].value.action = 'reject'
+    const writes = []
+    const api = modules((method, args) => {
+      if (method === 'config_read') return after
+      writes.push(args)
+      return writes.length === 1 ? { error: 'revision_conflict', revision: 'v2' } : { saved: true, revision: 'v3' }
+    })('hako.config')
+    const patch = kind === 'route_rule' ? { override_port: 8443 } : { rewrite_ttl: 60 }
+    await assert.rejects(api.save(before, api.edit(kind, rule, { ...rule.value, ...patch })), { code: 'revision_conflict' })
+    assert.equal(writes.length, 1)
+  }
+})
+
+test('independent settings can be retried once, overlapping settings cannot', async () => {
+  for (const overlap of [true, false]) {
+    const writes = []
+    const api = modules((method, args) => {
+      if (method === 'config_read') return { revision: 'v2', settings: { router: { proxy: overlap ? '0' : '1', dns: '0' } } }
+      writes.push(args.revision)
+      return writes.length === 1 ? { error: 'revision_conflict', revision: 'v2' } : { saved: true, revision: 'v3' }
+    })('hako.config')
+    const saved = api.settings({ revision: 'v1', settings: { router: { proxy: '1', dns: '1' } } }, { router: { proxy: '0' } })
+    if (overlap) await assert.rejects(saved)
+    else assert.ok(await saved)
+    assert.deepEqual(writes, overlap ? ['v1'] : ['v1', 'v2'])
+  }
+})
+
+test('remote profiles prevent profile writes and allow device edits', async () => {
+  const calls = []
+  const api = modules((method, args) => {
+    calls.push(args)
+    return { saved: true, revision: 'v2' }
+  })('hako.config')
+  const remote = { ...profile, readonly: true }
+  await assert.rejects(api.save(remote, { kind: 'dns_server', id: 'dns1', action: 'delete' }), /只读/)
+  assert.equal(calls.length, 0)
+  assert.ok(await api.save(remote, { kind: 'log', id: 'log', action: 'set', value: { level: 'warn' } }))
+  assert.equal(calls.length, 1)
 })

@@ -1,12 +1,13 @@
 'use strict';
 'require baseclass';
 'require form';
-'require ui';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.network as net';
 'require hako.client as client';
-'require hako.profile as api';
 'require hako.outbound as outbound';
+'require hako.api as api';
+'require hako.config as config';
+'require hako.ui as controls';
 
 function derpServer(id, value) {
   const old = typeof value === 'string' ? { server: value } : value;
@@ -14,7 +15,7 @@ function derpServer(id, value) {
   const server = b.add('basic', 'server');
   server.rmempty = false;
   server.datatype = 'host';
-  for (const key of ['server_port', 'stun_port']) b.number('basic', key, null, '', 0, 65535);
+  for (const key of ['server_port', 'stun_port']) b.number('basic', key, { max: 65535 });
   client.tlsFields(b, true, 'stream');
   b.value = () => {
     const next = b.read(old);
@@ -46,14 +47,14 @@ async function open(profile, item) {
   add('routes', 'exit_node_allow_lan_access', form.Flag);
   add('routes', 'advertise_routes', form.DynamicList);
   add('routes', 'advertise_tags', form.DynamicList);
-  number('network', 'listen_port', null, '', 0, 65535);
-  b.timing('network', 'udp_timeout', 's', '300');
+  number('network', 'listen_port', { max: 65535 });
+  b.timing('network', 'udp_timeout', 's', { fallback: '300' });
   add('network', 'system_interface', form.Flag);
   add('network', 'system_interface_name');
   number('network', 'system_interface_mtu');
-  number('network', 'relay_server_port', null, '', 0, 65535);
+  number('network', 'relay_server_port', { max: 65535 });
   add('network', 'relay_server_static_endpoints', form.DynamicList);
-  number('derp', 'derp_region', null, '', 0, 2147483647);
+  number('derp', 'derp_region', { max: 2147483647 });
   add('derp', 'disable_control_derp_servers', form.Flag);
   const servers = await fields.collection(b, 'derp', 'derp_servers', 'DERP 服务器', fields.list(old.derp_servers),
     derpServer, { describe: s => typeof s === 'string' ? s : s.server });
@@ -112,7 +113,7 @@ async function open(profile, item) {
       const m = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/.exec(v);
       if (!m || Number(m[3]) > 65535 || !net.ip(m[1] || m[2])) throw new Error('请填写 IP 和端口，例如 192.0.2.1:40000');
     }
-    return api.save(profile, api.edit('endpoint', item, next, id));
+    return config.save(profile, config.edit('endpoint', item, next, id));
   });
 }
 
@@ -136,13 +137,13 @@ function session(profile, item) {
       const key = s.key_auth || !!item.value.auth_key;
       const message = s.unavailable === 'api' ? '请先在内核设置中配置 sing-box API。本机使用 auth_key 登录无需开启 API。'
         : s.unavailable === 'stopped' ? '请先启动 Hako 服务。' : states[s.state] || s.state || '未获取到状态';
-      const buttons = [fields.button('刷新', update, 'neutral')];
+      const buttons = [controls.button('刷新', update, 'neutral')];
       if (s.state && !key && s.auth_url) {
         const url = new URL(s.auth_url);
         if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('登录地址无效');
         buttons.push(E('a', { href: url.href, target: '_blank', rel: 'noopener noreferrer', class: 'btn cbi-button cbi-button-action' }, '登录 Tailscale'));
       } else if (s.state && !key && s.state !== 'NeedsMachineAuth') {
-        buttons.push(fields.button(active ? '重新认证' : '获取登录链接', async () => {
+        buttons.push(controls.button(active ? '重新认证' : '获取登录链接', async () => {
           const result = await api.call('tailscale_auth', { ...args, action: 'reauthenticate' });
           if (!result.result && !result.pending) throw new Error('无法请求登录');
           await update();
@@ -150,9 +151,9 @@ function session(profile, item) {
       }
       if (active) {
         interval = 15000;
-        buttons.push(fields.button('退出登录', () => {
+        buttons.push(controls.button('退出登录', () => {
           clearTimeout(timer);
-          fields.show('退出 Tailscale 登录', E('p', {}, '此端点的连接将中断，保留端点配置和已有的 auth_key。'), async () => {
+          controls.show('退出 Tailscale 登录', E('p', {}, '此端点的连接将中断，保留端点配置和已有的 auth_key。'), async () => {
             const result = await api.call('tailscale_auth', { ...args, action: 'logout' });
             if (!result.result) throw new Error('退出失败');
             return true;
@@ -160,14 +161,14 @@ function session(profile, item) {
         }, 'remove'));
       }
       body.replaceChildren(E('p', {}, [message, s.network ? ' · ' + s.network : '']),
-        E('p', {}, [key ? 'auth_key' : '浏览器登录']), fields.actions(...buttons));
+        E('p', {}, [key ? 'auth_key' : '浏览器登录']), controls.actions(...buttons));
     } catch (error) {
-      body.replaceChildren(E('p', {}, [error.message]), fields.button('刷新', update));
+      body.replaceChildren(E('p', {}, [error.message]), controls.button('刷新', update));
     }
     if (body.isConnected && token === request)
       timer = setTimeout(() => { if (body.isConnected && body.getClientRects().length) update(); }, interval);
   }
-  fields.show('Tailscale 登录与状态', body);
+  controls.show('Tailscale 登录与状态', body);
   return update();
 }
 

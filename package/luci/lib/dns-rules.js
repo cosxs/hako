@@ -1,14 +1,14 @@
 'use strict';
 'require baseclass';
 'require form';
-'require ui';
-'require rpc';
+'require hako.api as api';
 'require hako.match as match';
-'require hako.fields as fields';
-'require hako.profile as profiles';
+'require hako.form as fields';
+'require hako.config as config';
+'require hako.ui as controls';
 
-const { list, choices, show, button } = fields;
-const defaults = rpc.declare({ object: 'luci.hako', method: 'config_defaults', params: ['kind'], reject: true });
+const { list, choices } = fields;
+const { show, button } = controls;
 const { references, rcode, rcodes, summary } = match;
 const options = ['timeout', 'disable_cache', 'disable_optimistic_cache', 'rewrite_ttl', 'client_subnet', 'remove_client_subnet'];
 const actions = {
@@ -64,19 +64,19 @@ function validate(profile, rows) {
 
 function actionFields(binding, refs) {
   const { add } = binding;
-  add('action', 'action', form.ListValue, null, choices(Object.keys(actions)), 'route');
+  add('action', 'action', form.ListValue, { choices: choices(Object.keys(actions)), fallback: 'route', empty: false });
   for (const key of new Set(Object.values(actions).flat())) {
     const enabled = Object.keys(actions).filter(a => actions[a].includes(key));
     const when = { action: new RegExp('^(' + enabled.join('|') + ')$') };
-    if (key === 'server') add('action', key, form.ListValue, when, choices(refs.servers)).rmempty = false;
-    else if (key === 'method') add('action', key, form.ListValue, when, choices(['default', 'drop']), 'default');
-    else if (['answer', 'ns', 'extra'].includes(key)) add('action', key, form.DynamicList, when);
+    if (key === 'server') add('action', key, form.ListValue, { when, choices: choices(refs.servers) }).rmempty = false;
+    else if (key === 'method') add('action', key, form.ListValue, { when, choices: choices(['default', 'drop']), fallback: 'default' });
+    else if (['answer', 'ns', 'extra'].includes(key)) add('action', key, form.DynamicList, { when });
     else if (['tag', 'timeout', 'rewrite_ttl', 'client_subnet', 'rcode'].includes(key)) {
-      const opt = add('action', key, form.Value, when, null, key === 'rcode' ? 'NOERROR' : '');
+      const opt = add('action', key, form.Value, { when, parse: key === 'rewrite_ttl' ? fields.uint : null, fallback: key === 'rcode' ? 'NOERROR' : '' });
       if (key === 'rewrite_ttl') opt.datatype = 'range(0,4294967295)';
       if (key === 'client_subnet') opt.datatype = 'ipaddr';
       if (key === 'rcode') for (const code of rcodes) opt.value(code);
-    } else add('action', key, form.Flag, when);
+    } else add('action', key, form.Flag, { when });
   }
 }
 
@@ -103,7 +103,7 @@ async function edit(profile, rows, item, logical) {
   const title = item?.extra.builtin ? '编辑内置 DNS 规则' : (item ? '编辑' : '新增') + ' DNS ' + (original.type === 'logical' ? '逻辑规则' : '普通规则');
   show(title, draft.node, async () => {
     const value = await draft.read();
-    const op = profiles.edit('dns_rule', item, value, 'dns_rule_' + Date.now());
+    const op = config.edit('dns_rule', item, value, 'dns_rule_' + Date.now());
     if (!op) return false;
     const proposed = rows.slice();
     const ops = [op];
@@ -113,72 +113,51 @@ async function edit(profile, rows, item, logical) {
       if (index < rows.length) ops.push({ action: 'order', kind: 'dns_rule', ids: proposed.map(s => s.id) });
     }
     validate(profile, proposed);
-    return profiles.save(profile, ops);
+    return config.save(profile, ops);
   });
 }
 
 function sections(map, profile) {
   const rows = profile.items.filter(s => s.kind === 'dns_rule');
   const custom = rows.filter(s => !s.extra.builtin);
-  for (const { id, value, extra } of rows) {
-    map.data.add('json', extra.builtin ? 'defaults' : 'rules', id);
-    const values = {
-      enabled: extra.enabled ? '启用' : '停用', match: (value.invert ? 'NOT ' : '') + summary(value),
-      action: value.action || 'route', server: value.server || '—'
-    };
-    for (const key of Object.keys(values)) map.data.set('json', id, key, values[key]);
-  }
+  const columns = [
+    ['状态', s => s.extra.enabled ? '启用' : '停用'],
+    ['匹配条件', s => (s.value.invert ? 'NOT ' : '') + summary(s.value)],
+    ['动作', s => s.value.action || 'route'], ['服务器', s => s.value.server || '—']
+  ];
+  const kind = 'dns_rule';
   async function commit(next, op) {
     validate(profile, next);
-    if (await profiles.save(profile, op)) window.location.reload();
+    return config.save(profile, op);
   }
-  function toggle(row) {
+  async function toggle(row) {
     const extra = { enabled: !row.extra.enabled };
-    return commit(rows.map(s => s === row ? { ...s, extra } : s), { action: 'set', kind: 'dns_rule', id: row.id, extra });
+    await commit(rows.map(s => s === row ? { ...s, extra } : s), { action: 'set', kind, id: row.id, extra });
+    window.location.reload();
   }
-  function move(row, offset) {
-    const sorted = custom.slice();
-    const i = custom.indexOf(row);
-    sorted.splice(i, 1);
-    sorted.splice(i + offset, 0, row);
-    let n = 0;
-    const next = rows.map(s => s.extra.builtin ? s : sorted[n++]);
-    return commit(next, { action: 'order', kind: 'dns_rule', ids: next.map(s => s.id) });
+  function remove(row) {
+    show('删除 DNS 规则', E('p', {}, ['确定删除「' + summary(row.value) + '」吗？']),
+      () => commit(rows.filter(s => s !== row), { action: 'delete', kind, id: row.id }), '删除');
   }
-
-  for (const builtin of [false, true]) {
-    const grid = map.section(form.GridSection, builtin ? 'defaults' : 'rules', builtin ? '内置 DNS 规则' : 'DNS 规则');
-    grid.anonymous = true;
-    grid.addremove = !builtin;
-    for (const [key, label] of Object.entries({ enabled: '状态', match: '匹配条件', action: '动作', server: '服务器' }))
-      grid.option(form.DummyValue, key, label);
-    grid.renderMoreOptionsModal = id => edit(profile, rows, rows.find(s => s.id === id));
-    grid.handleRemove = id => {
-      const row = rows.find(s => s.id === id);
-      show('删除 DNS 规则', E('p', {}, ['确定删除「' + summary(row.value) + '」吗？']),
-        () => commit(rows.filter(s => s !== row), { action: 'delete', kind: 'dns_rule', id }), '删除');
-    };
-    grid.renderSectionAdd = () => E('div', { class: 'cbi-section-create' }, builtin
-      ? [button('恢复默认规则', async () => {
-          const result = await defaults('dns_rule');
-          if (!result.items?.length) throw new Error('默认模板中没有 DNS 规则');
-          validate(profile, result.items);
-          show('恢复默认 DNS 规则', E('p', {}, '将删除当前所有自定义 DNS 规则，并恢复默认内置规则。'),
-            () => profiles.save(profile, { kind: 'dns_rule', action: 'restore' }), '确认恢复');
-        }, 'reset')]
-      : [button('添加普通规则', () => edit(profile, rows, null, false), 'add'), ' ',
-         button('添加逻辑规则', () => edit(profile, rows, null, true), 'add')]);
-    if (!builtin) grid.renderRowActions = function(id) {
-      const td = form.GridSection.prototype.renderRowActions.call(this, id);
-      const row = custom.find(s => s.id === id);
-      const at = custom.indexOf(row);
-      const controls = td.lastElementChild;
-      if (at > 0) controls.append(button('上移', () => move(row, -1), 'neutral'));
-      if (at < custom.length - 1) controls.append(button('下移', () => move(row, 1), 'neutral'));
-      controls.prepend(button(row.extra.enabled ? '停用' : '启用', () => toggle(row), 'neutral'));
-      return td;
-    };
+  async function restore() {
+    const { items } = await api.call('config_defaults', { kind });
+    if (!items?.length) throw new Error('默认模板中没有 DNS 规则');
+    validate(profile, items);
+    show('恢复默认 DNS 规则', E('p', {}, '将删除当前所有自定义 DNS 规则，并恢复默认内置规则。'),
+      () => config.save(profile, { kind, action: 'restore' }), '确认恢复');
   }
+  const move = (row, step) => match.move(map, profile, rows, custom, row, step, validate);
+  const modify = row => button(_('Edit'), () => edit(profile, rows, row));
+  controls.grid(map, 'rules', 'DNS 规则', custom, columns, (row, index) => [
+    button(row.extra.enabled ? '停用' : '启用', () => toggle(row), 'neutral'),
+    modify(row), button(_('Delete'), () => remove(row), 'remove'),
+    index > 0 && button('上移', () => move(row, -1), 'neutral'),
+    index < custom.length - 1 && button('下移', () => move(row, 1), 'neutral')
+  ], () => controls.actions(
+    button('添加普通规则', () => edit(profile, rows, null, false), 'add'),
+    button('添加逻辑规则', () => edit(profile, rows, null, true), 'add')));
+  controls.grid(map, 'defaults', '内置 DNS 规则', rows.filter(s => s.extra.builtin), columns,
+    row => [modify(row)], () => controls.actions(button('恢复默认规则', restore, 'reset')));
 }
 
 return baseclass.extend({ sections });

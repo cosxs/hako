@@ -1,11 +1,11 @@
 'use strict';
 'require view';
 'require form';
-'require hako.fields as fields';
-'require hako.profile as profiles';
+'require hako.form as fields';
+'require hako.config as config';
 
 return view.extend({
-  load() { return profiles.read(); },
+  load() { return config.read(); },
   render(profile) {
     const item = profile.items.find(s => s.kind === 'log');
     const log = item?.value || { disabled: false, level: 'warn', timestamp: true };
@@ -14,9 +14,9 @@ return view.extend({
     const { add, read } = fields.bind(map, section, log);
     add(null, 'disabled', form.Flag);
     const levels = ['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'panic'];
-    add(null, 'level', form.ListValue, null, fields.choices(levels), 'warn').rmempty = false;
-    add(null, 'timestamp', form.Flag, null, null, true);
-    this.handleSave = () => fields.submit(map, profile, () => profiles.edit('log', item, read(log)));
+    add(null, 'level', form.ListValue, { choices: fields.choices(levels), fallback: 'warn' }).rmempty = false;
+    add(null, 'timestamp', form.Flag, { fallback: true });
+    this.handleSave = () => fields.submit(map, profile, () => config.edit('log', item, read(log)));
     return map.render();
   },
   handleSaveApply: null,

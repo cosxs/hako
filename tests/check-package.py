@@ -38,7 +38,7 @@ with TemporaryDirectory() as stage:
             assert script.read_bytes() == source.read_bytes(), source
             text = script.read_text()
             assert f"'require {'view' if folder == 'view' else 'baseclass'}';" in text, source
-            for module in re.findall(r"'require hako\.(\w+)", text):
+            for module in re.findall(r"'require hako\.([\w-]+)", text):
                 assert (resources / "hako" / (module + ".js")).is_file(), (source, module)
     assert not (rpcd / "ucode/luci.hako").exists()
     init = root / "etc/init.d/hako"

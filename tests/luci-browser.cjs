@@ -64,6 +64,8 @@ async function run() {
   try {
     assert.equal((await lines.next()).value, 'ready')
     const operations = []
+    let simulated = 0
+    const calls = []
     const failures = []
     async function call(method, args = {}) {
       child.stdin.write(method + ' ' + JSON.stringify(args) + '\n')
@@ -93,6 +95,7 @@ async function run() {
         const replies = []
         for (const message of [].concat(payload)) {
           const [, object, method, args] = message.params || []
+          calls.push(object + '.' + method)
           if (object !== 'luci.hako') {
             assert.ok(!JSON.stringify(message).includes('luci.hako'))
             const response = await route.fetch({ postData: JSON.stringify(message) })
@@ -100,8 +103,9 @@ async function run() {
             continue
           }
           const data = fixtures[method] ?? await (queue = queue.then(() => call(method, args)))
-          if (data.error) failures.push(method + ': ' + (data.message || data.error))
-          if (data.saved) operations.push(method)
+          if (typeof data.error === 'string') failures.push(method + ': ' + (data.message || data.error))
+          if (data.saved && fixtures[method]) simulated++
+          else if (data.saved) operations.push(method)
           replies.push({ jsonrpc: '2.0', id: message.id, result: [0, data] })
         }
         await route.fulfill({ json: Array.isArray(payload) ? replies : replies[0] })
@@ -121,14 +125,14 @@ async function run() {
     const field = (sid, key) => page.locator('[data-field="cbid.json.' + sid + '.' + key + '"]')
     const check = (sid, key) => field(sid, key).locator('input[type=checkbox]').first()
     const save = async (label = '保存') => {
-      const count = operations.length
+      const count = operations.length + simulated
       const navigation = page.waitForEvent('load', { timeout: 11000 })
       await click(label)
       try { await navigation } catch {
         throw new Error(failures.join('; ') || (await page.locator('.alert-message').allTextContents()).join('; ') || 'Save did not complete')
       }
       await page.locator('#view h2').first().waitFor()
-      assert.equal(operations.length, count + 1)
+      assert.equal(operations.length + simulated, count + 1)
     }
     const read = async (kind, tag, scope = 'profile') => {
       await queue
@@ -180,6 +184,23 @@ async function run() {
     await save()
     assert.equal((await read('dns_rule')).value.rules[0].rules[0].query_dnssec, true)
 
+    await click('添加普通规则')
+    await tab('动作')
+    await input('rule_0', 'server').selectOption('local-https')
+    await save()
+    const dnsOrder = async () => (await call('config_read', { scope: 'profile' })).items
+      .filter(s => s.kind === 'dns_rule').map(s => s.id)
+    const initialOrder = await dnsOrder()
+    const firstRule = page.locator('#view table').nth(2).locator('tbody tr').first()
+    await click('下移')
+    await firstRule.getByText('全部匹配').waitFor()
+    assert.deepEqual(await dnsOrder(), [initialOrder[1], initialOrder[0], ...initialOrder.slice(2)])
+    await click('上移')
+    await firstRule.getByText(/条子规则/).waitFor()
+    assert.deepEqual(await dnsOrder(), initialOrder)
+    await click('DNS 设置')
+    await click('取消')
+
     await go('core/http')
     assert.equal(await page.locator('#view .cbi-button-remove').count(), 0)
     await click('添加')
@@ -212,7 +233,9 @@ async function run() {
     assert.equal((await read('clash_api')).value.external_controller, '127.0.0.1:19090')
     assert.equal((await read('cache_file')).value.cache_id, 'temporary')
 
+    calls.length = 0
     await go('takeover')
+    assert.equal(calls.filter(m => m === 'luci.hako.config_read').length, 1)
     await click('添加 Mixed')
     await click('添加用户')
     await input('listener_users_0', 'username').fill('alice')
@@ -250,7 +273,26 @@ async function run() {
     await save()
     assert.deepEqual((await read('outbound', 'manual')).value.outbounds, ['proxy1'])
 
+    // A rename must not materialize UI defaults or coerce a valid zero.
+    const source = await call('config_read', { scope: 'profile' })
+    const group = { tag: 'original', type: 'urltest', outbounds: ['DIRECT'], tolerance: 0 }
+    const seeded = await call('config_save', {
+      scope: 'profile', revision: source.revision, profile: source.name,
+      ops: [{ action: 'add', kind: 'outbound', id: 'test_url', value: group }]
+    })
+    assert.ok(seeded.saved)
+    await go('policy')
+    await page.locator('tr').filter({ hasText: 'original' }).getByRole('button', { name: '编辑' }).click()
+    await input('group', 'tag').fill('renamed')
+    await save()
+    assert.deepEqual((await read('outbound', 'renamed')).value, { ...group, tag: 'renamed' })
+
     await go('rules/sets')
+    await click('复制')
+    const copy = await input('set', 'tag').inputValue()
+    assert.equal(copy, 'geoip-cn 副本')
+    await save()
+    assert.equal((await read('rule_set', copy)).value.tag, copy)
     await click('添加规则集')
     await input('set', 'type').selectOption('inline')
     await input('set', 'tag').fill('inline-example')
@@ -264,11 +306,34 @@ async function run() {
     await save()
     assert.deepEqual((await read('rule_set', 'inline-example')).value.rules[0].query_type, ['AAAA'])
     await go('rules/settings')
+    for (const key of ['final', 'default_http_client']) {
+      const choices = await input('route', key).locator('option').evaluateAll(list => list.map(o => o.value))
+      assert.ok(choices.length && !choices.includes(''))
+      assert.equal(choices.length, new Set(choices).size)
+    }
     await input('route', 'default_domain_resolver__timeout').fill('4s')
     await save()
     assert.equal((await read('route')).value.default_domain_resolver.timeout, '4s')
 
     await go('rules/list')
+    // Sort twice from the same document. Both saves must use the latest revision.
+    const first = page.locator('#view table').first().locator('tbody tr').first()
+    const before = await page.evaluate(() => performance.timeOrigin)
+    for (const expected of ['geoip-cn', 'geosite-cn']) {
+      await first.locator('select').selectOption({ label: '下移' })
+      await first.getByText(expected, { exact: false }).waitFor()
+      const rows = (await call('config_read', { scope: 'profile' })).items
+      assert.deepEqual(rows.find(r => r.kind === 'route_rule' && !r.extra.builtin).value.rule_set, [expected])
+    }
+    assert.equal(await page.evaluate(() => performance.timeOrigin), before)
+    calls.length = 0
+    await click('添加逻辑规则')
+    await tab('匹配条件')
+    for (let i = 0; i < 3; i++) await click('添加普通子规则')
+    for (const method of ['luci-rpc.getNetworkDevices', 'luci-rpc.getHostHints', 'network.interface.dump'])
+      assert.equal(calls.filter(m => m === method).length, 1, method)
+    assert.ok(!calls.includes('luci.hako.config_read'))
+    await click('取消')
     await click('添加普通规则')
     await tab('匹配条件')
     await modal.locator('.cbi-dropdown:visible').first().click()
@@ -285,6 +350,26 @@ async function run() {
     assert.ok(config.route.rules.some(r => r.outbound === 'manual' && r.domain_suffix.includes('example.org')))
     assert.ok(!config.inbounds.some(v => v.tag === 'mixed-in'))
     assert.ok((await call('verify')).valid, 'sing-box rejected the generated configuration')
+    // A remote document is read-only. Shared device fields remain writable.
+    fixtures.config_read = { ...await call('config_read', { scope: 'profile' }), readonly: true }
+    await go('core/ntp')
+    assert.ok(await input('ntp', 'server').isDisabled())
+    assert.ok(await page.getByRole('button', { name: '保存', exact: true }).isDisabled())
+    await go('core/dns')
+    assert.ok(await page.getByRole('button', { name: '编辑', exact: true }).first().isDisabled())
+    await go('core/log')
+    assert.ok(await input('log', 'level').isEnabled())
+    delete fixtures.config_read
+
+    // Simulate failure after an acknowledged save without touching the live core.
+    fixtures.apply_status = { desired_generation: 44, apply_state: 'failed', error: { code: 'check_failed' } }
+    fixtures.config_save = { enabled: true, saved: true, revision: 'test', desired_generation: 44, applied_generation: 43 }
+    await input('log', 'level').selectOption('debug')
+    await save()
+    await page.getByText(/配置已保存，但应用失败/).first().waitFor()
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('hako.pending')), null)
+    delete fixtures.config_save
+    delete fixtures.apply_status
     await go('profiles')
     await click('从默认模板新建')
     await input('profile', 'title').fill('temporary-profile')

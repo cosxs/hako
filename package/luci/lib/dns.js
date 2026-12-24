@@ -1,22 +1,20 @@
 'use strict';
 'require baseclass';
 'require form';
-'require rpc';
 'require ui';
 'require validation';
-'require hako.profile as profiles';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.client as client';
+'require hako.config as config';
+'require hako.ui as controls';
 
 const types = { local: 'Local', udp: 'UDP', tcp: 'TCP', tls: 'TLS', quic: 'QUIC', https: 'HTTPS', h3: 'HTTP/3', tailscale: 'Tailscale' };
 const ports = { udp: '53', tcp: '53', tls: '853', quic: '853', https: '443', h3: '443' };
 const encrypted = /^(tls|quic|https|h3)$/;
 const http = /^(https|h3)$/;
 const dialable = /^(local|udp|tcp|tls|quic|https|h3)$/;
-const { list, show } = fields;
-const references = rpc.declare({
-  object: 'luci.hako', method: 'config_references', params: ['kind', 'tag'], reject: true
-});
+const { list } = fields;
+const { show } = controls;
 
 function editor(profile, row, fake = row?.value.type === 'fakeip') {
   const servers = profile.items.filter(s => s.kind === 'dns_server');
@@ -27,25 +25,13 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
   const initial = fake ? { type: 'fakeip', tag: 'Fake IP', inet4_range: '198.18.0.0/15', inet6_range: '2001:2::/48' }
     : { type: 'udp', tag: '' };
   const source = row ? old : initial;
-  const map = new form.JSONMap({ server: {} });
-  const section = map.section(form.NamedSection, 'server', 'server');
-  const binding = fields.bind(map, section, source);
+  const binding = fields.editor('server', source, fake ? {} : { basic: '基础', tls: 'TLS', dial: '拨号字段' });
   const { add, get } = binding;
   let updateDetour;
-  if (!fake) {
-    section.tab('basic', '基础');
-    section.tab('tls', 'TLS');
-    section.tab('dial', '拨号字段');
-  }
 
-  const type = add(fake ? null : 'basic', 'type', form.ListValue, null, fake ? { fakeip: 'fakeip' } : types);
+  const type = add(fake ? null : 'basic', 'type', form.ListValue, { choices: fake ? { fakeip: 'fakeip' } : types, empty: false });
   type.readonly = fake;
-  const tag = add(fake ? null : 'basic', 'tag');
-  tag.rmempty = false;
-  tag.validate = (_, value) => {
-    if (!value.trim()) return '请填写 DNS 服务器名称';
-    return servers.some(s => s !== row && s.value.tag === value.trim()) ? '该名称已被使用' : true;
-  };
+  fields.nameOption(binding, fake ? null : 'basic', servers, row);
 
   if (fake) {
     for (const family of [4, 6]) {
@@ -56,11 +42,11 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
     }
   } else {
     const remote = { type: /^(udp|tcp|tls|quic|https|h3)$/ };
-    add('basic', 'prefer_go', form.Flag, { type: 'local' });
-    add('basic', 'neighbor_domain', form.DynamicList, { type: 'local' });
-    const server = add('basic', 'server', form.Value, remote);
+    add('basic', 'prefer_go', form.Flag, { when: { type: 'local' } });
+    add('basic', 'neighbor_domain', form.DynamicList, { when: { type: 'local' } });
+    const server = add('basic', 'server', form.Value, { when: remote });
     server.rmempty = false;
-    const port = add('basic', 'server_port', form.Value, remote, null, ports[source.type]);
+    const port = add('basic', 'server_port', form.Value, { when: remote, fallback: ports[source.type], parse: fields.uint });
     port.datatype = 'range(1,65535)';
     let previous = source.type;
     type.onchange = (_, sid, next) => {
@@ -68,14 +54,13 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
       if (!current || current === ports[previous]) port.getUIElement(sid).setValue(ports[next] || '');
       previous = next;
     };
-    add('basic', 'path', form.Value, { type: http }, null, '/dns-query');
-    add('basic', 'headers', form.DynamicList, { type: http });
-    const endpoint = add('basic', 'endpoint', form.ListValue, { type: 'tailscale' },
-      Object.fromEntries(tailscale.map(t => [t, t])), tailscale.length === 1 ? tailscale[0] : '');
+    add('basic', 'path', form.Value, { when: { type: http }, fallback: '/dns-query' });
+    add('basic', 'headers', form.DynamicList, { when: { type: http }, ...client.headers });
+    const endpoint = add('basic', 'endpoint', form.ListValue, { when: { type: 'tailscale' }, choices: Object.fromEntries(tailscale.map(t => [t, t])), fallback: tailscale.length === 1 ? tailscale[0] : '' });
     endpoint.rmempty = false;
     if (!tailscale.length) endpoint.description = '请先在端点配置中添加并启用 Tailscale 端点。';
     for (const key of ['accept_default_resolvers', 'accept_search_domain'])
-      add('basic', key, form.Flag, { type: 'tailscale' });
+      add('basic', key, form.Flag, { when: { type: 'tailscale' } });
 
     client.tlsFields(binding, true);
     updateDetour = client.dialFields(binding, profile, row, { type: dialable });
@@ -114,15 +99,8 @@ function editor(profile, row, fake = row?.value.type === 'fakeip') {
     return next;
   }
 
-  return map.render().then(node => {
-    const title = (row ? '编辑' : '新增') + (fake ? ' FakeIP 服务器' : ' DNS 服务器');
-    show(title, node, async () => {
-      map.checkDepends();
-      await map.parse();
-      const next = read();
-      return profiles.save(profile, profiles.edit('dns_server', row, next, 'dns_server_' + Date.now()));
-    });
-  });
+  const title = (row ? '编辑' : '新增') + (fake ? ' FakeIP 服务器' : ' DNS 服务器');
+  return binding.open(title, () => config.save(profile, config.edit('dns_server', row, read(), 'dns_server_' + Date.now())));
 }
 
 return baseclass.extend({
@@ -135,14 +113,9 @@ return baseclass.extend({
     const active = profile.items.filter(s => s.kind === 'dns_server' && s.extra.enabled);
     if (!dns?.final && active[0] === row && active[1]?.value.type === 'fakeip')
       return ui.addNotification(null, E('p', {}, '删除后 Fake IP 会排在首位，请先为 dns.final 选择其他服务器。'), 'error');
-    const result = await references('dns_server', tag);
-    const users = (result.references || []).filter(r => r.profile === profile.name);
-    if (users.length) {
-      const names = [...new Set(users.map(r => r.source + '.' + r.field))];
-      return ui.addNotification(null, E('p', {}, ['请先修改引用此服务器的配置：' + names.join('、')]), 'error');
-    }
+    await config.checkReferences(profile, row);
     show('删除 DNS 服务器', E('p', {}, ['确定删除「' + tag + '」吗？']), async () => {
-      await profiles.save(profile, { kind: 'dns_server', action: 'delete', id: row.id });
+      await config.save(profile, { kind: 'dns_server', action: 'delete', id: row.id });
       return true;
     }, '删除');
   }

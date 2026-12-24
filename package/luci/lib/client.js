@@ -1,9 +1,26 @@
 'use strict';
 'require baseclass';
 'require form';
-'require hako.fields as fields';
+'require hako.form as fields';
 
 const choices = (...names) => fields.choices(names);
+
+function parseHeaders(rows) {
+  const result = Object.create(null);
+  for (const line of rows) {
+    const colon = line.indexOf(':');
+    const name = line.slice(0, colon).trim();
+    if (colon < 1 || !name) throw new Error('headers 请使用 Name: value 格式');
+    const value = line.slice(colon + 1).trim();
+    result[name] = result[name] == null ? value : [...fields.list(result[name]), value];
+  }
+  return result;
+}
+
+const headers = {
+  format: value => Object.entries(value).flatMap(([name, v]) => fields.list(v).map(s => name + ': ' + s)),
+  parse: parseHeaders
+};
 
 function endpoints(profile) {
   return profile.items.filter(s => s.kind === 'endpoint' && s.extra.enabled).map(s => s.value)
@@ -11,8 +28,11 @@ function endpoints(profile) {
 }
 
 function tlsFields({ add }, required, transport = required ? 'dns' : 'http') {
-  const tls = (key, widget, when = {}, choices, fallback) =>
-    add('tls', 'tls.' + key, widget, transport === 'dns' ? { type: /^(tls|quic|https|h3)$/, ...when } : when, choices, fallback);
+  const tls = (key, widget, when = {}, choices, fallback) => add('tls', 'tls.' + key, widget, {
+    title: key, choices, fallback, empty: key !== 'utls.fingerprint',
+    parse: ['handshake_timeout', 'fragment_fallback_delay'].includes(key) ? fields.time : null,
+    when: transport === 'dns' ? { type: /^(tls|quic|https|h3)$/, ...when } : when
+  });
   const versions = choices('1.0', '1.1', '1.2', '1.3');
   tls('enabled', form.Flag, {}, null, required).readonly = required;
   tls('engine', form.ListValue, {}, choices('go', 'apple', 'windows'));
@@ -73,7 +93,11 @@ function outbound(binding, profile, old, tab, path, when = {}, options, fallback
   const outbounds = profile.items.filter(s => s.kind === 'outbound' && (path === 'detour'
     ? s.extra.enabled && s.value.type !== 'direct' && s.id !== 'global' && s.value.tag !== old.tag
     : !s.extra.hidden || s.value.type === 'direct')).map(s => s.value.tag);
-  add(tab, path, form.ListValue, when, options || choices(...outbounds, ...endpointsList.map(e => e.tag)), fallback);
+  const tags = options || choices(...outbounds, ...endpointsList.map(e => e.tag));
+  add(tab, path, form.ListValue, {
+    when, choices: tags, format: v => v.tag ?? v, empty: path !== 'final',
+    fallback: path === 'final' ? Object.keys(tags)[0] : fallback
+  });
   for (const endpoint of endpointsList) {
     const peers = (endpoint.peers || []).map(peer => peer.tag || peer).filter(tag => typeof tag === 'string' && tag);
     const exit = endpoint.type === 'tailscale';
@@ -101,21 +125,21 @@ function outbound(binding, profile, old, tab, path, when = {}, options, fallback
 
 function dialFields(binding, profile, row, when = {}) {
   const active = profile.items.filter(s => s.extra.enabled);
-  const dial = (key, widget, nested = {}, options, fallback) =>
-    binding.add('dial', key, widget, { ...when, ...nested }, options, fallback);
+  const dial = (key, widget, options = {}) =>
+    binding.add('dial', key, widget, { ...options, when: { ...when, ...options.when } });
   const update = outbound(binding, profile, row?.value || {}, 'dial', 'detour', when);
   dial('bind_interface');
   const resolvers = active.filter(s => s.kind === 'dns_server' && s.value.type !== 'fakeip' && s !== row);
-  dial('domain_resolver', form.ListValue, {}, choices(...resolvers.map(s => s.value.tag)));
-  dial('connect_timeout');
+  dial('domain_resolver', form.ListValue, { choices: choices(...resolvers.map(s => s.value.tag)), member: 'server' });
+  dial('connect_timeout', form.Value, { parse: fields.time });
   dial('inet4_bind_address').datatype = 'ip4addr';
   dial('inet6_bind_address').datatype = 'ip6addr';
-  dial('routing_mark');
+  dial('routing_mark', form.Value, { parse: fields.mark });
   dial('netns');
   dial('reuse_addr', form.Flag);
   dial('disable_tcp_keep_alive', form.Flag);
-  dial('tcp_keep_alive');
-  dial('tcp_keep_alive_interval');
+  dial('tcp_keep_alive', form.Value, { parse: fields.time });
+  dial('tcp_keep_alive_interval', form.Value, { parse: fields.time });
   for (const key of ['tcp_fast_open', 'tcp_multi_path', 'bind_address_no_port', 'udp_fragment'])
     dial(key, form.Flag);
 
@@ -124,15 +148,18 @@ function dialFields(binding, profile, row, when = {}) {
 }
 
 function resolverFields(dial, prefix) {
-  const nested = { [prefix]: /.+/ };
-  dial(prefix + '.strategy', form.ListValue, nested, {
+  const when = { [prefix]: /.+/ };
+  dial(prefix + '.strategy', form.ListValue, { when, choices: {
     prefer_ipv4: '优先 IPv4', prefer_ipv6: '优先 IPv6', ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6'
-  });
-  dial(prefix + '.timeout', form.Value, nested);
-  dial(prefix + '.disable_cache', form.Flag, nested);
-  dial(prefix + '.disable_optimistic_cache', form.Flag, nested);
-  dial(prefix + '.rewrite_ttl', form.Value, nested).datatype = 'range(0,4294967295)';
-  dial(prefix + '.client_subnet', form.Value, nested).datatype = 'ipaddr';
+  } });
+  dial(prefix + '.timeout', form.Value, { when, parse(value, path) {
+    if (value.startsWith('-')) throw new Error(path + ' 不能为负数');
+    return fields.time(value, path);
+  } });
+  dial(prefix + '.disable_cache', form.Flag, { when });
+  dial(prefix + '.disable_optimistic_cache', form.Flag, { when });
+  dial(prefix + '.rewrite_ttl', form.Value, { when, parse: fields.uint }).datatype = 'range(0,4294967295)';
+  dial(prefix + '.client_subnet', form.Value, { when }).datatype = 'ipaddr';
 }
 
 function httpFields(binding, mode) {
@@ -142,10 +169,10 @@ function httpFields(binding, mode) {
   const tab = node ? 'http2' : quic ? 'quic' : 'basic';
   const keys = ['idle_timeout', 'keep_alive_period', 'stream_receive_window', 'connection_receive_window'];
   if (!quic) keys.push('connection_rotation_interval');
-  for (const key of keys) binding.add(tab, key, form.Value, h2);
-  binding.number(tab, 'max_concurrent_streams', h2);
-  binding.number(node ? 'quic' : tab, 'initial_packet_size', h3);
-  binding.add(node ? 'quic' : tab, 'disable_path_mtu_discovery', form.Flag, h3);
+  for (const key of keys) binding.add(tab, key, form.Value, { when: h2, parse: key.endsWith('_window') ? fields.size : fields.time });
+  binding.number(tab, 'max_concurrent_streams', { when: h2 });
+  binding.number(node ? 'quic' : tab, 'initial_packet_size', { when: h3 });
+  binding.add(node ? 'quic' : tab, 'disable_path_mtu_discovery', form.Flag, { when: h3 });
   return next => {
     if (quic) return;
     const host = Object.keys(next.headers || {}).some(key => key.toLowerCase() === 'host');
@@ -160,4 +187,4 @@ function httpFields(binding, mode) {
   };
 }
 
-return baseclass.extend({ tlsFields, checkTls, httpFields, dialFields, resolverFields, outbound, endpoints });
+return baseclass.extend({ headers, tlsFields, checkTls, httpFields, dialFields, resolverFields, outbound, endpoints });

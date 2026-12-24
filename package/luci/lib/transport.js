@@ -1,31 +1,31 @@
 'use strict';
 'require baseclass';
 'require form';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.client as client';
 'require hako.network as net';
 
 function select(b, tab, path, options, fallback, when) {
-  b.add(tab, path, form.ListValue, when, { '': '默认', ...fields.choices(options) }, fallback);
+  b.add(tab, path, form.ListValue, { when, choices: { '': '默认', ...fields.choices(options) }, fallback });
 }
 
 function v2ray(b) {
   const { add } = b;
-  add('transport', 'transport.type', form.ListValue, null, { '': 'TCP（默认）', ...fields.choices(['http', 'ws', 'quic', 'grpc', 'httpupgrade']) });
+  add('transport', 'transport.type', form.ListValue, { choices: { '': 'TCP（默认）', ...fields.choices(['http', 'ws', 'quic', 'grpc', 'httpupgrade']) } });
   const http = { transport__type: /^(http|httpupgrade)$/ };
   const headers = { transport__type: /^(http|ws|httpupgrade)$/ };
   const timeout = { transport__type: /^(http|grpc)$/ };
   const ws = { transport__type: 'ws' };
-  add('transport', 'transport.host', form.DynamicList, http).datatype = 'host';
-  add('transport', 'transport.path', form.Value, headers);
-  add('transport', 'transport.method', form.Value, { transport__type: 'http' });
-  add('transport', 'transport.service_name', form.Value, { transport__type: 'grpc' });
-  add('transport', 'transport.headers', form.DynamicList, headers);
-  add('transport', 'transport.idle_timeout', form.Value, timeout);
-  add('transport', 'transport.ping_timeout', form.Value, timeout);
-  add('transport', 'transport.permit_without_stream', form.Flag, { transport__type: 'grpc' });
-  b.number('transport', 'transport.max_early_data', ws);
-  add('transport', 'transport.early_data_header_name', form.Value, ws);
+  add('transport', 'transport.host', form.DynamicList, { when: http }).datatype = 'host';
+  add('transport', 'transport.path', form.Value, { when: headers });
+  add('transport', 'transport.method', form.Value, { when: { transport__type: 'http' } });
+  add('transport', 'transport.service_name', form.Value, { when: { transport__type: 'grpc' } });
+  add('transport', 'transport.headers', form.DynamicList, { when: headers, ...client.headers });
+  add('transport', 'transport.idle_timeout', form.Value, { when: timeout });
+  add('transport', 'transport.ping_timeout', form.Value, { when: timeout });
+  add('transport', 'transport.permit_without_stream', form.Flag, { when: { transport__type: 'grpc' } });
+  b.number('transport', 'transport.max_early_data', { when: ws });
+  add('transport', 'transport.early_data_header_name', form.Value, { when: ws });
 
   return next => {
     const t = next.transport;
@@ -69,7 +69,7 @@ function tuic(b) {
   select(b, 'basic', 'udp_relay_mode', ['native', 'quic'], 'native');
   b.add('basic', 'udp_over_stream', form.Flag);
   b.add('basic', 'zero_rtt_handshake', form.Flag);
-  b.timing('basic', 'heartbeat', 's', '10');
+  b.timing('basic', 'heartbeat', 's', { fallback: '10' });
   client.httpFields(b, 'quic');
 }
 
@@ -88,24 +88,24 @@ function hysteria(b, profile) {
   add('basic', 'brutal_debug', form.Flag);
   add('basic', 'disable_chrome_parrot', form.Flag);
   add('basic', 'server_ports', form.DynamicList).description = '端口跳跃，每行填写一个端口范围，例如 20000:30000。';
-  timing('basic', 'hop_interval', 's', '30');
+  timing('basic', 'hop_interval', 's', { fallback: '30' });
   timing('basic', 'hop_interval_max', 's');
-  add('obfs', 'obfs.type', form.ListValue, null, { '': '未设置', salamander: 'salamander', gecko: 'gecko' });
-  add('obfs', 'obfs.password', form.Value, { obfs__type: /.+/ }).password = true;
-  number('obfs', 'obfs.min_packet_size', { obfs__type: 'gecko' }, '512', 1, 2048);
-  number('obfs', 'obfs.max_packet_size', { obfs__type: 'gecko' }, '1200', 1, 2048);
+  add('obfs', 'obfs.type', form.ListValue, { choices: { '': '未设置', salamander: 'salamander', gecko: 'gecko' } });
+  add('obfs', 'obfs.password', form.Value, { when: { obfs__type: /.+/ } }).password = true;
+  number('obfs', 'obfs.min_packet_size', { when: { obfs__type: 'gecko' }, fallback: '512', min: 1, max: 2048 });
+  number('obfs', 'obfs.max_packet_size', { when: { obfs__type: 'gecko' }, fallback: '1200', min: 1, max: 2048 });
 
   const clients = profile.items.filter(s => s.kind === 'http_client' && s.extra.enabled).map(s => s.value.tag);
   add('realm', 'realm.server_url');
   add('realm', 'realm.token').password = true;
   add('realm', 'realm.realm_id');
   add('realm', 'realm.stun_servers', form.DynamicList);
-  add('realm', 'realm.ip_version', form.ListValue, null, { '': 'IPv4 和 IPv6', 4: '4', 6: '6' });
-  add('realm', 'realm.http_client', form.ListValue, null, { '': '默认 HTTP 客户端', ...fields.choices(clients) });
+  add('realm', 'realm.ip_version', form.ListValue, { choices: { '': 'IPv4 和 IPv6', 4: '4', 6: '6' } });
+  add('realm', 'realm.http_client', form.ListValue, { choices: { '': '默认 HTTP 客户端', ...fields.choices(clients) } });
   const mapping = { realm__ip_version: /^(4|)$/ };
-  add('realm', 'realm.port_mapping.enabled', form.Flag, mapping);
-  timing('realm', 'realm.port_mapping.timeout', 's', '10', 'port_mapping.timeout', mapping);
-  timing('realm', 'realm.port_mapping.lifetime', 'm', '10', 'port_mapping.lifetime', mapping);
+  add('realm', 'realm.port_mapping.enabled', form.Flag, { when: mapping });
+  timing('realm', 'realm.port_mapping.timeout', 's', { fallback: '10', title: 'port_mapping.timeout', when: mapping });
+  timing('realm', 'realm.port_mapping.lifetime', 'm', { fallback: '10', title: 'port_mapping.lifetime', when: mapping });
   client.httpFields(b, 'quic');
 
   return next => {

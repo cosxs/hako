@@ -2,11 +2,14 @@
 'require baseclass';
 'require form';
 'require validation';
-'require hako.profile as profiles';
-'require hako.fields as fields';
+'require hako.form as fields';
 'require hako.network as net';
+'require hako.api as api';
+'require hako.config as config';
+'require hako.ui as controls';
 
-const { list, choices, button } = fields;
+const { list, choices } = fields;
+const { button } = controls;
 const protocols = ['http','tls','quic','stun','wireguard','tailscale-disco','dns','bittorrent','dtls','ssh','rdp','ntp'];
 const flags = ['query_dnssec', 'ip_accept_any', 'ip_is_private', 'source_ip_is_private'];
 const maps = ['interface_address', 'dns_server_address', 'dns_search_domain'];
@@ -92,10 +95,11 @@ async function context(profile, kind) {
   const refs = references(profile);
   refs.kind = kind;
   if (kind === 'inline') return refs;
-  const [info, device] = await Promise.all([L.resolveDefault(profiles.call('status'), {}), L.resolveDefault(profiles.read('inbound'), {})]);
+  const [info, devices] = await Promise.all([L.resolveDefault(api.call('status'), {}), net.devices()]);
+  refs.clients = devices.clients;
   refs.endpoints = profile.items.filter(s => s.kind === 'endpoint' && s.extra.enabled).map(s => s.value.tag)
     .concat((profile.subscription_endpoints || []).map(e => e.tag));
-  refs.inbound = (device.items || []).map(s => s.value.tag).concat(info.takeover?.dns?.tag, refs.endpoints).filter(Boolean);
+  refs.inbound = (profile.inbound_tags || []).concat(info.takeover?.dns?.tag, refs.endpoints).filter(Boolean);
   refs.modes = info.clash_api?.modes || ['Rule', 'Direct', 'Global'];
   return refs;
 }
@@ -109,31 +113,27 @@ function conditions(binding, source, refs, tab) {
   };
   const select = { ip_version: choices(['4', '6']), clash_mode: choices(refs.modes || []), match_response: refs.responses };
   source.conditions = matches.filter(k => source[k] != null && source[k] !== false);
-  add(tab, 'conditions', form.MultiValue, null, choices(matches), null, '匹配条件');
+  add(tab, 'conditions', form.MultiValue, { choices: choices(matches), title: '匹配条件' });
   if (source.match_response != null) source.match_response = source.match_response === true ? 'true' : 'tag:' + source.match_response;
   for (const key of matches) {
     if (flags.includes(key)) continue;
     const when = { conditions: key, '!contains': true };
     if (maps.includes(key)) source[key] = formatMap(source[key]);
     if (key === 'response_rcode') {
-      const opt = add(tab, key, form.Value, when);
+      const opt = add(tab, key, form.Value, { when });
       for (const code of rcodes) opt.value(code);
-    } else if (select[key]) add(tab, key, form.ListValue, when, select[key]);
-    else if (multi[key]) add(tab, key, form.MultiValue, when, choices(multi[key]));
+    } else if (select[key]) add(tab, key, form.ListValue, { when, choices: select[key] });
+    else if (multi[key]) add(tab, key, form.MultiValue, { when, choices: choices(multi[key]) });
     else {
-      const opt = add(tab, key, form.DynamicList, when);
+      const opt = add(tab, key, form.DynamicList, { when, literal: key.endsWith('_regex') || key === 'auth_user' });
       if (key === 'source_mac_address') {
         opt.datatype = 'macaddr';
-        opt.load = async function(sid) {
-          const { clients } = await net.devices();
-          for (const [mac, label] of Object.entries(clients)) opt.value(mac, label);
-          return form.DynamicList.prototype.load.call(this, sid);
-        };
+        for (const [mac, label] of Object.entries(refs.clients)) opt.value(mac, label);
       }
       if (maps.includes(key)) opt.description = key === 'interface_address' ? '每行填写 接口 = 地址段' : '每行填写 DNS 服务器名称 = 值';
     }
   }
-  if (refs.kind !== 'inline') add(tab, sourceMatch, form.Flag, { conditions: 'rule_set', '!contains': true });
+  if (refs.kind !== 'inline') add(tab, sourceMatch, form.Flag, { when: { conditions: 'rule_set', '!contains': true } });
   return next => {
     const selected = list(binding.get('conditions'));
     delete next.conditions;
@@ -181,7 +181,7 @@ function tree(refs, actionFields) {
       action = actionFields(binding, old);
     }
     const apply = group ? null : conditions(binding, source, refs, tab);
-    if (group) binding.add(tab, 'mode', form.ListValue, null, { and: 'AND', or: 'OR' }, 'and');
+    if (group) binding.add(tab, 'mode', form.ListValue, { choices: { and: 'AND', or: 'OR' }, fallback: 'and', empty: false });
     binding.add(tab, 'invert', form.Flag);
     const node = await map.render();
     const children = new Set();
@@ -201,8 +201,7 @@ function tree(refs, actionFields) {
       for (const rule of old.rules || []) await append(rule);
     }
     return { node, async read() {
-      map.checkDepends();
-      await map.parse();
+      await fields.parse(map);
       const next = binding.read(old, name => name === 'action');
       if (action) action(next);
       if (apply) apply(next);
@@ -229,4 +228,21 @@ function summary(rule, route = false) {
   }).join(' · ') || '全部匹配';
 }
 
-return baseclass.extend({ references, context, tree, summary, rcode, rcodes, protocols });
+// Route ordering covers only custom rules. DNS ordering includes the built-in
+// slots, so keep their positions when moving an editable rule.
+async function move(map, profile, rows, custom, row, step, validate) {
+  const i = custom.indexOf(row);
+  if (i < 0 || i + step < 0 || i + step >= custom.length) return;
+  const sorted = custom.slice();
+  sorted.splice(i, 1);
+  sorted.splice(i + step, 0, row);
+  let n = 0;
+  const next = rows.map(s => s.extra.builtin ? s : sorted[n++]);
+  validate?.(profile, next);
+  await config.save(profile, { kind: row.kind, action: 'order', ids: next.map(s => s.id) });
+  rows.splice(0, rows.length, ...next);
+  if (custom !== rows) custom.splice(0, custom.length, ...sorted);
+  await map.render();
+}
+
+return baseclass.extend({ move, references, context, tree, summary, rcode, rcodes, protocols });

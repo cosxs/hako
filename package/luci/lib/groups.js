@@ -1,12 +1,15 @@
 'use strict';
 'require baseclass';
 'require form';
-'require hako.fields as fields';
-'require hako.profile as api';
+'require hako.form as fields';
 'require hako.outbound as outbound';
 'require hako.client as client';
+'require hako.api as api';
+'require hako.config as config';
+'require hako.ui as controls';
 
-const { list, button, same } = fields;
+const { list, same } = fields;
+const { button } = controls;
 const { ref, label, isGroup } = outbound;
 const testUrl = 'https://www.gstatic.com/generate_204';
 
@@ -110,16 +113,16 @@ function open(profile, item, copy = false) {
     policy_regex_filter: extra.members?.policy_regex_filter || ''
   };
   const source = { ...old, hidden: !!extra.hidden, ...oldMembers, ...sub };
-  if (copy) source.tag = api.nextTag(profile.items, old.tag);
+  if (copy) source.tag = config.nextTag(profile.items, old.tag);
   const b = fields.editor('group', source, { basic: '基础', members: '成员', subscription: '订阅' });
   const { add, get } = b;
-  add('basic', 'type', form.ListValue, null, { selector: 'selector', urltest: 'urltest' });
+  add('basic', 'type', form.ListValue, { choices: { selector: 'selector', urltest: 'urltest' }, empty: false });
   outbound.name(b, profile, editing);
   const testing = { type: 'urltest' };
-  add('basic', 'url', form.Value, testing, null, testUrl);
-  b.timing('basic', 'interval', 'm', '3', 'interval', testing);
-  b.number('basic', 'tolerance', testing, '50', 0, 65535);
-  b.timing('basic', 'idle_timeout', 'm', '30', 'idle_timeout', testing);
+  add('basic', 'url', form.Value, { when: testing, fallback: testUrl });
+  b.timing('basic', 'interval', 'm', { fallback: '3', when: testing });
+  b.number('basic', 'tolerance', { when: testing, fallback: '50', max: 65535 });
+  b.timing('basic', 'idle_timeout', 'm', { fallback: '30', when: testing });
   let selected = old.default || '';
   const defaults = E('select', { class: 'cbi-input-select', 'aria-label': 'default' });
   const choices = new Map();
@@ -150,8 +153,7 @@ function open(profile, item, copy = false) {
   add('members', 'policy_regex_filter').onchange = () => changed();
   add('subscription', 'enabled', form.Flag).onchange = () => changed();
   add('subscription', 'policy_path').onchange = () => changed();
-  const interval = b.timing('subscription', 'update_interval', 'h', '24');
-  b.fields.update_interval.allowZero = true;
+  const interval = b.timing('subscription', 'update_interval', 'h', { fallback: '24', allowZero: true });
   interval.description = '小时，0 表示仅手动更新';
   add('subscription', 'external_policy_name_prefix').onchange = () => changed();
   add('subscription', 'user_agent').onchange = () => changed();
@@ -207,20 +209,29 @@ function open(profile, item, copy = false) {
     sequence++;
     const tag = get('tag').trim();
     const next = { ...old, tag, type: get('type'), outbounds, interrupt_exist_connections: get('interrupt_exist_connections') === '1' };
+    if (editing && same(outbounds, list(old.outbounds))) {
+      if (old.outbounds == null) delete next.outbounds;
+      else next.outbounds = old.outbounds;
+    }
     if (!next.interrupt_exist_connections && !Object.hasOwn(old, 'interrupt_exist_connections')) delete next.interrupt_exist_connections;
     if (next.type === 'urltest') {
       delete next.default;
       const url = get('url').trim();
       if (url && !/^https?:\/\/[^/\s?#]+\S*$/i.test(url)) throw new Error('请填写有效测速地址');
-      if (url) next.url = url;
-      else delete next.url;
+      const creating = old.type !== 'urltest';
+      if (creating || url !== (old.url ?? testUrl)) {
+        if (url) next.url = url;
+        else delete next.url;
+      }
       const minutes = get('interval').trim() || '3', idle = get('idle_timeout').trim() || '30';
       if (!(+minutes > 0 && +idle > 0 && Number(minutes) <= Number(idle))) throw new Error('interval 必须大于 0 且不能超过 idle_timeout');
       for (const [key, value] of [['interval', minutes], ['idle_timeout', idle]]) {
         if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value) || !Number.isFinite(Number(value))) throw new Error('请填写有效分钟数');
-        if (!old[key] || fields.amount(old[key], 'm') !== value) next[key] = value + 'm';
+        const initial = old[key] == null ? (key === 'interval' ? '3' : '30') : fields.amount(old[key], 'm');
+        if (creating || initial !== value) next[key] = value + 'm';
       }
-      next.tolerance = Number(get('tolerance')) || 50;
+      const tolerance = Number(get('tolerance') || '50');
+      if (creating || tolerance !== (old.tolerance ?? 50)) next.tolerance = tolerance;
     } else {
       for (const key of ['url', 'interval', 'idle_timeout', 'tolerance']) delete next[key];
     }
@@ -235,8 +246,8 @@ function open(profile, item, copy = false) {
     if (subscription.enabled && !/^https?:\/\/[^/\s?#]+\S*$/i.test(subscription.policy_path))
       throw new Error('请填写有效的 HTTP 或 HTTPS 订阅地址');
     if (/[=\r\n]/.test(subscription.external_policy_name_prefix)) throw new Error('节点前缀不能包含等号或换行');
-    const config = members();
-    if (!subscription.policy_path && !outbounds.length && !groups.length && !config.include_all_proxies)
+    const membership = members();
+    if (!subscription.policy_path && !outbounds.length && !groups.length && !membership.include_all_proxies)
       throw new Error('请添加成员、引入策略组、本地节点或配置订阅');
     if (new Set(outbounds.map(key)).size !== outbounds.length) throw new Error('请为重复的端点选择不同的对等方或出口节点');
     const result = await report();
@@ -258,16 +269,16 @@ function open(profile, item, copy = false) {
         if (used.has(name)) throw new Error('订阅节点「' + name + '」重名，请调整前缀');
       }
     }
-    const op = api.edit('outbound', editing, next, 'outbound_' + Date.now()) ||
+    const op = config.edit('outbound', editing, next, 'outbound_' + Date.now()) ||
       { action: 'set', kind: 'outbound', id: editing.id };
     const updates = {};
     const hidden = get('hidden') === '1';
     if (!editing || hidden !== !!extra.hidden) updates.hidden = hidden;
-    if (!editing || !same(oldMembers, config)) updates.members = config;
+    if (!editing || !same(oldMembers, membership)) updates.members = membership;
     if (!editing || !same(sub, subscription)) updates.subscription = subscription;
     if (Object.keys(updates).length) op.extra = updates;
     if (!op.extra && !op.value) return false;
-    return api.save(profile, op);
+    return config.save(profile, op);
   });
 }
 
