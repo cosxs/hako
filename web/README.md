@@ -15,9 +15,7 @@ HAKO_ROUTER=http://127.0.0.1:18081 pnpm dev
 
 ## 组件安装
 
-应用导航使用 [HeroUI v3](https://heroui.com/en/docs/react/components/drawer) 的 Button 和 Drawer。桌面侧栏折叠后保留图标导航，移动端使用左侧抽屉，两者共用 `src/app/navigation.ts` 中的页面列表。主内容随页面滚动，以便长列表按窗口位置渲染。
-
-其他组件用项目内的 shadcn CLI 从 [ReUI 注册表](https://reui.io/docs/registry) 安装。`components.json` 选择了 Base UI、Vega 样式和 Lucide 图标。保留 CLI 生成的默认源码，业务交互放在调用处，主题颜色集中在 `src/index.css`。
+统一用项目内的 shadcn CLI 从 [ReUI 注册表](https://reui.io/docs/registry) 安装组件。`components.json` 选择了 Base UI、Vega 样式和 Lucide 图标。保留 CLI 生成的默认源码，业务交互放在调用处，主题颜色集中在 `src/index.css`。
 
 ```sh
 pnpm exec shadcn add @reui/badge @reui/sortable @reui/autocomplete
