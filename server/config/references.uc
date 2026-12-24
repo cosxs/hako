@@ -10,7 +10,9 @@ export function reference_tag(value) {
 // parameters. Key order in a JSON object must not affect membership.
 /** @param {string|object} value */
 export function reference_key(value) {
-  return sprintf('%J', [ reference_tag(value), value?.peer, value?.exit_node ]);
+  if (type(value) == 'object')
+    return sprintf('%J', [ value.tag, value.peer, value.exit_node ]);
+  return sprintf('%J', [ value, null, null ]);
 };
 
 // Resolve each namespace independently, against the final result of the batch.
@@ -61,7 +63,7 @@ export function update_references(previous, source, local, visit) {
   let owner, field;
   /**
    * @param {string} kind
-   * @param {string|number|boolean|object|array|null} value
+   * @param {string|object} value
    */
   function ref(kind, value) {
     if (kind == 'outbound' && type(value) == 'object') {

@@ -198,7 +198,10 @@ export function expand_groups(profileItems, items, options) {
   // Cache expanded members by section ID. Explicit group references stay
   // nested; include_other_group copies the referenced group's resolved list.
   const expanded = {};
-  /** @param {PolicyGroup} group */
+  /**
+   * @param {PolicyGroup} group
+   * @returns {array}
+   */
   function group_members(group) {
     const id = group.id;
     if (expanded[id] != null)
@@ -297,9 +300,10 @@ export function expand_groups(profileItems, items, options) {
     if (node.type in GROUPS) {
       const group = find(groups, node.tag);
       if (!group) continue;
-      node.outbounds = group_members(group);
-      if (!length(node.outbounds) && paused(group)) continue;
-      if (node.default && !(reference_key(node.default) in map(node.outbounds, reference_key))) {
+      const members = group_members(group);
+      node.outbounds = members;
+      if (!length(members) && paused(group)) continue;
+      if (node.default && !(reference_key(node.default) in map(members, reference_key))) {
         if (!(reference_tag(node.default) in disabled) && !paused(group)) group_issue(`${node.tag} 的默认出站不是当前成员`);
         delete node.default;
       }
@@ -323,7 +327,7 @@ export function expand_groups(profileItems, items, options) {
     for (let id, entries in sourceNodes)
       nodes[id] = map(array(entries), (n) => n.endpoint
         ? { tag: n.tag, name: n.original, endpoint: n.type,
-          ...(n.type == 'wireguard' ? { peers: map(filter(n.node.peers ?? [], p => p.tag), p => p.tag) } : {}) } : n.type == 'shadowtls'
+          ...(n.type == 'wireguard' ? { peers: map(filter(array(n.node.peers), p => p.tag), p => p.tag) } : {}) } : n.type == 'shadowtls'
         ? { tag: n.tag, name: n.original, hidden: true } : { tag: n.tag, name: n.original });
     report = { members: expanded, nodes, issues };
   }

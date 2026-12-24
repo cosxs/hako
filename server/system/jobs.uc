@@ -57,7 +57,8 @@ export function system_tasks(ctx, apply, installation) {
    * @param {function} current
    */
   function summary(req, current) {
-    /** @param {object} result
+    /**
+     * @param {{core: object}} result
      * @param {object} state
      */
     function merge(result, state) {

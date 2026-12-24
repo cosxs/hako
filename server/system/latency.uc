@@ -143,7 +143,8 @@ function latency(wan, servers, running) {
     name = final.tag;
     if (final.exit_node) name += '[exit_node=' + final.exit_node + ']';
     if (final.peer) {
-      const endpoint = filter(config.endpoints ?? [], e => e.tag == final.tag)[0];
+      const endpoints = config.endpoints;
+      const endpoint = type(endpoints) == 'array' ? filter(endpoints, e => e.tag == final.tag)[0] : null;
       if (endpoint?.peers?.[0]?.tag != final.peer) name += '[peer=' + final.peer + ']';
     }
   }

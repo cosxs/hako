@@ -29,7 +29,7 @@ export function maintenance(kind, request, job) {
     const lock = switch_lock();
     function publish() {
       const active = instance();
-      if (active?.pid && system([next, 'check', '-c', base + '/run/' + active.id + '/config.json',
+      if (active && active.pid && system([next, 'check', '-c', base + '/run/' + active.id + '/config.json',
           '-D', base, '--disable-color'], 10000) != 0)
         return { error: 'check_failed' };
       if (fs.stat(job + '/cancel') || fs.stat(base + '/stopping') ||
